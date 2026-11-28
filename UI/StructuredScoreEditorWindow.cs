@@ -21,6 +21,7 @@ using HorizontalAlignment = System.Windows.HorizontalAlignment;
 using Brushes = System.Windows.Media.Brushes;
 using FontFamily = System.Windows.Media.FontFamily;
 using Brush = System.Windows.Media.Brush;
+using CheckBox = System.Windows.Controls.CheckBox;
 
 namespace ImageColorChanger.UI
 {
@@ -29,6 +30,7 @@ namespace ImageColorChanger.UI
     {
         private readonly TextBox _title, _notation, _pageMarks;
         private readonly ComboBox _layout, _textColor;
+        private readonly CheckBox _renderChords;
         private readonly ComboBoxItem _combinedLayoutItem;
         private string _textColorHex;
         private readonly string _defaultTextColor;
@@ -142,7 +144,13 @@ namespace ImageColorChanger.UI
             codeHeading.Children.Add(new TextBlock { Text = "歌谱代码", Foreground = EditorBrush("#64748B") });
             _codeLineCount = new TextBlock { Foreground = EditorBrush("#64748B"), Margin = new Thickness(6, 0, 0, 0) };
             codeHeading.Children.Add(_codeLineCount); codeLabel.Children.Add(codeHeading); labels.Children.Add(codeLabel);
-            var previewLabel = new TextBlock { Text = "预览", Foreground = EditorBrush("#64748B") }; _previewLabel = previewLabel; Grid.SetColumn(previewLabel, 2); labels.Children.Add(previewLabel);
+            var previewHeading = new DockPanel(); Grid.SetColumn(previewHeading, 2); labels.Children.Add(previewHeading);
+            _renderChords = new CheckBox { Content = "和弦标记", IsChecked = document.RenderChords,
+                Style = (Style)Resources["ScoreEditorCheckBox"], VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "勾选后显示Eb、Cm等和弦；默认关闭，随歌谱保存，不影响调号。谱码中的Off:hx仍优先隐藏。" };
+            System.Windows.Automation.AutomationProperties.SetName(_renderChords, "和弦标记");
+            DockPanel.SetDock(_renderChords, Dock.Right); previewHeading.Children.Add(_renderChords);
+            var previewLabel = new TextBlock { Text = "预览", Foreground = EditorBrush("#64748B") }; _previewLabel = previewLabel; previewHeading.Children.Add(previewLabel);
             _body = new Grid(); _body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.88, GridUnitType.Star), MinWidth = 220 });
             _body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
             _body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.12, GridUnitType.Star), MinWidth = 260 }); root.Children.Add(_body);
@@ -184,6 +192,8 @@ namespace ImageColorChanger.UI
             _pageMarks.GotKeyboardFocus += (_, _) => UpdatePageHintVisibility();
             _pageMarks.LostKeyboardFocus += (_, _) => UpdatePageHintVisibility();
             _layout.SelectionChanged += (_, _) => ScheduleEdit(true);
+            _renderChords.Checked += (_, _) => ScheduleEdit(true);
+            _renderChords.Unchecked += (_, _) => ScheduleEdit(true);
             auto.Click += async (_, _) =>
             {
                 _suppressChanges = true; _pageMarks.Clear(); _suppressChanges = false;
@@ -256,6 +266,31 @@ namespace ImageColorChanger.UI
             // 局部轻量模板隔离应用全局深色Material主题，不改变其它窗口，也不引入动画和图片装饰。
             Resources = (ResourceDictionary)XamlReader.Parse(@"
 <ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
+ <Style x:Key='ScoreEditorCheckBox' TargetType='CheckBox'>
+  <Setter Property='Foreground' Value='#334155'/><Setter Property='Background' Value='Transparent'/>
+  <Setter Property='Cursor' Value='Hand'/><Setter Property='MinHeight' Value='28'/>
+  <Setter Property='FocusVisualStyle' Value='{x:Null}'/>
+  <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='CheckBox'>
+   <Border x:Name='FocusFrame' Background='{TemplateBinding Background}' BorderBrush='Transparent' BorderThickness='1' CornerRadius='6' Padding='3'>
+    <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition Width='18'/><ColumnDefinition Width='Auto'/></Grid.ColumnDefinitions>
+     <Border x:Name='Box' Width='18' Height='18' Background='White' BorderBrush='#64748B' BorderThickness='1.5' CornerRadius='3' VerticalAlignment='Center'>
+      <Path x:Name='CheckMark' Data='M 1,6 L 4,9 L 10,2' Stroke='White' StrokeThickness='2' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round' HorizontalAlignment='Center' VerticalAlignment='Center' Visibility='Collapsed'/>
+     </Border>
+     <ContentPresenter Grid.Column='1' Margin='7,0,0,0' VerticalAlignment='Center' RecognizesAccessKey='True'/>
+    </Grid>
+   </Border>
+   <ControlTemplate.Triggers>
+    <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Box' Property='BorderBrush' Value='#2563EB'/></Trigger>
+    <Trigger Property='IsChecked' Value='True'>
+     <Setter TargetName='Box' Property='Background' Value='#2563EB'/><Setter TargetName='Box' Property='BorderBrush' Value='#2563EB'/>
+     <Setter TargetName='CheckMark' Property='Visibility' Value='Visible'/>
+    </Trigger>
+    <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='FocusFrame' Property='BorderBrush' Value='#2563EB'/></Trigger>
+    <Trigger Property='IsEnabled' Value='False'><Setter TargetName='FocusFrame' Property='Opacity' Value='0.6'/></Trigger>
+   </ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
  <Style x:Key='ScoreEditorButton' TargetType='Button'>
   <Setter Property='Background' Value='#E7EAF0'/><Setter Property='Foreground' Value='#334155'/>
   <Setter Property='BorderBrush' Value='Transparent'/><Setter Property='BorderThickness' Value='1'/>
@@ -451,7 +486,7 @@ namespace ImageColorChanger.UI
             var layout = (StructuredScoreLayout)_layout.SelectedIndex;
             var document = new StructuredScoreDocument { Id = _original.Id, Title = title, Notation = notation, ShigebenId = _original.ShigebenId,
                 Lyrics = _original.Lyrics, LyricsFromNotation = _original.LyricsFromNotation,
-                NotationType = _original.NotationType, TextColor = _textColorHex, Layout = layout, Page = 0, RenderRevision = _original.RenderRevision, PreferredOpeningLayout = _original.PreferredOpeningLayout,
+                NotationType = _original.NotationType, TextColor = _textColorHex, RenderChords = _renderChords.IsChecked == true, Layout = layout, Page = 0, RenderRevision = _original.RenderRevision, PreferredOpeningLayout = _original.PreferredOpeningLayout,
                 PageLinesManual = _pageLinesManual, CombinedPageLinesManual = _combinedPageLinesManual,
                 PageLines = _pageLines?.Select(p => p.ToArray()).ToArray(), CombinedPageLines = _combinedPageLines?.ToArray() };
             if (readNumbers && layout != StructuredScoreLayout.LongPage)
@@ -479,17 +514,18 @@ namespace ImageColorChanger.UI
             var combinedPlan = sourceChanged && reset ? null : _combinedPageLines?.ToArray();
             bool? combinedManual = sourceChanged && reset ? false : _combinedPageLinesManual;
             string renderRevision = _original.RenderRevision;
+            bool renderChords = _renderChords.IsChecked == true;
             _status.Text = "正在分析谱文…";
             try
             {
                 var analysis = await Task.Run(() =>
                 {
-                    var availability = new StructuredScoreDocument { Notation = source, RenderRevision = renderRevision,
+                    var availability = new StructuredScoreDocument { Notation = source, RenderRevision = renderRevision, RenderChords = renderChords,
                         CombinedPageLines = combinedPlan, CombinedPageLinesManual = combinedManual };
                     bool canCombine = availability.PrepareSinglePageCombinedAvailability(cts.Token);
                     var selected = layout == StructuredScoreLayout.Combined && !canCombine ? StructuredScoreLayout.Paginated : layout;
                     var plan = StructuredScoreLayoutRenderer.CreatePageLines(source,
-                        selected == StructuredScoreLayout.LongPage ? StructuredScoreLayout.Paginated : selected, cts.Token);
+                        selected == StructuredScoreLayout.LongPage ? StructuredScoreLayout.Paginated : selected, cts.Token, renderChords);
                     return (Plan: plan, Selected: selected, CanCombine: canCombine);
                 }, cts.Token);
                 if (version != _editVersion || _closed) return;
@@ -538,7 +574,7 @@ namespace ImageColorChanger.UI
                 var document = ReadEditor(); document.Validate();
                 if (document.Layout == StructuredScoreLayout.Combined &&
                     !await Task.Run(() => document.PrepareSinglePageCombinedAvailability(CancellationToken.None)))
-                    throw new ScoreIntegrationException("合页必须只有一页，请恢复默认或改用分页；原方案未保存。");
+                    throw new ScoreIntegrationException("合页须在正常字号下完整放入一页且不超过5个谱行，请改用分页；原方案未保存。");
                 if (version != _editVersion || _closed) return;
                 bool persist = _applyCuts != null && document.Notation == _original.Notation && document.Title == _original.Title;
                 await _writeGate.WaitAsync();
@@ -553,6 +589,7 @@ namespace ImageColorChanger.UI
                         _original.CombinedPageLines = document.CombinedPageLines?.ToArray();
                         _original.PageLinesManual = document.PageLinesManual; _original.CombinedPageLinesManual = document.CombinedPageLinesManual;
                         _original.TextColor = document.TextColor;
+                        _original.RenderChords = document.RenderChords;
                     }
                 }
                 finally { _writing = false; _writeGate.Release(); }
@@ -582,7 +619,7 @@ namespace ImageColorChanger.UI
                     await Task.Run(() =>
                     {
                         if (document.Layout == StructuredScoreLayout.Combined && !document.PrepareSinglePageCombinedAvailability(CancellationToken.None))
-                            throw new ScoreIntegrationException("合页必须只有一页，请恢复默认或改用分页。");
+                            throw new ScoreIntegrationException("合页须在正常字号下完整放入一页且不超过5个谱行，请改用分页。");
                         document.Render(CancellationToken.None);
                     });
                     Result = document; _numbersDirty = false; _needsAnalysis = false;

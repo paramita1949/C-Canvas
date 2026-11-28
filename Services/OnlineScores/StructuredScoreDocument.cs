@@ -30,13 +30,15 @@ namespace ImageColorChanger.Services.OnlineScores
         public int NotationType { get; set; }
         // 旧PNG中没有此字段，导入时必须刷新像素，不能沿用旧解析器生成的预览。
         public string RenderRevision { get; set; }
-        internal const string CurrentRenderRevision = "native-score-v2.12-unified-front-remainder";
+        internal const string CurrentRenderRevision = "native-score-v2.14-readable-single-combined";
         [System.Text.Json.Serialization.JsonIgnore]
         public bool PaginationWasUpdated { get; private set; }
         [System.Text.Json.Serialization.JsonIgnore]
         public string PaginationNotice { get; private set; }
         /// <summary>原生谱字颜色；null沿用主显示颜色。旧文件无需迁移。</summary>
         public string TextColor { get; set; }
+        /// <summary>是否渲染谱码中的和弦注释；新谱和缺少此字段的旧谱默认关闭，不改动原始谱码。</summary>
+        public bool RenderChords { get; set; }
         public static SKColor ParseTextColor(string value)
         {
             if (value == null || value.Length != 7 || value[0] != '#' ||
@@ -192,7 +194,7 @@ namespace ImageColorChanger.Services.OnlineScores
             // 页面不参与排版缓存；字体/排版实现变更必须提升此版本。
             var plan = Layout == StructuredScoreLayout.Paginated ? PageLines : Layout == StructuredScoreLayout.Combined && CombinedPageLines != null ? new[] { CombinedPageLines } : null;
             bool manual = Layout == StructuredScoreLayout.Paginated ? PageLinesManual == true : Layout == StructuredScoreLayout.Combined && CombinedPageLinesManual == true;
-            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CurrentRenderRevision + "|Microsoft YaHei|Arial|" + text + "|" + background + "|" + Layout + "|" + manual + "|" + JsonSerializer.Serialize(plan) + "|" + Notation)));
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CurrentRenderRevision + "|Microsoft YaHei|Arial|" + text + "|" + background + "|" + RenderChords + "|" + Layout + "|" + manual + "|" + JsonSerializer.Serialize(plan) + "|" + Notation)));
         }
 
         public IReadOnlyList<string> Render(CancellationToken ct) => RenderWithColors(
@@ -231,19 +233,19 @@ namespace ImageColorChanger.Services.OnlineScores
                 CombinedPageLinesManual = true;
             if (Layout == StructuredScoreLayout.Paginated && PageLines == null)
             {
-                PageLines = StructuredScoreLayoutRenderer.CreatePageLines(Notation, Layout, ct);
+                PageLines = StructuredScoreLayoutRenderer.CreatePageLines(Notation, Layout, ct, RenderChords);
                 PageLinesManual = false;
             }
             else if (Layout == StructuredScoreLayout.Combined && CombinedPageLines == null)
             {
-                CombinedPageLines = StructuredScoreLayoutRenderer.CreatePageLines(Notation, Layout, ct)[0];
+                CombinedPageLines = StructuredScoreLayoutRenderer.CreatePageLines(Notation, Layout, ct, RenderChords)[0];
                 CombinedPageLinesManual = false;
             }
             // v2.12：五行内完整显示、副歌保护、最少页数、前页同量末页收余。
             // 无效数字仍由实际渲染拒绝，不能因刷新排版缓存覆盖有效手动编辑。
             else if (Layout != StructuredScoreLayout.LongPage && RenderRevision != CurrentRenderRevision)
             {
-                var canonical = StructuredScoreLayoutRenderer.CreatePageLines(Notation, Layout, ct);
+                var canonical = StructuredScoreLayoutRenderer.CreatePageLines(Notation, Layout, ct, RenderChords);
                 var stored = Layout == StructuredScoreLayout.Paginated ? PageLines : new[] { CombinedPageLines };
                 bool covers = stored.Length == 1 && stored[0].Sum(n => (long)n) == canonical.Sum(p => p.Sum(n => (long)n)) ||
                     stored.Length == canonical.Length && stored.Select((p, i) => p.Sum(n => (long)n) == canonical[i].Sum(n => (long)n)).All(ok => ok);
@@ -265,7 +267,7 @@ namespace ImageColorChanger.Services.OnlineScores
             RenderRevision = CurrentRenderRevision;
         }
 
-        /// <summary>主显示与编辑器共用：同旋律不同歌词，并且实际合谱结果恰好一页。</summary>
+        /// <summary>主显示与编辑器共用：同旋律不同歌词，最多5个谱行且正常字号下完整放进标准单页。</summary>
         internal bool PrepareSinglePageCombinedAvailability(CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
@@ -276,8 +278,8 @@ namespace ImageColorChanger.Services.OnlineScores
             try
             {
                 combined.PreparePageLines(ct);
-                bool available = StructuredScoreLayoutRenderer.GetCombinedPageCount(combined.Notation,
-                    combined.CombinedPageLines, combined.CombinedPageLinesManual == true, ct) == 1;
+                bool available = StructuredScoreLayoutRenderer.CanDisplayCombinedOnSinglePage(combined.Notation,
+                    combined.CombinedPageLines, combined.CombinedPageLinesManual == true, ct, combined.RenderChords);
                 CombinedPageLines = combined.CombinedPageLines;
                 CombinedPageLinesManual = combined.CombinedPageLinesManual;
                 return available;
@@ -329,9 +331,9 @@ namespace ImageColorChanger.Services.OnlineScores
                     var committed = expected.Select(p => Path.Combine(directory, Path.GetFileName(p))).ToArray();
                     firstBitmapReady(committed, page, bitmap); // 借用位图，仅在回调期间有效；PNG尚未编码。
                 }
-                var paths = pageReady == null ? StructuredScoreLayoutRenderer.Render(Notation, Layout, stage, ct, plan, text, background, ignoreSourcePageBreaks: manual)
+                var paths = pageReady == null ? StructuredScoreLayoutRenderer.Render(Notation, Layout, stage, ct, plan, text, background, ignoreSourcePageBreaks: manual, renderChords: RenderChords)
                     : StructuredScoreLayoutRenderer.RenderProgressively(Notation, Layout, stage, ct, plan, text, background, manual, PublishPage,
-                        firstBitmapReady == null ? null : PublishBitmap);
+                        firstBitmapReady == null ? null : PublishBitmap, renderChords: RenderChords);
                 // 后台显示返回空结果表示主动停止；不写成功索引，不将半套分页当作完成。
                 if (pageReady != null && ct.IsCancellationRequested) return Array.Empty<string>();
                 ct.ThrowIfCancellationRequested(); Directory.CreateDirectory(directory);
@@ -365,7 +367,7 @@ namespace ImageColorChanger.Services.OnlineScores
             if (File.Exists(target))
             {
                 var preview = TryReadPng(target);
-                if (preview?.Id == document.Id && preview.RenderRevision == CurrentRenderRevision && preview.Notation == document.Notation && preview.TextColor == document.TextColor && preview.Layout == document.Layout && preview.Page == document.Page && preview.Title == document.Title &&
+                if (preview?.Id == document.Id && preview.RenderRevision == CurrentRenderRevision && preview.Notation == document.Notation && preview.TextColor == document.TextColor && preview.RenderChords == document.RenderChords && preview.Layout == document.Layout && preview.Page == document.Page && preview.Title == document.Title &&
                     JsonSerializer.Serialize(preview.PageLines) == JsonSerializer.Serialize(document.PageLines) && JsonSerializer.Serialize(preview.CombinedPageLines) == JsonSerializer.Serialize(document.CombinedPageLines) &&
                     preview.PageLinesManual == document.PageLinesManual && preview.CombinedPageLinesManual == document.CombinedPageLinesManual)
                 {

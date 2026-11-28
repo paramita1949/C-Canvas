@@ -993,7 +993,7 @@ namespace ImageColorChanger.UI
         {
             Id = source.Id, Title = source.Title, Notation = source.Notation, ShigebenId = source.ShigebenId,
             NotationType = source.NotationType, Layout = source.Layout, Page = source.Page,
-            TextColor = source.TextColor, RenderRevision = source.RenderRevision, PreferredOpeningLayout = source.PreferredOpeningLayout,
+            TextColor = source.TextColor, RenderChords = source.RenderChords, RenderRevision = source.RenderRevision, PreferredOpeningLayout = source.PreferredOpeningLayout,
             Lyrics = source.Lyrics == null ? null : source.GetLyrics(), LyricsFromNotation = source.LyricsFromNotation,
             PageLinesManual = source.PageLinesManual, CombinedPageLinesManual = source.CombinedPageLinesManual,
             PageLines = source.PageLines?.Select(p => p.ToArray()).ToArray(), CombinedPageLines = source.CombinedPageLines?.ToArray()

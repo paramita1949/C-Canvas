@@ -75,7 +75,7 @@ namespace ImageColorChanger.Services.OnlineScores
             public Note Copy() => (Note)MemberwiseClone();
             public string Symbol, Accidental = "", Beat = "", Chord = "", Comment = "", Dynamics = "", Repeat = "", Key = "";
             public List<string> Marks = new(); public List<Note> Grace = new(); public bool GraceAfter;
-            public int Octave, Dots, Beams, Height, Measure, Ordinal, Voice, BeatCount = 4, BeatUnit = 4, RowIndex = -1, LyricIndex = -1;
+            public int Octave, Dots, Beams, Height, HeightWithoutChords, Measure, Ordinal, Voice, BeatCount = 4, BeatUnit = 4, RowIndex = -1, LyricIndex = -1;
             public float X, Y;
             public bool NoSplit, StopHairpin, HideBeat, PlayStart, Accompaniment;
             public char BeamTag, Hairpin;
@@ -418,6 +418,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 string tag = a.Groups[1].Value, text = a.Groups[3].Value;
                 string plus = a.Groups[2].Value; int height = plus.Length > 1 && char.IsDigit(plus[1]) ? int.Parse(plus[1..]) : plus.Length;
                 n.Height = Math.Max(n.Height, Math.Min(24, height));
+                if (tag != "hx") n.HeightWithoutChords = Math.Max(n.HeightWithoutChords, Math.Min(24, height));
                 switch (tag)
                 {
                     case "hx": n.Chord = NormalizeChord(text); break;
@@ -441,11 +442,11 @@ namespace ImageColorChanger.Services.OnlineScores
                 if (remaining[i] != '&') { suffix.Append(remaining[i++]); continue; }
                 int at = ++i;
                 if (i < remaining.Length && remaining[i] == '+')
-                { while (i < remaining.Length && remaining[i] == '+') i++; n.Height += Math.Min(24, i - at); continue; }
+                { while (i < remaining.Length && remaining[i] == '+') i++; int height = Math.Min(24, i - at); n.Height += height; n.HeightWithoutChords += height; continue; }
                 string mark = MarkNames.FirstOrDefault(m => remaining.AsSpan(i).StartsWith(m, StringComparison.Ordinal));
                 if (mark == null) throw Error(line, "未知音乐符号 " + remaining[(at - 1)..]);
                 n.Marks.Add(mark); i += mark.Length;
-                while (i < remaining.Length && remaining[i] == '+') { n.Height = Math.Min(24, n.Height + 1); i++; }
+                while (i < remaining.Length && remaining[i] == '+') { n.Height = Math.Min(24, n.Height + 1); n.HeightWithoutChords = Math.Min(24, n.HeightWithoutChords + 1); i++; }
             }
             tail = suffix.ToString();
         }
@@ -582,9 +583,18 @@ namespace ImageColorChanger.Services.OnlineScores
             if (encoded == null) throw Error(1, "渲染文件失败");
             using var file = new FileStream(path, FileMode.CreateNew); encoded.SaveTo(file);
         }
-        internal static RecordedScore Record(string source, int? verseIndex, CancellationToken ct, bool compact = true, SKColor? textColor = null, bool measureOnly = false)
+        internal static RecordedScore Record(string source, int? verseIndex, CancellationToken ct, bool compact = true, SKColor? textColor = null, bool measureOnly = false, bool renderChords = false)
         {
             var score = Parse(source, ct);
+            // 与诗歌本普通浏览一致：默认隐藏和弦；显式Off:hx仍优先，调号/呼吸记号不受影响。
+            foreach (var section in score.Sections)
+            {
+                section.HideChords |= !renderChords;
+                // 隐藏的hx+6等抬高标签也不占版面；保留普通注释和音乐符号自身的高度。
+                if (section.HideChords)
+                    foreach (var note in section.Blocks.OfType<SystemRow>().SelectMany(row => row.Voices.Concat(row.Segments.Select(s => s.Voice))).SelectMany(voice => voice.Notes))
+                        note.Height = note.HeightWithoutChords;
+            }
             // 在选节之前识别公共副歌，避免C1..C4被筛成单节后丢失段落身份。
             // 来源是解析节点而非原始字符串切割；副歌中的全部实际换行band共享保护范围。
             foreach (var section in score.Sections)
