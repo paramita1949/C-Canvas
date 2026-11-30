@@ -93,7 +93,7 @@ namespace ImageColorChanger.Managers
                             Id = file.Id,
                             Path = file.Path,
                             FileType = file.FileType,
-                            FolderName = onlineTag ?? BuildFileSearchFolderTag(folderName, file.FileType),
+                            FolderName = onlineTag ?? BuildFileSearchFolderTag(folderName, file.FileType, StructuredScoreDocument.IsScoreFile(file.Path)),
                             RootFolderId = folderId,
                             SearchFolderName = folderName,
                             IsOnlineScoreSearchResult = onlineTag != null,
@@ -430,12 +430,12 @@ namespace ImageColorChanger.Managers
             return $"{safeName} {tag}";
         }
 
-        private static string BuildFileSearchFolderTag(string folderName, FileType fileType)
+        private static string BuildFileSearchFolderTag(string folderName, FileType fileType, bool structuredScore = false)
         {
             string safeFolderName = string.IsNullOrWhiteSpace(folderName) ? "根目录" : folderName.Trim();
             string tag = fileType switch
             {
-                FileType.Image => "[图片]",
+                FileType.Image => structuredScore ? "[码谱]" : "[图片]",
                 FileType.Video => "[视频]",
                 FileType.Audio => "[音频]",
                 _ => "[文件]"

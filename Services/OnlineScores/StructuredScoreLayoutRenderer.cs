@@ -12,94 +12,187 @@ namespace ImageColorChanger.Services.OnlineScores
     /// <summary>使用解析器的完整音乐系统作为分页单位，不扫描像素猜测切割位置。</summary>
     public static class StructuredScoreLayoutRenderer
     {
+        internal const string InvalidManualPlanNotice = "旧手动分页与当前谱行不匹配，已恢复自动分页。";
         public const int Width = 1920, PageHeight = 1440;
         internal const int AutomaticRowsPerPage = 5;
         private const float Scale = 1920f / 1800f, BottomMargin = 42;
-
-        public static (int Height, float[] Bottoms) GetCutPreview(string source, StructuredScoreLayout layout, int verse, string path, CancellationToken ct, bool renderChords = false)
+        private static float OutputScale(StructuredScoreRenderStyle style) => (style?.Snapshot.PageWidth ?? Width)/1800f;
+        internal static int[][] MeasureBandLines(string source,CancellationToken ct,bool renderChords,StructuredScoreRenderStyle renderStyle)
         {
-            using var score = ExtendedScoreNotationRenderer.Record(source, layout == StructuredScoreLayout.Combined ? null : verse, ct, renderChords: renderChords);
-            using var bitmap = NewBitmap(checked((int)Math.Ceiling((score.Height + BottomMargin) * Scale)));
-            using var canvas = new SKCanvas(bitmap); canvas.Clear(SKColors.White); canvas.Scale(Scale);
+            int count=ExtendedScoreNotationRenderer.VerseCount(source,ct);var result=new int[count][];
+            for(int verse=0;verse<count;verse++)
+            {using var score=ExtendedScoreNotationRenderer.Record(source,verse,ct,measureOnly:true,renderChords:renderChords,renderStyle:renderStyle);result[verse]=new[]{score.Bands.Count};}
+            return result;
+        }
+        internal static string BandIdentity(string source,StructuredScoreLayout layout,CancellationToken ct,bool renderChords,StructuredScoreRenderStyle renderStyle)
+        {
+            int count=layout==StructuredScoreLayout.Combined?1:ExtendedScoreNotationRenderer.VerseCount(source,ct);
+            var identities=new List<string>();
+            for(int verse=0;verse<count;verse++)
+            {
+                using var score=ExtendedScoreNotationRenderer.Record(source,layout==StructuredScoreLayout.Combined?null:verse,ct,measureOnly:true,renderChords:renderChords,renderStyle:renderStyle);
+                identities.Add(score.Bands.Count+":"+score.BandIdentity);
+            }
+            return string.Join("|",identities);
+        }
+        internal static string ManualHeightNotice(string source,StructuredScoreLayout layout,int[][] plan,CancellationToken ct,bool renderChords,StructuredScoreRenderStyle renderStyle)
+        {
+            renderStyle=StructuredScoreRenderStyle.ForCurrentEngine(renderStyle);
+            if(plan==null||layout==StructuredScoreLayout.LongPage)return null;
+            float Scale=renderStyle==null?1:OutputScale(renderStyle);
+            int count=layout==StructuredScoreLayout.Combined?1:ExtendedScoreNotationRenderer.VerseCount(source,ct);
+            var rows=new List<float>();float header=0;
+            const string tallPageNotice="此页超高，保留完整长图；请调整分页脚本或使用长页。";
+            bool tallPage=false;
+            for(int verse=0;verse<count;verse++)
+            {
+                using var score=ExtendedScoreNotationRenderer.Record(source,layout==StructuredScoreLayout.Combined?null:verse,ct,measureOnly:true,renderChords:renderChords,renderStyle:renderStyle);
+                header=Math.Max(header,score.HeaderHeight);
+                if(plan.Length!=1&&plan.Length!=count)return InvalidManualPlanNotice;
+                if(plan.Length!=1 && (plan[verse]==null || plan[verse].Any(n=>n<=0) || plan[verse].Sum(n=>(long)n)!=score.Bands.Count))
+                    return InvalidManualPlanNotice;
+                if(plan.Length!=1 && renderStyle!=null) foreach(var page in ReadPageLines(plan[verse],score.Bands.Count))
+                    if((header+score.Bands.Skip(page.Start).Take(page.End-page.Start).Sum(b=>b.Bottom-b.Top))*Scale+renderStyle.Snapshot.MarginBottomPx>renderStyle.Snapshot.PageHeight)
+                        tallPage=true; // 后续节仍需检查覆盖；漏行比超高优先。
+                rows.AddRange(score.Bands.Select(b=>b.Bottom-b.Top));
+            }
+            if(plan.Length==1)
+            {
+                if(plan[0]==null || plan[0].Any(n=>n<=0) || plan[0].Sum(n=>(long)n)!=rows.Count)
+                    return InvalidManualPlanNotice;
+                if(renderStyle!=null) foreach(var page in ReadPageLines(plan[0],rows.Count))
+                    if((header+rows.Skip(page.Start).Take(page.End-page.Start).Sum())*Scale+renderStyle.Snapshot.MarginBottomPx>renderStyle.Snapshot.PageHeight)
+                        return tallPageNotice;
+            }
+            return tallPage ? tallPageNotice : null;
+        }
+
+        public static (int Height, float[] Bottoms) GetCutPreview(string source, StructuredScoreLayout layout, int verse, string path, CancellationToken ct, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null)
+        {
+            float Scale=OutputScale(renderStyle);
+            using var score = ExtendedScoreNotationRenderer.Record(source, layout == StructuredScoreLayout.Combined ? null : verse, ct, renderChords: renderChords, renderStyle: renderStyle);
+            using var bitmap = NewBitmap(checked((int)Math.Ceiling((score.Height + BottomMargin) * Scale)), renderStyle);
+            using var canvas = new SKCanvas(bitmap); canvas.Clear(renderStyle==null?SKColors.White:SKColors.Transparent); canvas.Scale(Scale);
             DrawBand(canvas, score, 0, score.Height, 0); DrawVerseLabels(canvas, score, 0, score.HeaderHeight, score.HeaderHeight);
             Save(bitmap, path, ct, new List<string>());
             return (bitmap.Height, score.Bands.Select(b => b.Bottom * Scale).ToArray());
         }
 
-        public static int[][] CreatePageLines(string source, StructuredScoreLayout layout, CancellationToken ct, bool renderChords = false)
+        public static int[][] CreatePageLines(string source, StructuredScoreLayout layout, CancellationToken ct, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null)
         {
+            renderStyle=StructuredScoreRenderStyle.ForCurrentEngine(renderStyle);
             if (layout == StructuredScoreLayout.LongPage) throw new ScoreIntegrationException("长页不需要分页数据。");
             int count = layout == StructuredScoreLayout.Combined ? 1 : ExtendedScoreNotationRenderer.VerseCount(source, ct);
-            var plan = new int[count][];
-            for (int verse = 0; verse < count; verse++)
+            var recordings = new List<ExtendedScoreNotationRenderer.RecordedScore>();
+            try
             {
-                using var score = ExtendedScoreNotationRenderer.Record(source, layout == StructuredScoreLayout.Combined ? null : verse, ct, measureOnly: true, renderChords: renderChords);
-                plan[verse] = SelectAutomaticPages(score).Select(p => p.End - p.Start).ToArray();
+                for (int verse = 0; verse < count; verse++)
+                    recordings.Add(ExtendedScoreNotationRenderer.Record(source, layout == StructuredScoreLayout.Combined ? null : verse, ct, measureOnly: true, renderChords: renderChords, renderStyle: renderStyle));
+                return CreateAutomaticPageLines(recordings, renderStyle);
             }
-            return plan;
+            finally { foreach (var score in recordings) score.Dispose(); }
+        }
+
+        /// <summary>每个歌词节单独选页，再按演唱顺序汇总切点。</summary>
+        private static int[][] CreateAutomaticPageLines(IReadOnlyList<ExtendedScoreNotationRenderer.RecordedScore> recordings, StructuredScoreRenderStyle renderStyle)
+        {
+            if (recordings.Count == 0) return Array.Empty<int[]>();
+            var counts = recordings.SelectMany(score => SelectAutomaticPages(score, renderStyle))
+                .Select(page => page.End - page.Start).ToArray();
+            return new[] { counts };
+        }
+
+        /// <summary>只把与旧版逐歌词节自动算法逐项完全一致的旧分页认作自动；偏离项仍视为用户切点。</summary>
+        internal static bool MatchesLegacyAutomaticPageLines(string source, int[][] stored, CancellationToken ct,
+            bool renderChords, StructuredScoreRenderStyle currentStyle)
+        {
+            int count = ExtendedScoreNotationRenderer.VerseCount(source, ct);
+            if (stored == null || stored.Length != count) return false;
+            bool Matches(StructuredScoreRenderStyle style)
+            {
+                for (int verse = 0; verse < count; verse++)
+                {
+                    using var score = ExtendedScoreNotationRenderer.Record(source, verse, ct, measureOnly: true,
+                        renderChords: renderChords, renderStyle: style);
+                    var expected = SelectAutomaticPages(score, style).Select(p => p.End - p.Start).ToArray();
+                    if (stored[verse] == null || !stored[verse].SequenceEqual(expected)) return false;
+                }
+                return true;
+            }
+
+            // v2.4及更早方案使用标准几何；大字版逐节旧计划可按文件/当前冻结样式复核。
+            return Matches(null) || currentStyle != null && Matches(currentStyle);
         }
 
         /// <summary>按实际合页切分计数，不生成位图；与渲染共用同一分页实现。</summary>
-        internal static int GetCombinedPageCount(string source, int[] pageLines, bool ignoreSourcePageBreaks, CancellationToken ct, bool renderChords = false)
+        internal static int GetCombinedPageCount(string source, int[] pageLines, bool ignoreSourcePageBreaks, CancellationToken ct, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null)
         {
             ct.ThrowIfCancellationRequested();
-            using var score = ExtendedScoreNotationRenderer.Record(source, null, ct, measureOnly: true, renderChords: renderChords);
-            return SelectPages(score, pageLines, ignoreSourcePageBreaks).Count;
+            using var score = ExtendedScoreNotationRenderer.Record(source, null, ct, measureOnly: true, renderChords: renderChords, renderStyle: renderStyle);
+            return SelectPages(score, pageLines, ignoreSourcePageBreaks, renderStyle).Count;
         }
 
         /// <summary>合页必须在正常字号、间距和留白下放进标准页面，不能以一张长图冒充单页。</summary>
         internal static bool CanDisplayCombinedOnSinglePage(string source, int[] pageLines, bool ignoreSourcePageBreaks,
-            CancellationToken ct, bool renderChords = false)
+            CancellationToken ct, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null)
         {
             ct.ThrowIfCancellationRequested();
-            using var score = ExtendedScoreNotationRenderer.Record(source, null, ct, measureOnly: true, renderChords: renderChords);
-            return SelectPages(score, pageLines, ignoreSourcePageBreaks).Count == 1 && CombinedFitsNativePage(score);
+            using var score = ExtendedScoreNotationRenderer.Record(source, null, ct, measureOnly: true, renderChords: renderChords, renderStyle: renderStyle);
+            return SelectPages(score, pageLines, ignoreSourcePageBreaks, renderStyle).Count == 1 && CombinedFitsNativePage(score, renderStyle);
         }
 
-        private static bool CombinedFitsNativePage(ExtendedScoreNotationRenderer.RecordedScore score)
+        private static bool CombinedFitsNativePage(ExtendedScoreNotationRenderer.RecordedScore score, StructuredScoreRenderStyle renderStyle = null)
         {
-            if (score.Bands.Count == 0 || score.Bands.Count > AutomaticRowsPerPage) return false;
-            float height = score.HeaderHeight + BottomMargin;
+            float Scale=OutputScale(renderStyle);
+            if (score.Bands.Count == 0 || score.Bands.Count > (renderStyle?.Snapshot.MaximumBandsPerPage ?? AutomaticRowsPerPage)) return false;
+            float height = score.HeaderHeight + (renderStyle?.Snapshot.MarginBottomPx/Scale ?? BottomMargin);
             foreach (var band in score.Bands) height += band.Bottom - band.Top;
-            return Math.Ceiling(height * Scale) <= PageHeight;
+            return Math.Ceiling(height * Scale) <= (renderStyle?.Snapshot.PageHeight ?? PageHeight);
         }
 
-        private static IReadOnlyList<(int Start, int End)> SelectPages(ExtendedScoreNotationRenderer.RecordedScore score, int[] pageLines, bool ignoreSourcePageBreaks)
+        private static IReadOnlyList<(int Start, int End)> SelectPages(ExtendedScoreNotationRenderer.RecordedScore score, int[] pageLines, bool ignoreSourcePageBreaks, StructuredScoreRenderStyle renderStyle = null)
         {
             if (pageLines != null)
             {
                 var pages = ReadPageLines(pageLines, score.Bands.Count); // 无效方案不能被自动优化掩盖。
                 if (ignoreSourcePageBreaks) return pages; // 人工数字完整优先，不额外切断。
             }
-            return SelectAutomaticPages(score);
+            return SelectAutomaticPages(score, renderStyle);
         }
 
-        private static IReadOnlyList<(int Start, int End)> SelectAutomaticPages(ExtendedScoreNotationRenderer.RecordedScore score)
+        private static IReadOnlyList<(int Start, int End)> SelectAutomaticPages(ExtendedScoreNotationRenderer.RecordedScore score, StructuredScoreRenderStyle renderStyle = null)
         {
+            float Scale=OutputScale(renderStyle);
             int count = score.Bands.Count;
+            int maxBands=renderStyle?.Snapshot.MaximumBandsPerPage ?? AutomaticRowsPerPage;
+            var heights = score.Bands.Select(b => b.Bottom - b.Top).ToArray();
+            float headerHeight = score.HeaderHeight;
+            bool Fits(int start,int end) => end-start<=maxBands && (renderStyle==null || Math.Ceiling((headerHeight+heights.Skip(start).Take(end-start).Sum())*Scale+renderStyle.Snapshot.MarginBottomPx)<=renderStyle.Snapshot.PageHeight);
+            if(renderStyle!=null) for(int i=0;i<count;i++) if(!Fits(i,i+1))throw new ScoreIntegrationException("单个谱行超出当前画布高度，请减小字号、调整间距或使用长页；没有缩字或裁断。");
             if (count == 0) return Array.Empty<(int Start, int End)>();
-            if (count <= AutomaticRowsPerPage) return new[] { (Start: 0, End: count) };
+            if (count <= maxBands && Fits(0,count)) return new[] { (Start: 0, End: count) };
             var forbidden = new bool[count + 1];
             var required = new bool[count + 1];
             foreach (var chorus in score.ChorusRanges)
             {
-                if (chorus.End - chorus.Start <= AutomaticRowsPerPage)
+                if (chorus.End - chorus.Start <= maxBands && Fits(chorus.Start,chorus.End))
                     for (int i = chorus.Start + 1; i < chorus.End; i++) forbidden[i] = true;
                 else
                 {
-                    // 超长副歌只在自身内均分，不把它的开头强塞进主歌页。
+                    // 行数或实测高度超容量的副歌自动续页；首尾独立，不能混入相邻主歌页。
                     required[chorus.Start] = required[chorus.End] = true;
                 }
             }
             var requiredPrefix = new int[count + 1];
             for (int i = 1; i <= count; i++) requiredPrefix[i] = requiredPrefix[i - 1] + (required[i] ? 1 : 0);
-            bool Allowed(int start, int end) => !forbidden[end] && requiredPrefix[end - 1] == requiredPrefix[start];
+            bool Allowed(int start, int end) => Fits(start,end) && !forbidden[end] && requiredPrefix[end - 1] == requiredPrefix[start];
             var minimum = Enumerable.Repeat(int.MaxValue, count + 1).ToArray(); minimum[0] = 0;
             for (int end = 1; end <= count; end++)
-                for (int start = Math.Max(0, end - AutomaticRowsPerPage); start < end; start++)
+                for (int start = Math.Max(0, end - maxBands); start < end; start++)
                     if (Allowed(start, end) && minimum[start] != int.MaxValue)
                         minimum[end] = Math.Min(minimum[end], minimum[start] + 1);
             int pageCount = minimum[count];
+            if(pageCount==int.MaxValue)throw new ScoreIntegrationException("当前方案无法完整分页，请调整字号或使用长页。");
             // 总行数 -> 能完整容纳的最少页数 -> 前页同量、末页收余。
             // 单行尾页也允许；不能为了避短尾页把少行页移到前面。
             int frontRows = (int)Math.Ceiling((double)count / pageCount);
@@ -120,14 +213,13 @@ namespace ImageColorChanger.Services.OnlineScores
             double target = (double)count / pageCount;
             var costs = Enumerable.Repeat(double.PositiveInfinity, count + 1).ToArray(); costs[0] = 0;
             var previous = new int[count + 1];
-            var references = score.PageBreaks.ToHashSet();
             for (int end = 1; end <= count; end++)
-                for (int start = Math.Max(0, end - AutomaticRowsPerPage); start < end; start++)
+                for (int start = Math.Max(0, end - maxBands); start < end; start++)
                 {
                     if (!Allowed(start, end) || minimum[start] == int.MaxValue || minimum[end] != minimum[start] + 1) continue;
                     int rows = end - start;
                     double cost = costs[start] + Math.Pow(rows - target, 2) * 100
-                        - (references.Contains(end) ? 1 : 0);
+                        - (score.PageBreaks.Contains(end) ? 1 : 0);
                     // 同等均衡时前页稍满；原谱切点只是低权重参考，不能拆开完整副歌。
                     if (cost < costs[end] - .001 || Math.Abs(cost - costs[end]) <= .001 && rows < end - previous[end])
                     { costs[end] = cost; previous[end] = start; }
@@ -138,18 +230,23 @@ namespace ImageColorChanger.Services.OnlineScores
         }
 
         public static IReadOnlyList<string> Render(string source, StructuredScoreLayout layout, string outputDirectory, CancellationToken ct, int[][] pageLines = null,
-            SKColor? textColor = null, SKColor? backgroundColor = null, bool ignoreSourcePageBreaks = false, bool renderChords = false)
-            => RenderCore(source, layout, outputDirectory, ct, pageLines, textColor, backgroundColor, ignoreSourcePageBreaks, null, renderChords: renderChords);
+            SKColor? textColor = null, SKColor? backgroundColor = null, bool ignoreSourcePageBreaks = false, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool transparentSurface = false)
+            => RenderCore(source, layout, outputDirectory, ct, pageLines, textColor, backgroundColor, ignoreSourcePageBreaks, null, renderChords: renderChords, renderStyle: renderStyle, transparentSurface:transparentSurface);
 
         internal static IReadOnlyList<string> RenderProgressively(string source, StructuredScoreLayout layout, string outputDirectory, CancellationToken ct,
             int[][] pageLines, SKColor textColor, SKColor backgroundColor, bool ignoreSourcePageBreaks, Action<IReadOnlyList<string>, int> pageReady,
-            Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady = null, bool renderChords = false)
-            => RenderCore(source, layout, outputDirectory, ct, pageLines, textColor, backgroundColor, ignoreSourcePageBreaks, pageReady, firstBitmapReady, renderChords);
+            Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady = null, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool transparentSurface = false, int preferredPage = 0)
+            => RenderCore(source, layout, outputDirectory, ct, pageLines, textColor, backgroundColor, ignoreSourcePageBreaks, pageReady, firstBitmapReady, renderChords, renderStyle, transparentSurface, preferredPage);
 
         private static IReadOnlyList<string> RenderCore(string source, StructuredScoreLayout layout, string outputDirectory, CancellationToken ct, int[][] pageLines,
             SKColor? textColor, SKColor? backgroundColor, bool ignoreSourcePageBreaks, Action<IReadOnlyList<string>, int> pageReady,
-            Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady = null, bool renderChords = false)
+            Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady = null, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool transparentSurface = false, int preferredPage = 0)
         {
+            renderStyle=StructuredScoreRenderStyle.ForCurrentEngine(renderStyle);renderStyle?.Validate();
+            float Scale=OutputScale(renderStyle);
+            int PageHeight=renderStyle?.Snapshot.PageHeight ?? StructuredScoreLayoutRenderer.PageHeight;
+            float BottomMargin=renderStyle?.Snapshot.MarginBottomPx/Scale ?? StructuredScoreLayoutRenderer.BottomMargin;
+            SKBitmap NewBitmap(int height)=>StructuredScoreLayoutRenderer.NewBitmap(height,renderStyle,transparentSurface);
             if (!Enum.IsDefined(layout)) throw new ScoreIntegrationException("未知歌谱版式。");
             ct.ThrowIfCancellationRequested(); Directory.CreateDirectory(outputDirectory);
             int count = layout == StructuredScoreLayout.Combined ? 1 : ExtendedScoreNotationRenderer.VerseCount(source, ct);
@@ -176,20 +273,23 @@ namespace ImageColorChanger.Services.OnlineScores
                 for (int verse = 0; verse < count; verse++)
                 {
                     if (StopRequested()) return CanceledOutput();
-                    recordings.Add(ExtendedScoreNotationRenderer.Record(source, layout == StructuredScoreLayout.Combined ? null : verse, ct, textColor: textColor, measureOnly: lazyVerses, renderChords: renderChords));
+                    recordings.Add(ExtendedScoreNotationRenderer.Record(source, layout == StructuredScoreLayout.Combined ? null : verse, ct, textColor: textColor, measureOnly: lazyVerses, renderChords: renderChords, renderStyle: renderStyle));
                 }
-                if (layout != StructuredScoreLayout.LongPage && pageLines != null && !ignoreSourcePageBreaks)
+                if (layout != StructuredScoreLayout.LongPage && !ignoreSourcePageBreaks)
                 {
-                    // 老自动数字可覆盖全曲或分节；先校验覆盖，再按统一段落策略重算。
-                    if (pageLines.Length == 1 && recordings.Count > 1)
-                        ReadPageLines(pageLines[0], recordings.Sum(s => s.Bands.Count));
-                    else
+                    // 自动数字只是派生结果；先验证旧数据覆盖，再消费与编辑器相同的整首/分节计划。
+                    if (pageLines != null)
                     {
-                        if (pageLines.Length != recordings.Count) throw new ScoreIntegrationException("分页数据的歌词节数与谱文不符。");
-                        for (int i = 0; i < recordings.Count; i++)
-                            ReadPageLines(pageLines[i], recordings[i].Bands.Count);
+                        if (pageLines.Length == 1 && recordings.Count > 1)
+                            ReadPageLines(pageLines[0], recordings.Sum(s => s.Bands.Count));
+                        else
+                        {
+                            if (pageLines.Length != recordings.Count) throw new ScoreIntegrationException("分页数据的歌词节数与谱文不符。");
+                            for (int i = 0; i < recordings.Count; i++)
+                                ReadPageLines(pageLines[i], recordings[i].Bands.Count);
+                        }
                     }
-                    pageLines = recordings.Select(s => SelectAutomaticPages(s).Select(p => p.End - p.Start).ToArray()).ToArray();
+                    pageLines = CreateAutomaticPageLines(recordings, renderStyle);
                 }
                 IReadOnlyList<string> expected = null;
                 if (pageReady != null || firstBitmapReady != null)
@@ -199,23 +299,23 @@ namespace ImageColorChanger.Services.OnlineScores
                     else if (layout == StructuredScoreLayout.Paginated && pageLines?.Length == 1 && recordings.Count > 1)
                     {
                         var cuts = ReadPageLines(pageLines[0], recordings.Sum(s => s.Bands.Count));
-                        pages = cuts.Count; // 只有人工全曲方案会进入此分支，不再按原谱*拆开。
+                        pages = cuts.Count; // 人工全曲方案或自动短谱一页；不再按歌词节/原谱*切开。
                     }
                     else
                     {
                         if (pageLines != null && pageLines.Length != recordings.Count)
                             throw new ScoreIntegrationException("分页数据的歌词节数与谱文不符，请修改此文件的PageLines。");
-                        pages = recordings.Select((s, i) => SelectPages(s, pageLines?[i], ignoreSourcePageBreaks).Count).Sum();
+                        pages = recordings.Select((s, i) => SelectPages(s, pageLines?[i], ignoreSourcePageBreaks, renderStyle).Count).Sum();
                     }
                     expected = Enumerable.Range(1, pages).Select(n => Path.Combine(outputDirectory, $"page-{n:0000}.png")).ToArray();
                 }
                 bool SavePage(SKBitmap bitmap, string path)
                 {
                     if (StopRequested()) return false;
-                    if (output.Count == 0) firstBitmapReady?.Invoke(expected, 0, bitmap);
+                    if (output.Count == 0) firstBitmapReady?.Invoke(expected, int.Parse(Path.GetFileNameWithoutExtension(path).AsSpan(5))-1, bitmap);
                     if (!Save(bitmap, path, ct, output)) { StopRequested(); return false; }
                     if (StopRequested()) return false;
-                    pageReady?.Invoke(expected, output.Count - 1);
+                    pageReady?.Invoke(expected, int.Parse(Path.GetFileNameWithoutExtension(path).AsSpan(5))-1);
                     return !StopRequested();
                 }
                 if (layout == StructuredScoreLayout.LongPage)
@@ -224,7 +324,7 @@ namespace ImageColorChanger.Services.OnlineScores
                     foreach (var score in recordings) height += score.Height - score.HeaderHeight;
                     height += (count - 1) * 40 + BottomMargin;
                     using var bitmap = NewBitmap(checked((int)Math.Ceiling(height * Scale)));
-                    using var canvas = new SKCanvas(bitmap); canvas.Clear(backgroundColor ?? SKColors.White); canvas.Scale(Scale);
+                    using var canvas = new SKCanvas(bitmap); canvas.Clear(renderStyle==null&&!transparentSurface ? backgroundColor ?? SKColors.White : SKColors.Transparent); canvas.Scale(Scale);
                     DrawBand(canvas, recordings[0], 0, recordings[0].HeaderHeight, 0);
                     float y = recordings[0].HeaderHeight;
                     foreach (var score in recordings)
@@ -239,7 +339,15 @@ namespace ImageColorChanger.Services.OnlineScores
                 {
                     if (layout == StructuredScoreLayout.Paginated && pageLines?.Length == 1 && recordings.Count > 1)
                     {
-                        // 数字编辑器的单行方案覆盖全曲，不强迫用户按歌词节分别填写。
+                        // 全曲单数组覆盖顺序正文：人工数字及自动短谱一页使用同一绘制路径。
+                        // 渐进模式可能只量了后续节；跨节输出前必须补全录制，不能绘制空Picture。
+                        if (lazyVerses)
+                            for (int verse = 0; verse < recordings.Count; verse++)
+                            {
+                                var measured = recordings[verse];
+                                recordings[verse] = ExtendedScoreNotationRenderer.Record(source, verse, ct, textColor: textColor, renderChords: renderChords, renderStyle: renderStyle);
+                                measured.Dispose();
+                            }
                         var rows = recordings.SelectMany((score, verse) => score.Bands.Select((band, index) => (Score: score, Band: band, Verse: verse, Index: index))).ToArray();
                         var heights = rows.Select(row => row.Band.Bottom - row.Band.Top).ToArray();
                         var pages = ReadPageLines(pageLines[0], heights.Length);
@@ -250,16 +358,18 @@ namespace ImageColorChanger.Services.OnlineScores
                             float height = header.HeaderHeight + BottomMargin;
                             for (int i = page.Start; i < page.End; i++) height += heights[i];
                             using var bitmap = NewBitmap(Math.Max(PageHeight, checked((int)Math.Ceiling(height * Scale))));
-                            using var canvas = new SKCanvas(bitmap); canvas.Clear(backgroundColor ?? SKColors.White); canvas.Scale(Scale);
+                            using var canvas = new SKCanvas(bitmap); canvas.Clear(renderStyle==null&&!transparentSurface ? backgroundColor ?? SKColors.White : SKColors.Transparent); canvas.Scale(Scale);
                             DrawBand(canvas, header, 0, header.HeaderHeight, 0);
                             float y = header.HeaderHeight;
+                            float extraGap = SparsePageGap(renderStyle, page.End - page.Start, height, Scale);
+                            float horizontal = PageBodyOffset(rows.Skip(page.Start).Take(page.End - page.Start).Select(r => (r.Score, r.Index)));
                             for (int i = page.Start; i < page.End; i++)
                             {
-                                var row = rows[i]; DrawBand(canvas, row.Score, row.Band.Top, row.Band.Bottom, y);
+                                var row = rows[i]; DrawBand(canvas, row.Score, row.Band.Top, row.Band.Bottom, y, horizontal);
                                 if (i == page.Start || rows[i - 1].Verse != row.Verse)
                                     DrawVerseLabels(canvas, row.Score, row.Index, row.Band.Top, y, textColor,
-                                        i == page.Start && pages.Count > 1 ? (output.Count + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + "." : null);
-                                y += heights[i];
+                                        i == page.Start && pages.Count > 1 ? (output.Count + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + "." : null, horizontal);
+                                y += heights[i] + extraGap;
                             }
                             if (!SavePage(bitmap, Path.Combine(outputDirectory, $"page-{output.Count + 1:0000}.png"))) return CanceledOutput();
                         }
@@ -267,45 +377,52 @@ namespace ImageColorChanger.Services.OnlineScores
                     }
                     if (pageLines != null && pageLines.Length != recordings.Count)
                         throw new ScoreIntegrationException("分页数据的歌词节数与谱文不符，请修改此文件的PageLines。");
-                    for (int verse = 0; verse < recordings.Count; verse++)
+                    var versePlans=recordings.Select((score,verse)=>SelectPages(score,pageLines?[verse],ignoreSourcePageBreaks,renderStyle)).ToArray();
+                    var offsets=new int[recordings.Count];for(int v=1;v<offsets.Length;v++)offsets[v]=offsets[v-1]+versePlans[v-1].Count;
+                    preferredPage=Math.Clamp(preferredPage,0,offsets[^1]+versePlans[^1].Count-1);
+                    int preferredVerse=Enumerable.Range(0,recordings.Count).Last(v=>offsets[v]<=preferredPage);
+                    foreach(int verse in Enumerable.Range(0,recordings.Count).OrderBy(v=>pageReady!=null&&v==preferredVerse?0:1))
                     {
                         if (StopRequested()) return CanceledOutput();
                         if (lazyVerses)
                         {
                             var measured = recordings[verse];
-                            recordings[verse] = ExtendedScoreNotationRenderer.Record(source, verse, ct, textColor: textColor, renderChords: renderChords);
+                            recordings[verse] = ExtendedScoreNotationRenderer.Record(source, verse, ct, textColor: textColor, renderChords: renderChords, renderStyle: renderStyle);
                             measured.Dispose();
                         }
                         var score = recordings[verse];
                         var heights = score.Bands.Select(b => b.Bottom - b.Top).ToArray();
-                        var pages = SelectPages(score, pageLines?[verse], ignoreSourcePageBreaks);
+                        var pages = SelectPages(score, pageLines?[verse], ignoreSourcePageBreaks, renderStyle);
                         if (layout == StructuredScoreLayout.Combined &&
-                            (pages.Count != 1 || !CombinedFitsNativePage(score)))
+                            (pages.Count != 1 || !CombinedFitsNativePage(score, renderStyle)))
                             throw new ScoreIntegrationException("合页须在正常字号下完整放入一页且不超过5个谱行，请改用分页或长页。");
-                        foreach (var page in pages)
+                        foreach(var job in pages.Select((page,index)=>(Page:page,Index:index)).OrderBy(j=>pageReady!=null&&offsets[verse]+j.Index==preferredPage?0:1))
                         {
+                            var page=job.Page;int pageIndex=offsets[verse]+job.Index;
                             if (StopRequested()) return CanceledOutput();
                             float contentHeight = score.HeaderHeight + BottomMargin;
                             for (int i = page.Start; i < page.End; i++) contentHeight += heights[i];
                             // 合页固定标准画布；分页仍保留人工切分优先的较高页面，不裁断。
                             using var bitmap = NewBitmap(layout == StructuredScoreLayout.Combined ? PageHeight :
                                 Math.Max(PageHeight, checked((int)Math.Ceiling(contentHeight * Scale))));
-                            using var canvas = new SKCanvas(bitmap); canvas.Clear(backgroundColor ?? SKColors.White); canvas.Scale(Scale);
+                            using var canvas = new SKCanvas(bitmap); canvas.Clear(renderStyle==null&&!transparentSurface ? backgroundColor ?? SKColors.White : SKColors.Transparent); canvas.Scale(Scale);
                             DrawBand(canvas, score, 0, score.HeaderHeight, 0);
                             float y = score.HeaderHeight;
+                            float extraGap = SparsePageGap(renderStyle, page.End - page.Start, contentHeight, Scale);
+                            float horizontal = PageBodyOffset(Enumerable.Range(page.Start, page.End - page.Start).Select(i => (score, i)));
                             for (int i = page.Start; i < page.End; i++)
                             {
-                                var band = score.Bands[i]; DrawBand(canvas, score, band.Top, band.Bottom, y);
+                                var band = score.Bands[i]; DrawBand(canvas, score, band.Top, band.Bottom, y, horizontal);
                                 if (i == page.Start) DrawVerseLabels(canvas, score, i, band.Top, y, textColor,
                                     layout == StructuredScoreLayout.Paginated && (pages.Count > 1 || recordings.Count > 1) ?
-                                        (output.Count + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + "." : null);
-                                y += band.Bottom - band.Top;
+                                        (pageIndex + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + "." : null, horizontal);
+                                y += band.Bottom - band.Top + extraGap;
                             }
-                            if (!SavePage(bitmap, Path.Combine(outputDirectory, $"page-{output.Count + 1:0000}.png"))) return CanceledOutput();
+                            if (!SavePage(bitmap, Path.Combine(outputDirectory, $"page-{pageIndex + 1:0000}.png"))) return CanceledOutput();
                         }
                     }
                 }
-                return output;
+                return output.OrderBy(p=>p,StringComparer.Ordinal).ToArray();
             }
             catch
             {
@@ -313,6 +430,16 @@ namespace ImageColorChanger.Services.OnlineScores
                 throw;
             }
             finally { foreach (var score in recordings) score.Dispose(); }
+        }
+
+        // 仅分配固定页的净余量；contentHeight 已含页头、原行距和底边距。
+        private static float SparsePageGap(StructuredScoreRenderStyle style, int bands, float contentHeight, float scale)
+        {
+            if (style?.BasePresetId != "large-print-4x3-v2" || bands is not (3 or 4)) return 0;
+            var s = style.Snapshot;
+            float sparePx = Math.Max(0, s.PageHeight - (float)Math.Ceiling(contentHeight * scale));
+            // 留下一份空白在页底，每道新增间隔最多半个歌词字号。
+            return Math.Min(sparePx / bands, s.LyricSizePx / 2) / scale;
         }
 
         private static IReadOnlyList<(int Start, int End)> ReadPageLines(int[] counts, int totalLines)
@@ -327,32 +454,50 @@ namespace ImageColorChanger.Services.OnlineScores
             return pages;
         }
 
-        private static SKBitmap NewBitmap(int height)
+        private static SKBitmap NewBitmap(int height, StructuredScoreRenderStyle renderStyle = null,bool transparentSurface=false)
         {
             if (height <= 0) throw new ScoreIntegrationException("歌谱高度无效。");
-            var bitmap = new SKBitmap(Width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
+            var bitmap = new SKBitmap(renderStyle?.Snapshot.PageWidth ?? Width, height, SKColorType.Bgra8888, renderStyle==null&&!transparentSurface ? SKAlphaType.Opaque : SKAlphaType.Premul);
             if (bitmap.GetPixels() == IntPtr.Zero) { bitmap.Dispose(); throw new ScoreIntegrationException("无法分配歌谱图像，请使用分页版。"); }
             return bitmap;
         }
-        private static void DrawBand(SKCanvas canvas, ExtendedScoreNotationRenderer.RecordedScore score, float top, float bottom, float y)
+        private static float PageBodyOffset(IEnumerable<(ExtendedScoreNotationRenderer.RecordedScore Score, int Index)> rows)
+        {
+            var items = rows.Where(r => r.Score.BodyCenter.HasValue && r.Score.BodyLeft.HasValue && r.Score.BodyRight.HasValue && r.Index < r.Score.BandInkBounds.Count).ToArray();
+            if (items.Length == 0) return 0;
+            var bounds = items.Select(r => r.Score.BandInkBounds[r.Index]).Where(b => b.Right > b.Left).ToArray();
+            if (bounds.Length == 0) return 0;
+            float left = bounds.Min(b => b.Left), right = bounds.Max(b => b.Right);
+            float safeLeft = items[0].Score.BodyLeft.Value, safeRight = items[0].Score.BodyRight.Value;
+            if (right - left > safeRight - safeLeft) return 0; // 不能为居中裁断已有完整内容。
+            float minimum = safeLeft - left, maximum = safeRight - right;
+            if (minimum > maximum)
+            {
+                if (minimum - maximum > .01f) return 0;
+                return (minimum + maximum) / 2; // 浮点等宽边界，避免Math.Clamp因数微差抛错。
+            }
+            return Math.Clamp(items[0].Score.BodyCenter.Value - (left + right) / 2, minimum, maximum);
+        }
+        private static void DrawBand(SKCanvas canvas, ExtendedScoreNotationRenderer.RecordedScore score, float top, float bottom, float y, float horizontal = 0)
         {
             canvas.Save(); canvas.ClipRect(new SKRect(0, y, 1800, y + bottom - top));
-            canvas.Translate(0, y - top); canvas.DrawPicture(score.Picture); canvas.Restore();
+            canvas.Translate(horizontal, y - top); canvas.DrawPicture(score.Picture); canvas.Restore();
         }
-        private static void DrawVerseLabels(SKCanvas canvas, ExtendedScoreNotationRenderer.RecordedScore score, int band, float top, float y, SKColor? textColor = null, string fallbackLabel = null)
+        private static void DrawVerseLabels(SKCanvas canvas, ExtendedScoreNotationRenderer.RecordedScore score, int band, float top, float y, SKColor? textColor = null, string fallbackLabel = null, float horizontal = 0)
         {
-            using var face = SKTypeface.FromFamilyName("Microsoft YaHei") ?? SKTypeface.Default;
-            using var font = new SKFont(face, ExtendedScoreNotationRenderer.ProjectionBodySize);
+            using var lease=StructuredScoreRenderFontResolver.Acquire(score.LabelFontRole);
+            using var font = new SKFont(lease.Face, ExtendedScoreNotationRenderer.ProjectionBodySize);
             using var ink = new SKPaint { Color = textColor ?? SKColors.Black, IsAntialias = true };
             // 一页仅在首个完整谱行标一次节号；后续页也能辨认本节，原始C行不改。
             var labels = score.VerseLabels.Where(l => l.Band == band).ToArray();
-            bool fallback = fallbackLabel != null && !score.VerseLabels.Any(l => l.Text.Length > 0);
+            // 大字版不把页码冒充歌词节号；页码由已有分页导航显示，不在未预留的左侧临时画字。
+            bool fallback = !score.BodyCenter.HasValue && fallbackLabel != null && !score.VerseLabels.Any(l => l.Text.Length > 0);
             foreach (var label in labels)
             {
                 string text = label.Text;
                 if (text.Length == 0 && fallback) { text = fallbackLabel; fallback = false; }
                 if (text.Length == 0) continue;
-                font.Size = label.Size; canvas.DrawText(text, label.Right - font.MeasureText(text) - label.Gap * font.Size, y + label.Y - top, font, ink);
+                font.Size = label.Size; canvas.DrawText(text, horizontal + label.Right - font.MeasureText(text) - label.Gap * font.Size, y + label.Y - top, font, ink);
             }
         }
         private static bool Save(SKBitmap bitmap, string path, CancellationToken ct, List<string> output)

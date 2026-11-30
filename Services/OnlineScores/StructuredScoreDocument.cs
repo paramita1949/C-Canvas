@@ -18,6 +18,12 @@ namespace ImageColorChanger.Services.OnlineScores
         public const string Extension = ".cscore";
         public string Format { get; set; } = "CanvasCast.StructuredScore";
         public int Version { get; set; } = 1;
+        [System.Text.Json.Serialization.JsonExtensionData]
+        public Dictionary<string,JsonElement> ExtensionData { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string ExpectedNotation { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string OriginPath { get; set; }
         public string Id { get; set; } = Guid.NewGuid().ToString("N");
         public string Title { get; set; } = "新歌谱";
         public string NotationFormat { get; set; } = "shigeben";
@@ -30,7 +36,16 @@ namespace ImageColorChanger.Services.OnlineScores
         public int NotationType { get; set; }
         // 旧PNG中没有此字段，导入时必须刷新像素，不能沿用旧解析器生成的预览。
         public string RenderRevision { get; set; }
-        internal const string CurrentRenderRevision = "native-score-v2.14-readable-single-combined";
+        internal const string CurrentRenderRevision = "native-score-v2.33-verse-page-boundaries";
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public StructuredScoreRenderStyle RenderStyle { get; set; }
+        public string PageLinesGeometryKey { get; set; }
+        public string CombinedPageLinesGeometryKey { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore]
+        public StructuredScoreRenderStyle EffectiveRenderStyle => StructuredScoreRenderStyleResolver.Resolve(this, RenderStyleOverride).Snapshot;
+        /// <summary>编辑预览及单次作业冻结，不序列化，不成为第二份用户配置。</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        internal StructuredScoreRenderStyle RenderStyleOverride { get; set; }
         [System.Text.Json.Serialization.JsonIgnore]
         public bool PaginationWasUpdated { get; private set; }
         [System.Text.Json.Serialization.JsonIgnore]
@@ -58,6 +73,12 @@ namespace ImageColorChanger.Services.OnlineScores
         /// <summary>true为手动数字覆盖，false为原谱/自动分页，null兼容未记录来源的旧文件。</summary>
         public bool? PageLinesManual { get; set; }
         public bool? CombinedPageLinesManual { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string, StructuredScoreManualCuts> ManualPaginationProfiles { get; set; }
+
+        internal string PaginationGeometry(StructuredScoreRenderStyle style) =>
+            StructuredScoreRenderStyleResolver.GeometryKey(style) + "|chords=" + RenderChords;
+
         private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
         private static readonly byte[] Signature = { 137, 80, 78, 71, 13, 10, 26, 10 };
         // ancillary/private/reserved-correct/safe-to-copy PNG chunk, CRC verified on read.
@@ -82,6 +103,7 @@ namespace ImageColorChanger.Services.OnlineScores
 
         public void Validate()
         {
+            RenderStyle?.Validate();
             if (Lyrics != null && (Lyrics.Content == null || Encoding.UTF8.GetByteCount(Lyrics.Content) > ScoreNotationRenderer.MaxSourceBytes * 4L ||
                 !double.IsFinite(Lyrics.FontSize) || Lyrics.FontSize <= 0))
                 throw new ScoreIntegrationException("内嵌歌词内容或字号无效，未保存。");
@@ -105,7 +127,7 @@ namespace ImageColorChanger.Services.OnlineScores
         {
             if (new FileInfo(path).Length > ScoreNotationRenderer.MaxSourceBytes * 8L)
                 throw new ScoreIntegrationException("结构化歌谱文件过大。");
-            return Decode(File.ReadAllBytes(path));
+            var result=Decode(File.ReadAllBytes(path));result.OriginPath=Path.GetFullPath(path);return result;
         }
 
         public static bool IsScoreFile(string path) => string.Equals(Path.GetExtension(path), Extension, StringComparison.OrdinalIgnoreCase);
@@ -130,7 +152,7 @@ namespace ImageColorChanger.Services.OnlineScores
             {
                 var document = JsonSerializer.Deserialize<StructuredScoreDocument>(bytes, JsonOptions);
                 if (document == null) throw new ScoreIntegrationException("结构化歌谱为空。");
-                document.Validate(); return document;
+                document.Validate(); document.ExpectedNotation=document.Notation;return document;
             }
             catch (JsonException) { throw new ScoreIntegrationException("结构化歌谱 JSON 无效。"); }
         }
@@ -140,12 +162,16 @@ namespace ImageColorChanger.Services.OnlineScores
             lock (FileGates.GetOrAdd(Path.GetFullPath(path), _ => new object()))
             {
                 // Navigation/layout snapshots can predate a lyrics edit; only explicit SaveLyrics may replace carried lyrics.
+                StructuredScoreDocument current = null;
                 if (File.Exists(path))
                 {
-                    var current = Read(path);
+                    current = Read(path);
+                    if(current.Id!=Id||ExpectedNotation!=null&&current.Notation!=ExpectedNotation)
+                        throw new ScoreIntegrationException("歌谱身份或内容已变化，未覆盖新的文件内容，请重新打开编辑器。");
                     if (current.Id == Id && current.Lyrics != null) { Lyrics = CopyLyrics(current.Lyrics); LyricsFromNotation = current.LyricsFromNotation; }
                 }
-                EnsureLyrics(); Validate(); AtomicWrite(path, stream => stream.Write(JsonSerializer.SerializeToUtf8Bytes(this, JsonOptions)));
+                StructuredScorePaginationProfiles.Collect(this, current);
+                EnsureLyrics(); Validate(); AtomicWrite(path, stream => stream.Write(PortableBytes()));ExpectedNotation=Notation;
             }
         }
 
@@ -157,7 +183,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 var current = ReadFromFile(path) ?? throw new ScoreIntegrationException("文件没有结构化歌谱数据。");
                 if (current.Id != Id) throw new ScoreIntegrationException("歌谱文件已被替换，未写入歌词。");
                 current.Lyrics = CopyLyrics(lyrics); current.LyricsFromNotation = false; current.Validate();
-                if (IsScoreFile(path)) AtomicWrite(path, stream => stream.Write(JsonSerializer.SerializeToUtf8Bytes(current, JsonOptions)));
+                if (IsScoreFile(path)) AtomicWrite(path, stream => stream.Write(current.PortableBytes()));
                 else current.WritePngCore(path, path, CancellationToken.None);
                 Lyrics = CopyLyrics(lyrics); LyricsFromNotation = false;
             }
@@ -175,7 +201,8 @@ namespace ImageColorChanger.Services.OnlineScores
             string stem = name.Split('.')[0].ToUpperInvariant();
             if (new[] { "CON", "PRN", "AUX", "NUL" }.Contains(stem) ||
                 stem.Length == 4 && (stem.StartsWith("COM") || stem.StartsWith("LPT")) && stem[3] >= '1' && stem[3] <= '9') name = "_" + name;
-            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(this, JsonOptions);
+            StructuredScorePaginationProfiles.Collect(this);
+            byte[] bytes = PortableBytes();
             for (int number = 1; number <= 9999; number++)
             {
                 string path = Path.Combine(folderPath, name + (number == 1 ? "" : $" ({number})") + Extension);
@@ -188,13 +215,16 @@ namespace ImageColorChanger.Services.OnlineScores
         public string CacheKey() => CacheKey(TextColor == null ? SKColors.Black : ParseTextColor(TextColor),
             TextColor == null ? SKColors.White : TextBackground(ParseTextColor(TextColor)));
 
-        private string CacheKey(SKColor text, SKColor background)
+        private string CacheKey(SKColor text, SKColor background, StructuredScoreRenderStyle renderStyle=null,bool transparentSurface=false)
         {
             Validate();
             // 页面不参与排版缓存；字体/排版实现变更必须提升此版本。
+            renderStyle ??= EffectiveRenderStyle;
+            var geometry=StructuredScoreRenderStyleResolver.GeometryKey(renderStyle);
+            if(renderStyle!=null||transparentSurface)background=SKColors.Transparent;
             var plan = Layout == StructuredScoreLayout.Paginated ? PageLines : Layout == StructuredScoreLayout.Combined && CombinedPageLines != null ? new[] { CombinedPageLines } : null;
             bool manual = Layout == StructuredScoreLayout.Paginated ? PageLinesManual == true : Layout == StructuredScoreLayout.Combined && CombinedPageLinesManual == true;
-            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CurrentRenderRevision + "|Microsoft YaHei|Arial|" + text + "|" + background + "|" + RenderChords + "|" + Layout + "|" + manual + "|" + JsonSerializer.Serialize(plan) + "|" + Notation)));
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CurrentRenderRevision + "|" + geometry + "|" + (renderStyle==null&&!transparentSurface?"opaque":"premul-transparent") + "|" + text + "|" + background + "|" + RenderChords + "|" + Layout + "|" + manual + "|" + JsonSerializer.Serialize(plan) + "|" + Notation)));
         }
 
         public IReadOnlyList<string> Render(CancellationToken ct) => RenderWithColors(
@@ -204,48 +234,90 @@ namespace ImageColorChanger.Services.OnlineScores
         public IReadOnlyList<string> RenderWithColors(SKColor text, SKColor background, CancellationToken ct)
         {
             Validate();
-            PreparePageLines(ct);
-            string key = CacheKey(text, background);
-            lock (CacheGates.GetOrAdd(key, _ => new object())) return RenderCore(ct, key, text, background);
+            var renderStyle=EffectiveRenderStyle;
+            PreparePageLinesCore(ct,renderStyle);
+            string key = CacheKey(text, background,renderStyle);
+            lock (CacheGates.GetOrAdd(key, _ => new object())) return RenderCore(ct, key, text, background, renderStyle:renderStyle);
         }
         internal IReadOnlyList<string> RenderForDisplay(SKColor text, SKColor background, CancellationToken ct, Action<IReadOnlyList<string>, int> pageReady)
         {
-            PreparePageLines(ct);
-            string key = CacheKey(text, background);
-            lock (CacheGates.GetOrAdd(key, _ => new object())) return RenderCore(ct, key, text, background, pageReady);
+            var renderStyle=EffectiveRenderStyle;
+            PreparePageLinesCore(ct,renderStyle);
+            string key = CacheKey(text, background,renderStyle,true);
+            lock (CacheGates.GetOrAdd(key, _ => new object())) return RenderCore(ct, key, text, background, pageReady, renderStyle:renderStyle,transparentSurface:true);
         }
         internal IReadOnlyList<string> RenderForDisplayMemory(SKColor text, SKColor background, CancellationToken ct,
             Action<IReadOnlyList<string>, int> pageReady, Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady)
         {
-            PreparePageLines(ct);
-            string key = CacheKey(text, background);
-            lock (CacheGates.GetOrAdd(key, _ => new object())) return RenderCore(ct, key, text, background, pageReady, firstBitmapReady);
+            var renderStyle=EffectiveRenderStyle;
+            PreparePageLinesCore(ct,renderStyle);
+            string key = CacheKey(text, background,renderStyle,true);
+            lock (CacheGates.GetOrAdd(key, _ => new object())) return RenderCore(ct, key, text, background, pageReady, firstBitmapReady, renderStyle, true);
         }
 
         /// <summary>统一旧数字来源并迁移过期自动方案；人工覆盖保留，无效覆盖仍拒绝。</summary>
-        public void PreparePageLines(CancellationToken ct)
+        public void PreparePageLines(CancellationToken ct) => PreparePageLinesCore(ct,EffectiveRenderStyle);
+        internal static string ManualPaginationGeometryKey(string bands, bool chords, StructuredScoreRenderStyle style)
+            => "layout:"+StructuredScoreRenderStyleResolver.GeometryKey(style)+"|chords="+chords+"|bands:"+bands;
+        internal static bool ManualPaginationMatches(string stored,string bands,bool chords,StructuredScoreRenderStyle style)
+            => stored==null || stored=="bands:"+bands || stored==ManualPaginationGeometryKey(bands,chords,style);
+        private void PreparePageLinesCore(CancellationToken ct,StructuredScoreRenderStyle renderStyle)
         {
             Validate(); ct.ThrowIfCancellationRequested(); PaginationWasUpdated = false; PaginationNotice = null;
-            // 未记来源的旧数字保守视为人工方案；主显示与编辑器不能猜出两种结果。
+            string geometry = PaginationGeometry(renderStyle);
+            StructuredScorePaginationProfiles.Restore(this, geometry);
+            // 只有几何签名明确等于自动签名时，旧的null来源才可安全迁移为自动；其余仍保守保护人工切点。
             if (Layout == StructuredScoreLayout.Paginated && PageLinesManual == null && PageLines != null)
-                PageLinesManual = true;
+            {
+                bool geometryProvesAutomatic = PageLinesGeometryKey != null && PageLinesGeometryKey == geometry;
+                bool legacyAlgorithmProvesAutomatic = !geometryProvesAutomatic && RenderRevision != CurrentRenderRevision &&
+                    StructuredScoreLayoutRenderer.MatchesLegacyAutomaticPageLines(Notation, PageLines, ct, RenderChords, renderStyle);
+                PageLinesManual = geometryProvesAutomatic || legacyAlgorithmProvesAutomatic ? false : true;
+            }
             if (Layout == StructuredScoreLayout.Combined && CombinedPageLinesManual == null && CombinedPageLines != null)
-                CombinedPageLinesManual = true;
+                CombinedPageLinesManual = CombinedPageLinesGeometryKey != null && CombinedPageLinesGeometryKey == geometry ? false : true;
+            string storedGeometry=Layout==StructuredScoreLayout.Paginated?PageLinesGeometryKey:CombinedPageLinesGeometryKey;
+            bool manual=Layout==StructuredScoreLayout.Paginated?PageLinesManual==true:CombinedPageLinesManual==true;
+            string bandIdentity=null;
+            if(manual&&Layout!=StructuredScoreLayout.LongPage)
+            {
+                bandIdentity=StructuredScoreLayoutRenderer.BandIdentity(Notation,Layout,ct,RenderChords,renderStyle);
+                bool sameGeometry=ManualPaginationMatches(storedGeometry,bandIdentity,RenderChords,renderStyle);
+                // 先判归属，再验证数字；否则旧行数会在换方案时提前报错，阻止自动重排。
+                PaginationNotice=sameGeometry ? StructuredScoreLayoutRenderer.ManualHeightNotice(Notation,Layout,Layout==StructuredScoreLayout.Paginated?PageLines:new[]{CombinedPageLines},ct,RenderChords,renderStyle) : null;
+                if(!sameGeometry || PaginationNotice==StructuredScoreLayoutRenderer.InvalidManualPlanNotice ||
+                    storedGeometry?.StartsWith("bands:")==true && PaginationNotice!=null)
+                {
+                    // 外来/失效人工切点不能阻断显示；内存中回到自动切点，打开流程可再单独保存规范化结果。
+                    manual=false;storedGeometry=null;
+                    if(Layout==StructuredScoreLayout.Paginated){PageLines=null;PageLinesManual=false;}
+                    else {CombinedPageLines=null;CombinedPageLinesManual=false;}
+                    PaginationWasUpdated=true;
+                    if(PaginationNotice!=StructuredScoreLayoutRenderer.InvalidManualPlanNotice)
+                        PaginationNotice="排版方案已切换，分页脚本已按当前方案自动重排。";
+                }
+            }
+            else if(renderStyle!=null&&storedGeometry!=geometry&&Layout!=StructuredScoreLayout.LongPage)
+            {
+                var canonical=StructuredScoreLayoutRenderer.CreatePageLines(Notation,Layout,ct,RenderChords,renderStyle);
+                if(Layout==StructuredScoreLayout.Paginated)PageLines=canonical;else CombinedPageLines=canonical[0];
+                PaginationWasUpdated=true;PaginationNotice="当前排版方案已按实际高度重新分页。";
+            }
             if (Layout == StructuredScoreLayout.Paginated && PageLines == null)
             {
-                PageLines = StructuredScoreLayoutRenderer.CreatePageLines(Notation, Layout, ct, RenderChords);
+                PageLines = StructuredScoreLayoutRenderer.CreatePageLines(Notation, Layout, ct, RenderChords,renderStyle);
                 PageLinesManual = false;
             }
             else if (Layout == StructuredScoreLayout.Combined && CombinedPageLines == null)
             {
-                CombinedPageLines = StructuredScoreLayoutRenderer.CreatePageLines(Notation, Layout, ct, RenderChords)[0];
+                CombinedPageLines = StructuredScoreLayoutRenderer.CreatePageLines(Notation, Layout, ct, RenderChords,renderStyle)[0];
                 CombinedPageLinesManual = false;
             }
             // v2.12：五行内完整显示、副歌保护、最少页数、前页同量末页收余。
             // 无效数字仍由实际渲染拒绝，不能因刷新排版缓存覆盖有效手动编辑。
-            else if (Layout != StructuredScoreLayout.LongPage && RenderRevision != CurrentRenderRevision)
+            else if (Layout != StructuredScoreLayout.LongPage && RenderRevision != CurrentRenderRevision && !manual)
             {
-                var canonical = StructuredScoreLayoutRenderer.CreatePageLines(Notation, Layout, ct, RenderChords);
+                var canonical = StructuredScoreLayoutRenderer.CreatePageLines(Notation, Layout, ct, RenderChords,renderStyle);
                 var stored = Layout == StructuredScoreLayout.Paginated ? PageLines : new[] { CombinedPageLines };
                 bool covers = stored.Length == 1 && stored[0].Sum(n => (long)n) == canonical.Sum(p => p.Sum(n => (long)n)) ||
                     stored.Length == canonical.Length && stored.Select((p, i) => p.Sum(n => (long)n) == canonical[i].Sum(n => (long)n)).All(ok => ok);
@@ -253,7 +325,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 if (defaultMode && JsonSerializer.Serialize(stored) != JsonSerializer.Serialize(canonical))
                 {
                     if (Layout == StructuredScoreLayout.Paginated) PageLines = canonical; else CombinedPageLines = canonical[0];
-                    PaginationWasUpdated = true; PaginationNotice = "默认分页已按完整副歌、前页均分与末页收余规则更新。";
+                    PaginationWasUpdated = true; PaginationNotice = "默认分页已更新，按歌词节起页，节内按实际容量和副歌位置分配。";
                 }
                 else if (!covers)
                 {
@@ -263,6 +335,11 @@ namespace ImageColorChanger.Services.OnlineScores
                     if (Layout == StructuredScoreLayout.Paginated) PageLines = migrated; else CombinedPageLines = migrated[0];
                     PaginationWasUpdated = true; PaginationNotice = "旧分割脚本已按歌词节号与文字段落兼容，仍完整覆盖谱行。";
                 }
+            }
+            if(Layout!=StructuredScoreLayout.LongPage)
+            {
+                string identity=manual ? ManualPaginationGeometryKey(bandIdentity,RenderChords,renderStyle) : geometry;
+                if(Layout==StructuredScoreLayout.Paginated)PageLinesGeometryKey=identity;else CombinedPageLinesGeometryKey=identity;
             }
             RenderRevision = CurrentRenderRevision;
         }
@@ -279,9 +356,10 @@ namespace ImageColorChanger.Services.OnlineScores
             {
                 combined.PreparePageLines(ct);
                 bool available = StructuredScoreLayoutRenderer.CanDisplayCombinedOnSinglePage(combined.Notation,
-                    combined.CombinedPageLines, combined.CombinedPageLinesManual == true, ct, combined.RenderChords);
+                    combined.CombinedPageLines, combined.CombinedPageLinesManual == true, ct, combined.RenderChords,combined.EffectiveRenderStyle);
                 CombinedPageLines = combined.CombinedPageLines;
                 CombinedPageLinesManual = combined.CombinedPageLinesManual;
+                CombinedPageLinesGeometryKey = combined.CombinedPageLinesGeometryKey;
                 return available;
             }
             catch (ScoreIntegrationException ex)
@@ -292,7 +370,7 @@ namespace ImageColorChanger.Services.OnlineScores
         }
 
         private IReadOnlyList<string> RenderCore(CancellationToken ct, string key, SKColor text, SKColor background, Action<IReadOnlyList<string>, int> pageReady = null,
-            Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady = null)
+            Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady = null, StructuredScoreRenderStyle renderStyle=null,bool transparentSurface=false)
         {
             Validate(); ct.ThrowIfCancellationRequested();
             string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CanvasCast", "StructuredScores", key);
@@ -331,9 +409,9 @@ namespace ImageColorChanger.Services.OnlineScores
                     var committed = expected.Select(p => Path.Combine(directory, Path.GetFileName(p))).ToArray();
                     firstBitmapReady(committed, page, bitmap); // 借用位图，仅在回调期间有效；PNG尚未编码。
                 }
-                var paths = pageReady == null ? StructuredScoreLayoutRenderer.Render(Notation, Layout, stage, ct, plan, text, background, ignoreSourcePageBreaks: manual, renderChords: RenderChords)
+                var paths = pageReady == null ? StructuredScoreLayoutRenderer.Render(Notation, Layout, stage, ct, plan, text, background, ignoreSourcePageBreaks: manual, renderChords: RenderChords, renderStyle:renderStyle, transparentSurface:transparentSurface)
                     : StructuredScoreLayoutRenderer.RenderProgressively(Notation, Layout, stage, ct, plan, text, background, manual, PublishPage,
-                        firstBitmapReady == null ? null : PublishBitmap, renderChords: RenderChords);
+                        firstBitmapReady == null ? null : PublishBitmap, renderChords: RenderChords, renderStyle:renderStyle, transparentSurface:transparentSurface, preferredPage:firstBitmapReady==null?Page:0);
                 // 后台显示返回空结果表示主动停止；不写成功索引，不将半套分页当作完成。
                 if (pageReady != null && ct.IsCancellationRequested) return Array.Empty<string>();
                 ct.ThrowIfCancellationRequested(); Directory.CreateDirectory(directory);
@@ -367,11 +445,11 @@ namespace ImageColorChanger.Services.OnlineScores
             if (File.Exists(target))
             {
                 var preview = TryReadPng(target);
-                if (preview?.Id == document.Id && preview.RenderRevision == CurrentRenderRevision && preview.Notation == document.Notation && preview.TextColor == document.TextColor && preview.RenderChords == document.RenderChords && preview.Layout == document.Layout && preview.Page == document.Page && preview.Title == document.Title &&
+                if (preview?.Id == document.Id && preview.RenderRevision == CurrentRenderRevision && preview.Notation == document.Notation && preview.TextColor == document.TextColor && preview.RenderChords == document.RenderChords && JsonSerializer.Serialize(preview.RenderStyle)==JsonSerializer.Serialize(document.RenderStyle) && preview.Layout == document.Layout && preview.Page == document.Page && preview.Title == document.Title &&
                     JsonSerializer.Serialize(preview.PageLines) == JsonSerializer.Serialize(document.PageLines) && JsonSerializer.Serialize(preview.CombinedPageLines) == JsonSerializer.Serialize(document.CombinedPageLines) &&
                     preview.PageLinesManual == document.PageLinesManual && preview.CombinedPageLinesManual == document.CombinedPageLinesManual)
                 {
-                    if (JsonSerializer.Serialize(preview.Lyrics) == JsonSerializer.Serialize(document.Lyrics) && preview.LyricsFromNotation == document.LyricsFromNotation)
+                    if (JsonSerializer.Serialize(preview.ManualPaginationProfiles) == JsonSerializer.Serialize(document.ManualPaginationProfiles) && JsonSerializer.Serialize(preview.Lyrics) == JsonSerializer.Serialize(document.Lyrics) && preview.LyricsFromNotation == document.LyricsFromNotation)
                         return target;
                     // Lyric-only changes update portable metadata without rerendering score pixels.
                     lock (FileGates.GetOrAdd(Path.GetFullPath(target), _ => new object()))
@@ -389,13 +467,24 @@ namespace ImageColorChanger.Services.OnlineScores
             lock (FileGates.GetOrAdd(Path.GetFullPath(target), _ => new object()))
             {
                 var current = File.Exists(target) ? TryReadPng(target) : null;
+                if(current!=null&&(current.Id!=Id||string.Equals(OriginPath,Path.GetFullPath(target),StringComparison.OrdinalIgnoreCase)&&ExpectedNotation!=null&&current.Notation!=ExpectedNotation))
+                    throw new ScoreIntegrationException("图片内嵌歌谱身份或内容已变化，未覆盖文件。");
                 if (current?.Id == Id && current.Lyrics != null) { Lyrics = CopyLyrics(current.Lyrics); LyricsFromNotation = current.LyricsFromNotation; }
+                StructuredScorePaginationProfiles.Collect(this, current);
                 EnsureLyrics(); RenderRevision = CurrentRenderRevision; WritePngCore(raster, target, ct);
             }
         }
+        private byte[] PortableBytes()
+        {
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(this, JsonOptions);
+            if (bytes.Length > ScoreNotationRenderer.MaxSourceBytes * 8L)
+                throw new ScoreIntegrationException("结构化歌谱超出文件容量，原文件已保留。");
+            return bytes;
+        }
+
         private void WritePngCore(string raster, string target, CancellationToken ct)
         {
-            Validate(); byte[] metadata = JsonSerializer.SerializeToUtf8Bytes(this, JsonOptions);
+            Validate(); byte[] metadata = PortableBytes();
             AtomicWrite(target, output =>
             {
                 using var input = File.OpenRead(raster);
@@ -429,7 +518,7 @@ namespace ImageColorChanger.Services.OnlineScores
                     {
                         if (BinaryPrimitives.ReadUInt32BigEndian(crc) != Crc(type, data))
                             throw new ScoreIntegrationException("图片内嵌谱文校验失败；原画面不变。");
-                        return Decode(data);
+                        var result=Decode(data);result.OriginPath=Path.GetFullPath(path);return result;
                     }
                     if (type == "IEND") return null;
                 }

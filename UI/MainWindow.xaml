@@ -1665,7 +1665,18 @@
                     <Border.Style>
                         <Style TargetType="Border">
                             <Setter Property="Visibility" Value="Collapsed"/>
+                            <Setter Property="Opacity" Value="0.90"/>
                             <Style.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True"><Setter Property="Opacity" Value="0.96"/></Trigger>
+                                <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="Opacity" Value="0.96"/></Trigger>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                        <Condition Binding="{Binding ElementName=StructuredScorePresetButton, Path=ContextMenu.IsOpen}" Value="True"/>
+                                        <Condition Binding="{Binding ElementName=ImageScrollViewer, Path=IsVisible}" Value="True"/>
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </MultiDataTrigger>
                                 <MultiDataTrigger>
                                     <MultiDataTrigger.Conditions>
                                         <Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True"/>
@@ -1731,6 +1742,71 @@
                         <Button x:Name="StructuredScorePaginatedButton" Content="分页" Tag="0" Padding="10,4" Click="StructuredScoreLayout_Click"/>
                         <Button x:Name="StructuredScoreLongButton" Content="长页" Tag="2" Padding="10,4" Margin="4,0" Click="StructuredScoreLayout_Click"/>
                         <Button x:Name="StructuredScoreCombinedButton" Content="合页" Tag="1" IsEnabled="False" Padding="10,4" Click="StructuredScoreLayout_Click"/>
+                        <Button x:Name="StructuredScorePresetButton" Margin="4,0,0,0" Padding="10,4" ContextMenuService.IsEnabled="False"
+                                ToolTip="切换全局歌谱布局" AutomationProperties.Name="布局" Click="StructuredScorePreset_Click"
+                                Loaded="StructuredScorePreset_Loaded" Unloaded="StructuredScorePreset_Unloaded">
+                            <Button.ContextMenu>
+                                <ContextMenu Placement="Bottom" VerticalOffset="3" MinWidth="158" FontFamily="Microsoft YaHei UI"
+                                             FontSize="13" Foreground="{DynamicResource BrushMediaDialogText}" HasDropShadow="False">
+                                    <ContextMenu.Template>
+                                        <ControlTemplate TargetType="ContextMenu">
+                                            <Border x:Name="MenuSurface" Background="{DynamicResource BrushMediaDialogSurface}"
+                                                    BorderBrush="{DynamicResource BrushMediaDialogBorder}" BorderThickness="1" CornerRadius="10" Padding="5"
+                                                    SnapsToDevicePixels="True">
+                                                <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                                            </Border>
+                                        </ControlTemplate>
+                                    </ContextMenu.Template>
+                                    <ContextMenu.ItemContainerStyle>
+                                        <Style TargetType="MenuItem">
+                                            <Setter Property="Cursor" Value="Hand"/>
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="MenuItem">
+                                                        <Border x:Name="Row" CornerRadius="6" Background="Transparent" BorderBrush="Transparent" BorderThickness="1"
+                                                                Padding="9,5" Margin="0,1" MinHeight="36" SnapsToDevicePixels="True">
+                                                            <Grid>
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="25"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <Border Width="15" Height="19" HorizontalAlignment="Left" VerticalAlignment="Center" BorderThickness="1"
+                                                                        CornerRadius="2" BorderBrush="{DynamicResource BrushMediaDialogMuted}">
+                                                                    <Path x:Name="PageLinesIcon" Width="8" Height="10" Stretch="None" Stroke="{DynamicResource BrushMediaDialogMuted}"
+                                                                          Data="M0,2 H8 M0,5 H8 M0,8 H5"/>
+                                                                </Border>
+                                                                <ContentPresenter Grid.Column="1" ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                                                                <Path x:Name="Check" Grid.Column="2" Visibility="Hidden" VerticalAlignment="Center"
+                                                                      Data="M1,6 L4.5,9.5 L12,2" Stroke="{DynamicResource BrushMediaDialogEmphasis}" StrokeThickness="2"
+                                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                                            </Grid>
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="Tag" Value="large-print-4x3-v2">
+                                                                <Setter TargetName="PageLinesIcon" Property="Data" Value="M0,3 H8 M0,7 H6"/>
+                                                                <Setter TargetName="PageLinesIcon" Property="StrokeThickness" Value="2"/>
+                                                            </Trigger>
+                                                            <Trigger Property="IsChecked" Value="True">
+                                                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource BrushMediaDialogSelected}"/>
+                                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                                                <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
+                                                            </Trigger>
+                                                            <Trigger Property="IsHighlighted" Value="True">
+                                                                <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource BrushMediaDialogOutline}"/>
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </ContextMenu.ItemContainerStyle>
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="布局"/>
+                                <Path Width="8" Height="5" Margin="6,1,0,0" VerticalAlignment="Center" Data="M0,0 L3,3 L6,0" Stretch="Uniform"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" StrokeLineJoin="Round"/>
+                            </StackPanel>
+                        </Button>
                         <Button x:Name="StructuredScoreLyricsButton" Content="歌词" ToolTip="进入当前歌谱的歌词" Margin="4,0,0,0" Padding="10,4" Click="StructuredScoreLyrics_Click"/>
                         <Button Content="编辑谱文" Margin="8,0,0,0" Padding="6,2" Click="StructuredScoreEdit_Click"/>
                         <Button x:Name="StructuredScoreImageButton" Content="显示图片" Visibility="Collapsed" ToolTip="下载诗歌本提供的图片兜底，谱码保留；再次点击返回谱码" Margin="4,0,0,0" Padding="8,4" Click="StructuredScoreImage_Click"/>

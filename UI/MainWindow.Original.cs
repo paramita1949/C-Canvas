@@ -30,6 +30,7 @@ namespace ImageColorChanger.UI
         /// </summary>
         private bool ShouldUseOriginalMode()
         {
+            if (IsStructuredScoreActive) return IsStructuredScorePaged;
             if (_currentImageId == 0 || _originalManager == null)
                 return false;
 
@@ -41,6 +42,7 @@ namespace ImageColorChanger.UI
         /// </summary>
         private bool HasSimilarImagesForOriginalMode()
         {
+            if (IsStructuredScorePaged) return _structuredCurrentView?.Paths.Count > 0;
             if (_currentImageId == 0 || _originalManager == null)
                 return false;
 
@@ -63,6 +65,7 @@ namespace ImageColorChanger.UI
         /// </summary>
         private async Task StartOriginalModeRecordingAsync()
         {
+            ConfigureStructuredScoreTransport();
             if (_currentImageId == 0)
             {
                 ShowStatus("请先选择一张图片");
@@ -162,6 +165,7 @@ namespace ImageColorChanger.UI
         /// </summary>
         private async Task StartOriginalModePlaybackAsync()
         {
+            ConfigureStructuredScoreTransport();
             if (_currentImageId == 0)
             {
                 ShowStatus("请先选择一张图片");
@@ -352,6 +356,7 @@ namespace ImageColorChanger.UI
         /// </summary>
         internal async Task HandleRecordButtonClickAsync()
         {
+            ConfigureStructuredScoreTransport();
             if (_currentImageId == 0)
             {
                 ShowStatus("请先选择一张图片");
@@ -395,6 +400,7 @@ namespace ImageColorChanger.UI
         /// </summary>
         internal async Task HandlePlayButtonClickAsync()
         {
+            ConfigureStructuredScoreTransport();
             if (_currentImageId == 0)
             {
                 ShowStatus("请先选择一张图片");

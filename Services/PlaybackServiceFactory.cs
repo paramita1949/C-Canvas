@@ -16,6 +16,7 @@ namespace ImageColorChanger.Services
         private readonly OriginalRecordingService _originalRecording;
         private readonly OriginalPlaybackService _originalPlayback;
         private readonly CompositePlaybackService _compositePlayback;
+        public StructuredScorePagePlaybackService StructuredPages { get; set; }
 
         public PlaybackServiceFactory(
             KeyframeRecordingService keyframeRecording,
@@ -39,7 +40,7 @@ namespace ImageColorChanger.Services
             return mode switch
             {
                 PlaybackMode.Keyframe => _keyframeRecording,
-                PlaybackMode.Original => _originalRecording,
+                PlaybackMode.Original => (IRecordingService)StructuredPages ?? _originalRecording,
                 PlaybackMode.Composite => _keyframeRecording, // 合成播放复用关键帧录制服务
                 _ => throw new ArgumentException($"不支持的播放模式: {mode}", nameof(mode))
             };
@@ -53,7 +54,7 @@ namespace ImageColorChanger.Services
             return mode switch
             {
                 PlaybackMode.Keyframe => _keyframePlayback,
-                PlaybackMode.Original => _originalPlayback,
+                PlaybackMode.Original => (IPlaybackService)StructuredPages ?? _originalPlayback,
                 PlaybackMode.Composite => _compositePlayback,
                 _ => throw new ArgumentException($"不支持的播放模式: {mode}", nameof(mode))
             };

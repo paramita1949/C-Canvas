@@ -2068,6 +2068,35 @@ namespace ImageColorChanger.Core
         /// <summary>
         /// 普通图片显示区域背景色（默认：黑色）
         /// </summary>
+        public event Action<string> ImageBackgroundColorChanged;
+        public event Action DefaultScoreRenderStyleChanged;
+        public Services.OnlineScores.StructuredScoreRenderStyle DefaultScoreRenderStyle
+        {
+            get => _config.DefaultScoreRenderStyle?.Clone();
+            set
+            {
+                value?.Validate();
+                var old = _config.DefaultScoreRenderStyle;
+                _config.DefaultScoreRenderStyle = value?.Clone();
+                try { SaveScoreRenderConfig(); }
+                catch { _config.DefaultScoreRenderStyle = old; throw; }
+                DefaultScoreRenderStyleChanged?.Invoke();
+            }
+        }
+        public Dictionary<string, Services.OnlineScores.StructuredScoreRenderStyle> ScoreRenderPresets
+        {
+            get => (_config.ScoreRenderPresets ?? new()).ToDictionary(p=>p.Key,p=>p.Value.Clone());
+            set { foreach(var p in value) {if(string.IsNullOrWhiteSpace(p.Key)||p.Key.Length>60)throw new ArgumentException("方案名称无效。");p.Value.Validate();}var old=_config.ScoreRenderPresets; _config.ScoreRenderPresets=value.ToDictionary(p=>p.Key,p=>p.Value.Clone());try{SaveScoreRenderConfig();}catch{_config.ScoreRenderPresets=old;throw;} }
+        }
+        private void SaveScoreRenderConfig()
+        {
+            lock(_lock)
+            {
+                string pending=_configFilePath+"."+Guid.NewGuid().ToString("N")+".tmp";
+                try{File.WriteAllText(pending,JsonSerializer.Serialize(_config,new JsonSerializerOptions{WriteIndented=true,Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping}));File.Move(pending,_configFilePath,true);}
+                finally{if(File.Exists(pending))File.Delete(pending);}
+            }
+        }
         public string ImageBackgroundColor
         {
             get => ImageBackgroundColorCatalog.Normalize(_config.ImageBackgroundColor);
@@ -2078,6 +2107,7 @@ namespace ImageColorChanger.Core
                 {
                     _config.ImageBackgroundColor = normalized;
                     SaveConfig();
+                    ImageBackgroundColorChanged?.Invoke(normalized);
                 }
             }
         }
@@ -2583,6 +2613,8 @@ namespace ImageColorChanger.Core
         /// 普通图片显示区域背景色（默认：黑色）
         /// </summary>
         public string ImageBackgroundColor { get; set; } = ImageBackgroundColorCatalog.DefaultColor;
+        public Services.OnlineScores.StructuredScoreRenderStyle DefaultScoreRenderStyle { get; set; }
+        public Dictionary<string, Services.OnlineScores.StructuredScoreRenderStyle> ScoreRenderPresets { get; set; } = new();
 
         /// <summary>
         /// 圣经经文文字颜色（默认：#FF9A35 橙色 RGB(255, 154, 53)）

@@ -55,11 +55,11 @@ namespace ImageColorChanger.UI
                 ModifierKeys.None,
                 () =>
                 {
-                    Dispatcher.InvokeAsync(() =>
+                    Dispatcher.InvokeAsync(async () =>
                     {
                         if (!TryHandleLyricsNavigationHotKeys(Key.PageUp, ModifierKeys.None))
                         {
-                            _shortcutActionHandler.HandlePageUpKey();
+                            await _shortcutActionHandler.HandlePageUpKeyAsync();
                         }
                     });
                 });
@@ -69,11 +69,11 @@ namespace ImageColorChanger.UI
                 ModifierKeys.None,
                 () =>
                 {
-                    Dispatcher.InvokeAsync(() =>
+                    Dispatcher.InvokeAsync(async () =>
                     {
                         if (!TryHandleLyricsNavigationHotKeys(Key.PageDown, ModifierKeys.None))
                         {
-                            _shortcutActionHandler.HandlePageDownKey();
+                            await _shortcutActionHandler.HandlePageDownKeyAsync();
                         }
                     });
                 });

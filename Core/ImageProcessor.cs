@@ -716,7 +716,8 @@ namespace ImageColorChanger.Core
                 scaleRatio = Math.Min(scaleRatio, maxScale);
             }
 
-            if (originalDisplayMode == OriginalDisplayMode.FitTop)
+            if (originalDisplayMode == OriginalDisplayMode.FitTop &&
+                CurrentStructuredScore?.Layout is not (StructuredScoreLayout.Paginated or StructuredScoreLayout.Combined))
             {
                 double topScale = Math.Max(0.1, Math.Min(1.0, originalTopScalePercent / 100.0));
                 scaleRatio *= topScale;
@@ -1010,7 +1011,7 @@ namespace ImageColorChanger.Core
                 
                 var info = skBitmap.Info;
                 var wb = new WriteableBitmap(info.Width, info.Height, 96, 96, 
-                                             PixelFormats.Bgra32, null);
+                                             skBitmap.AlphaType == SKAlphaType.Premul ? PixelFormats.Pbgra32 : PixelFormats.Bgra32, null);
                 
                 wb.Lock();
                 try
@@ -1020,14 +1021,8 @@ namespace ImageColorChanger.Core
                         //  直接复制像素数据，超快！无需编码/解码
                         var src = skBitmap.GetPixels();
                         var dst = wb.BackBuffer;
-                        var size = skBitmap.ByteCount;
-                        
-                        Buffer.MemoryCopy(
-                            src.ToPointer(),
-                            dst.ToPointer(),
-                            size,
-                            size
-                        );
+                        for(int y=0;y<info.Height;y++)
+                            Buffer.MemoryCopy((byte*)src+y*skBitmap.RowBytes,(byte*)dst+y*wb.BackBufferStride,wb.BackBufferStride,info.Width*4);
                     }
                     
                     wb.AddDirtyRect(new Int32Rect(0, 0, info.Width, info.Height));

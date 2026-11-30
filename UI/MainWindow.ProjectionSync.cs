@@ -56,7 +56,7 @@ namespace ImageColorChanger.UI
                         _currentZoom,
                         _originalMode,
                         _originalDisplayMode,
-                        _originalTopScalePercent
+                        EffectiveOriginalTopScalePercent
                     );
 
                     PublishMediaNdiFromCurrentProjectionViewport("update");

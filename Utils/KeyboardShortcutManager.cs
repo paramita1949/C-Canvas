@@ -82,11 +82,11 @@ namespace ImageColorChanger.Utils
                     return true;
 
                 case Key.PageUp:
-                    _actionHandler.HandlePageUpKey();
+                    await _actionHandler.HandlePageUpKeyAsync();
                     return true;
 
                 case Key.PageDown:
-                    _actionHandler.HandlePageDownKey();
+                    await _actionHandler.HandlePageDownKeyAsync();
                     return true;
 
                 case Key.F2:

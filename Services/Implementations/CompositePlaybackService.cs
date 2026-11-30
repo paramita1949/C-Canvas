@@ -27,6 +27,11 @@ namespace ImageColorChanger.Services.Implementations
         private double _totalDuration; // 总时长（秒）
         private double _startPosition; // 起始Y坐标
         private double _endPosition;   // 结束Y坐标
+        private double? _keyframeScrollableHeight;
+
+        private double GetKeyframeOffset(Database.Models.Keyframe keyframe) => _keyframeScrollableHeight.HasValue
+            ? Math.Clamp(double.IsFinite(keyframe.Position) ? keyframe.Position : 0, 0, 1) * _keyframeScrollableHeight.Value
+            : keyframe.YPosition;
         private System.Collections.Generic.List<PlaybackSegment> _playbackSegments; // 播放段列表
         private System.Diagnostics.Stopwatch _playbackStopwatch; // 播放计时器（用于追踪已播放时间）
         private DateTime _playbackStartTime; // 播放开始时间
@@ -147,6 +152,11 @@ namespace ImageColorChanger.Services.Implementations
             }
 
             _currentImageId = imageId;
+            // 关键帧像素位置属于录制时的显示尺寸；与普通关键帧导航一样按当前滚动范围换算。
+            var geometry = new ScrollableHeightRequestEventArgs();
+            ScrollableHeightRequested?.Invoke(this, geometry);
+            _keyframeScrollableHeight = ScrollableHeightRequested == null ? null :
+                (double.IsFinite(geometry.ScrollableHeight) ? Math.Max(0, geometry.ScrollableHeight) : 0);
 
             // 1. 获取合成脚本（优先从CompositeScript读取时间配置）
             var compositeScript = await _compositeScriptRepository.GetByImageIdAsync(imageId);
@@ -209,8 +219,8 @@ namespace ImageColorChanger.Services.Implementations
                 }
 
                 // 获取起始和结束位置
-                _startPosition = orderedKeyframes.First().YPosition;
-                _endPosition = orderedKeyframes.Last().YPosition;
+                _startPosition = GetKeyframeOffset(orderedKeyframes.First());
+                _endPosition = GetKeyframeOffset(orderedKeyframes.Last());
 
                 // 构建播放段（考虑循环标记）
                 _playbackSegments = BuildPlaybackSegments(orderedKeyframes, alignedTimings);
@@ -237,8 +247,8 @@ namespace ImageColorChanger.Services.Implementations
 
                     // 获取起始和结束位置
                     var orderedKeyframes = keyframes.OrderBy(k => k.YPosition).ThenBy(k => k.Id).ToList();
-                    _startPosition = orderedKeyframes.First().YPosition;
-                    _endPosition = orderedKeyframes.Last().YPosition;
+                    _startPosition = GetKeyframeOffset(orderedKeyframes.First());
+                    _endPosition = GetKeyframeOffset(orderedKeyframes.Last());
 
                     #if DEBUG
                     System.Diagnostics.Debug.WriteLine($"   从关键帧 {_startPosition} 滚动到 {_endPosition}");
@@ -272,7 +282,7 @@ namespace ImageColorChanger.Services.Implementations
                     {
                         // P标记仅作为停止点。每次开始都从顶部重新播放，避免二次播放停留在P位置不动。
                         _startPosition = 0;
-                        _endPosition = singleKeyframe.YPosition;
+                        _endPosition = GetKeyframeOffset(singleKeyframe);
 
                         #if DEBUG
                         System.Diagnostics.Debug.WriteLine($"   [P标记模式] 从顶部 {_startPosition:F0} 滚动到P关键帧 {_endPosition:F0}");
@@ -294,7 +304,7 @@ namespace ImageColorChanger.Services.Implementations
                     else
                     {
                         // 起始位置是唯一的关键帧
-                        _startPosition = singleKeyframe.YPosition;
+                        _startPosition = GetKeyframeOffset(singleKeyframe);
                     
                     // 请求获取实际的可滚动高度
                     var heightArgs = new ScrollableHeightRequestEventArgs();
@@ -419,7 +429,7 @@ namespace ImageColorChanger.Services.Implementations
 
             for (int i = 0; i < segmentCount; i++)
             {
-                double distance = Math.Abs(keyframes[i + 1].YPosition - keyframes[i].YPosition);
+                double distance = Math.Abs(GetKeyframeOffset(keyframes[i + 1]) - GetKeyframeOffset(keyframes[i]));
                 distances[i] = distance;
                 totalDistance += distance;
             }
@@ -446,8 +456,8 @@ namespace ImageColorChanger.Services.Implementations
                 segments.Add(new PlaybackSegment
                 {
                     Type = SegmentType.Scroll,
-                    StartPosition = keyframes[i].YPosition,
-                    EndPosition = keyframes[i + 1].YPosition,
+                    StartPosition = GetKeyframeOffset(keyframes[i]),
+                    EndPosition = GetKeyframeOffset(keyframes[i + 1]),
                     Duration = duration,
                     KeyframeId = keyframes[i + 1].Id
                 });
@@ -482,8 +492,8 @@ namespace ImageColorChanger.Services.Implementations
                         segments.Add(new PlaybackSegment
                         {
                             Type = SegmentType.Scroll,
-                            StartPosition = keyframes[currentStartIndex].YPosition,
-                            EndPosition = keyframes[i].YPosition,
+                            StartPosition = GetKeyframeOffset(keyframes[currentStartIndex]),
+                            EndPosition = GetKeyframeOffset(keyframes[i]),
                         Duration = accumulatedDuration,
                         KeyframeId = keyframes[i].Id // 滚动到目标关键帧
                     });
@@ -493,8 +503,8 @@ namespace ImageColorChanger.Services.Implementations
                     segments.Add(new PlaybackSegment
                     {
                         Type = SegmentType.Pause,
-                        StartPosition = keyframes[i].YPosition,
-                        EndPosition = keyframes[i].YPosition,
+                        StartPosition = GetKeyframeOffset(keyframes[i]),
+                        EndPosition = GetKeyframeOffset(keyframes[i]),
                         Duration = timing.Duration,
                         KeyframeId = keyframes[i].Id // 停留在当前关键帧
                     });
@@ -516,8 +526,8 @@ namespace ImageColorChanger.Services.Implementations
                 segments.Add(new PlaybackSegment
                 {
                     Type = SegmentType.Scroll,
-                    StartPosition = keyframes[currentStartIndex].YPosition,
-                    EndPosition = keyframes[keyframes.Count - 1].YPosition,
+                    StartPosition = GetKeyframeOffset(keyframes[currentStartIndex]),
+                    EndPosition = GetKeyframeOffset(keyframes[keyframes.Count - 1]),
                     Duration = accumulatedDuration,
                     KeyframeId = keyframes[keyframes.Count - 1].Id // 滚动到最后一帧
                 });

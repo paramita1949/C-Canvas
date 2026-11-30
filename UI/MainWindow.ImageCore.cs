@@ -36,12 +36,16 @@ namespace ImageColorChanger.UI
                 {
                     using var trace = Utils.StructuredScorePerfTrace.Start("sync-open-fallback");
                     // 兼容同步入口也按相同首选版式预备，不让底层再次读取文件切回旧版式。
-                    SelectStructuredScoreOpeningLayout(structuredDocument, System.Threading.CancellationToken.None);
+                    bool markedOriginal = HasStructuredScoreOpeningOriginalMark(path);
+                    if (_structuredPreparedAnchor != path || _structuredPreparedFileKey != Core.ImageFileCacheKey.GetRawKey(path) ||
+                        _structuredPreparedOpeningOriginalMark != markedOriginal) ResetStructuredViews();
+                    SelectStructuredScoreOpeningLayout(structuredDocument, System.Threading.CancellationToken.None, markedOriginal: markedOriginal);
                     trace?.Mark("opening-policy");
                     structuredView = GetStructuredViewAsync(structuredDocument).GetAwaiter().GetResult();
                     trace?.Mark("blocking-first-frame");
                     structuredDocument = structuredView.Document;
                     _structuredPreparedView = structuredView; _structuredPreparedAnchor = path;
+                    _structuredPreparedOpeningOriginalMark = markedOriginal;
                     _structuredPreparedFileKey = Core.ImageFileCacheKey.GetRawKey(path);
                     prepared = true;
                 }
@@ -52,10 +56,18 @@ namespace ImageColorChanger.UI
 
                 bool shouldUseOriginalForCurrentImage = _currentImageId > 0 &&
                     _originalManager != null &&
-                    _originalManager.ShouldUseOriginalMode(_currentImageId);
+                    (_originalManager.ShouldUseOriginalMode(_currentImageId) ||
+                     _currentFolderId.HasValue && _originalManager.CheckOriginalMark(Database.Models.Enums.ItemType.Folder, _currentFolderId.Value));
                 // 原图是分页的加载策略，不是新图发布后的第二次显示操作。
                 bool wasForcedOriginal = _structuredScoreForcedOriginal;
                 ApplyStructuredScoreViewingMode(path, structuredDocument, shouldUseOriginalForCurrentImage);
+                if (structuredDocument == null)
+                {
+                    // 目标图片的标记在载入像素前生效，不能先把原图作为普通宽幅大图绘制。
+                    bool targetOriginal = shouldUseOriginalForCurrentImage || (!wasForcedOriginal && _originalMode);
+                    _imageProcessor.SetPreparedOriginalMode(targetOriginal);
+                    ApplyOriginalModeUiState(targetOriginal);
+                }
                 if (wasForcedOriginal && !_originalMode) ResetNormalImageZoomState();
                 bool preserveZoom = _originalMode || shouldUseOriginalForCurrentImage || UsesStructuredScoreOriginalMode(structuredDocument);
 
@@ -102,7 +114,8 @@ namespace ImageColorChanger.UI
 
                         if (_playbackViewModel != null)
                         {
-                            var mode = _originalMode ? Database.Models.Enums.PlaybackMode.Original : Database.Models.Enums.PlaybackMode.Keyframe;
+                            var mode = structuredDocument?.Layout == Services.OnlineScores.StructuredScoreLayout.LongPage
+                                ? Database.Models.Enums.PlaybackMode.Keyframe : _originalMode ? Database.Models.Enums.PlaybackMode.Original : Database.Models.Enums.PlaybackMode.Keyframe;
                             _ = _playbackViewModel.SetCurrentImageAsync(_currentImageId, mode);
                         }
                     }
@@ -122,7 +135,8 @@ namespace ImageColorChanger.UI
                     {
                         _ = _playbackViewModel.SetCurrentImageAsync(
                             _currentImageId,
-                            _originalMode ? Database.Models.Enums.PlaybackMode.Original : Database.Models.Enums.PlaybackMode.Keyframe);
+                            structuredDocument?.Layout == Services.OnlineScores.StructuredScoreLayout.LongPage
+                                ? Database.Models.Enums.PlaybackMode.Keyframe : _originalMode ? Database.Models.Enums.PlaybackMode.Original : Database.Models.Enums.PlaybackMode.Keyframe);
                     }
 
                     sw.Stop();

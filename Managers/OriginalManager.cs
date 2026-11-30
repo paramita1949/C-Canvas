@@ -583,6 +583,12 @@ namespace ImageColorChanger.Managers
         /// </summary>
         public (string iconKind, string color) GetFolderIconKind(int folderId, bool isManualSort)
         {
+            return GetFolderIconKind(folderId, isManualSort, null);
+        }
+
+        /// <summary>主树传入已加载文件的码谱判定；旧入口按文件索引判定，不扫描磁盘或猜目录名。</summary>
+        public (string iconKind, string color) GetFolderIconKind(int folderId, bool isManualSort, bool? containsStructuredScores)
+        {
             try
             {
                 bool hasMark = CheckOriginalMark(ItemType.Folder, folderId);
@@ -603,8 +609,11 @@ namespace ImageColorChanger.Managers
                 }
                 else
                 {
-                    // 无原图标记
-                    return isManualSort ? ("FolderCog", "#FDB44B") : ("Folder", "#FDB44B");
+                    // 原图和手动排序状态仍优先；取消标记后恢复目录实际类型图标。
+                    if (isManualSort) return ("FolderCog", "#FDB44B");
+                    bool hasScores = containsStructuredScores ?? _dbManager.GetMediaFilesByFolder(folderId).Any(f =>
+                        f.FileType == FileType.Image && Services.OnlineScores.StructuredScoreDocument.IsScoreFile(f.Path));
+                    return (hasScores ? "FolderMusicOutline" : "Folder", "#FDB44B");
                 }
             }
             catch (Exception)

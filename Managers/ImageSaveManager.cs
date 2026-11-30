@@ -78,7 +78,7 @@ namespace ImageColorChanger.Managers
                 // 根据效果状态准备要保存的图片
                 SKBitmap imageToSave;
                 
-                if (_imageProcessor.IsInverted)
+                if (_imageProcessor.IsInverted && structured==null)
                 {
                     // 应用变色效果
                     imageToSave = _imageProcessor.ApplyYellowTextEffectForSave();
@@ -97,26 +97,29 @@ namespace ImageColorChanger.Managers
                 // 根据扩展名保存
                 var extension = Path.GetExtension(savePath).ToLower();
                 
+                using var imageLease=imageToSave;
+                using var flattened=structured!=null&&extension is ".jpg" or ".jpeg" ? FlattenForJpeg(imageToSave,StructuredScoreDocument.ParseTextColor(ConfigManager.Instance.ImageBackgroundColor)):null;
+                var encoded=flattened??imageToSave;
                 bool saveSuccess = false;
-                using (var stream = File.OpenWrite(savePath))
+                using (var stream = File.Create(savePath))
                 {
                     if (extension == ".jpg" || extension == ".jpeg")
                     {
-                        saveSuccess = imageToSave.Encode(stream, SKEncodedImageFormat.Jpeg, 95);
+                        saveSuccess = encoded.Encode(stream, SKEncodedImageFormat.Jpeg, 95);
                     }
                     else if (extension == ".png")
                     {
-                        saveSuccess = imageToSave.Encode(stream, SKEncodedImageFormat.Png, 100);
+                        saveSuccess = encoded.Encode(stream, SKEncodedImageFormat.Png, 100);
                     }
                     else
                     {
                         // 默认保存为PNG
-                        saveSuccess = imageToSave.Encode(stream, SKEncodedImageFormat.Png, 100);
+                        saveSuccess = encoded.Encode(stream, SKEncodedImageFormat.Png, 100);
                     }
                 }
 
                 // 释放临时图片
-                if (_imageProcessor.IsInverted)
+                if (_imageProcessor.IsInverted && structured==null)
                 {
                     imageToSave.Dispose();
                 }
@@ -134,6 +137,12 @@ namespace ImageColorChanger.Managers
                 LastError = $"保存图片失败: {ex.Message}";
                 return false;
             }
+        }
+
+        internal static SKBitmap FlattenForJpeg(SKBitmap source,SKColor background)
+        {
+            var flattened=new SKBitmap(source.Width,source.Height,SKColorType.Bgra8888,SKAlphaType.Opaque);
+            using var canvas=new SKCanvas(flattened);canvas.Clear(background);canvas.DrawBitmap(source,0,0);return flattened;
         }
 
         /// <summary>
@@ -154,7 +163,7 @@ namespace ImageColorChanger.Managers
                 
                 SKBitmap imageToSave;
                 
-                if (_imageProcessor.IsInverted)
+                if (_imageProcessor.IsInverted && structured==null)
                 {
                     imageToSave = _imageProcessor.ApplyYellowTextEffectForSave();
                 }
@@ -166,20 +175,23 @@ namespace ImageColorChanger.Managers
                 if (imageToSave == null)
                     return false;
 
+                using var imageLease=imageToSave;
+                using var flattened=structured!=null&&extension is ".jpg" or ".jpeg" ? FlattenForJpeg(imageToSave,StructuredScoreDocument.ParseTextColor(ConfigManager.Instance.ImageBackgroundColor)):null;
+                var encoded=flattened??imageToSave;
                 bool saveSuccess = false;
-                using (var stream = File.OpenWrite(targetPath))
+                using (var stream = File.Create(targetPath))
                 {
                     if (extension == ".jpg" || extension == ".jpeg")
                     {
-                        saveSuccess = imageToSave.Encode(stream, SKEncodedImageFormat.Jpeg, 95);
+                        saveSuccess = encoded.Encode(stream, SKEncodedImageFormat.Jpeg, 95);
                     }
                     else
                     {
-                        saveSuccess = imageToSave.Encode(stream, SKEncodedImageFormat.Png, 100);
+                        saveSuccess = encoded.Encode(stream, SKEncodedImageFormat.Png, 100);
                     }
                 }
 
-                if (_imageProcessor.IsInverted)
+                if (_imageProcessor.IsInverted && structured==null)
                 {
                     imageToSave.Dispose();
                 }

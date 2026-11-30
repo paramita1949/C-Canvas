@@ -110,7 +110,7 @@ namespace ImageColorChanger.Utils
         #region 优先级3: 功能快捷键（根据模式判断）
 
         /// <summary>
-        /// 处理Left键 - 上一个（文本编辑器/视频/关键帧）
+        /// 处理Left键 - 上一个（文本编辑器/视频/歌谱页/关键帧）
         /// </summary>
         public async Task HandleLeftKeyAsync()
         {
@@ -128,12 +128,15 @@ namespace ImageColorChanger.Utils
                 return;
             }
 
+            // 分页/合页复用悬浮工具的翻页入口，不落入像素关键帧导航。
+            if (await _mainWindow.TryNavigateStructuredScoreAsync(-1)) return;
+
             // 关键帧模式
             _mainWindow.InvokePrevKeyframe();
         }
 
         /// <summary>
-        /// 处理Right键 - 下一个（文本编辑器/视频/关键帧）
+        /// 处理Right键 - 下一个（文本编辑器/视频/歌谱页/关键帧）
         /// </summary>
         public async Task HandleRightKeyAsync()
         {
@@ -151,14 +154,16 @@ namespace ImageColorChanger.Utils
                 return;
             }
 
+            if (await _mainWindow.TryNavigateStructuredScoreAsync(1)) return;
+
             // 关键帧模式
             _mainWindow.InvokeNextKeyframe();
         }
 
         /// <summary>
-        /// 处理PageUp键 - 上一页（文本编辑器/原图/关键帧）
+        /// 处理PageUp键 - 上一页（文本编辑器/歌谱页/原图/关键帧）
         /// </summary>
-        public void HandlePageUpKey()
+        public async Task HandlePageUpKeyAsync()
         {
             // 文本编辑器模式
             if (_mainWindow.IsTextEditorActive())
@@ -166,6 +171,9 @@ namespace ImageColorChanger.Utils
                 _mainWindow.NavigateToPreviousSlide();
                 return;
             }
+
+            // 结构谱虽使用原图显示，翻页仍应在本首内进行，不能切相似图片。
+            if (await _mainWindow.TryNavigateStructuredScoreAsync(-1)) return;
 
             // 原图模式
             if (_mainWindow.IsOriginalMode())
@@ -179,9 +187,9 @@ namespace ImageColorChanger.Utils
         }
 
         /// <summary>
-        /// 处理PageDown键 - 下一页（文本编辑器/原图/关键帧）
+        /// 处理PageDown键 - 下一页（文本编辑器/歌谱页/原图/关键帧）
         /// </summary>
-        public void HandlePageDownKey()
+        public async Task HandlePageDownKeyAsync()
         {
             // 文本编辑器模式
             if (_mainWindow.IsTextEditorActive())
@@ -189,6 +197,8 @@ namespace ImageColorChanger.Utils
                 _mainWindow.NavigateToNextSlide();
                 return;
             }
+
+            if (await _mainWindow.TryNavigateStructuredScoreAsync(1)) return;
 
             // 原图模式
             if (_mainWindow.IsOriginalMode())

@@ -80,7 +80,7 @@ namespace ImageColorChanger.Managers
                     info.Height,
                     96,
                     96,
-                    System.Windows.Media.PixelFormats.Bgra32,
+                    skBitmap.AlphaType == SKAlphaType.Premul ? System.Windows.Media.PixelFormats.Pbgra32 : System.Windows.Media.PixelFormats.Bgra32,
                     null);
 
                 bitmap.Lock();
@@ -90,8 +90,9 @@ namespace ImageColorChanger.Managers
                     {
                         var src = skBitmap.GetPixels();
                         var dst = bitmap.BackBuffer;
-                        var size = skBitmap.ByteCount;
-                        Buffer.MemoryCopy(src.ToPointer(), dst.ToPointer(), size, size);
+                        for (int y=0;y<info.Height;y++)
+                            Buffer.MemoryCopy((byte*)src+y*skBitmap.RowBytes, (byte*)dst+y*bitmap.BackBufferStride,
+                                bitmap.BackBufferStride, info.Width*4);
                     }
 
                     bitmap.AddDirtyRect(new System.Windows.Int32Rect(0, 0, info.Width, info.Height));

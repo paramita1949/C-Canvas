@@ -151,6 +151,7 @@ namespace ImageColorChanger.UI
                     {
                         await Dispatcher.InvokeAsync(() =>
                         {
+                            if (IsStructuredScorePaged) return;
                             if (_keyframeManager != null)
                             {
                                 if (e.UseDirectJump)

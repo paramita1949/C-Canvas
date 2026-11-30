@@ -66,7 +66,7 @@ namespace ImageColorChanger.UI
                         newZoom,
                         _originalMode,
                         _originalDisplayMode,
-                        _originalTopScalePercent);
+                        EffectiveOriginalTopScalePercent);
                 }
             }
             else
@@ -121,7 +121,7 @@ namespace ImageColorChanger.UI
                         1.0,
                         _originalMode,
                         _originalDisplayMode,
-                        _originalTopScalePercent
+                        EffectiveOriginalTopScalePercent
                     );
                 }
             }
@@ -187,7 +187,7 @@ namespace ImageColorChanger.UI
                         _currentZoom,
                         _originalMode,
                         _originalDisplayMode,
-                        _originalTopScalePercent);
+                        EffectiveOriginalTopScalePercent);
                 }
             }
         }

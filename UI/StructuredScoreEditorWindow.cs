@@ -42,6 +42,15 @@ namespace ImageColorChanger.UI
         }
         private readonly TextBlock _status, _pageSummary, _pageNumber, _pageHint, _previewLabel, _codeLineCount;
         private readonly Button _save;
+        private readonly StructuredScoreRenderConfigViewModel _configModel;
+        private readonly StructuredScoreRenderConfigView _configView;
+        private readonly Border _configPane;
+        private readonly GridSplitter _configSplitter;
+        private bool _configOpen=true;
+        private bool _configDirty;
+        private bool _manualCutsEdited;
+        private string _pageLinesGeometryKey, _combinedPageLinesGeometryKey;
+        private string _paginationReflowNotice;
         private readonly Grid _body, _labels;
         private readonly Border _codePane;
         private readonly GridSplitter _codeSplitter;
@@ -73,11 +82,15 @@ namespace ImageColorChanger.UI
         public StructuredScoreEditorWindow(StructuredScoreDocument document, Func<StructuredScoreDocument, Task> applyCuts) : this(document, applyCuts, "#DAA520") { }
         public StructuredScoreEditorWindow(StructuredScoreDocument document, Func<StructuredScoreDocument, Task> applyCuts, string defaultTextColor)
         {
+            StructuredScorePaginationProfiles.Collect(document);
+            _configModel=new(document.RenderStyle);
             _original = document; _applyCuts = applyCuts; _textColorHex = document.TextColor; _defaultTextColor = defaultTextColor;
             _pageLines = document.PageLines?.Select(p => p.ToArray()).ToArray();
             _combinedPageLines = document.CombinedPageLines?.ToArray();
             _pageLinesManual = document.PageLinesManual; _combinedPageLinesManual = document.CombinedPageLinesManual;
-            Title = "结构化歌谱"; Width = 1100; Height = 730; MinWidth = 840; MinHeight = 520;
+            _pageLinesGeometryKey = document.PageLinesGeometryKey;
+            _combinedPageLinesGeometryKey = document.CombinedPageLinesGeometryKey;
+            Title = "结构化歌谱"; Width = Math.Min(1420,SystemParameters.WorkArea.Width*.95); Height = 730; MinWidth = 840; MinHeight = 520;
             FontFamily = new FontFamily("Microsoft YaHei"); FontSize = 13;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             InitializeEditorStyles(); Background = EditorBrush("#F3F4F7"); Foreground = EditorBrush("#242B38");
@@ -98,8 +111,6 @@ namespace ImageColorChanger.UI
             DockPanel.SetDock(_title, Dock.Top); root.Children.Add(_title);
             var tools = new DockPanel { Margin = new Thickness(0, 0, 0, 8), Height = 36 };
             DockPanel.SetDock(tools, Dock.Top); root.Children.Add(tools);
-            var viewTools = new StackPanel { Orientation = Orientation.Horizontal };
-            DockPanel.SetDock(viewTools, Dock.Right); tools.Children.Add(viewTools);
             _layout = new ComboBox { Width = 96,
                 Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(8, 0, 0, 0), ToolTip = "显示版式" };
             _layout.Items.Add(new ComboBoxItem { Content = "分页" });
@@ -115,7 +126,6 @@ namespace ImageColorChanger.UI
                 ItemTemplate = (DataTemplate)Resources["ScoreEditorColorChoice"],
                 ToolTip = "直接绘制谱字、歌词及符号；颜色随歌谱保存。" };
             System.Windows.Automation.AutomationProperties.SetName(_textColor, "歌谱字色");
-            viewTools.Children.Add(_textColor); viewTools.Children.Add(_layout);
             var numberRow = new StackPanel { Orientation = Orientation.Horizontal }; tools.Children.Add(numberRow);
             numberRow.Children.Add(new TextBlock { Text = "分页脚本", Foreground = EditorBrush("#5C6474"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
             _pageMarks = new TextBox { Width = 172, MaxWidth = 220, AcceptsReturn = false, FontFamily = new FontFamily("Consolas"), FontSize = 17,
@@ -127,7 +137,7 @@ namespace ImageColorChanger.UI
             _pageHint = new TextBlock { IsHitTestVisible = false, Foreground = EditorBrush("#929CAA"), FontFamily = new FontFamily("Consolas"), FontSize = 17,
                 Margin = new Thickness(7, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
             marksHost.Children.Add(_pageHint); numberRow.Children.Add(marksHost);
-            var auto = MakeButton("默认"); auto.ToolTip = "清空人工脚本，恢复统一自动分页"; auto.Background = Brushes.Transparent; auto.Foreground = EditorBrush("#2563EB"); numberRow.Children.Add(auto);
+            var auto = MakeButton("默认"); auto.ToolTip = "恢复当前排版方案的自动分页"; auto.Background = Brushes.Transparent; auto.Foreground = EditorBrush("#2563EB"); numberRow.Children.Add(auto);
             _pageSummary = new TextBlock { Foreground = EditorBrush("#64748B"), MaxWidth = 150, TextTrimming = TextTrimming.CharacterEllipsis,
                 Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             numberRow.Children.Add(_pageSummary);
@@ -149,8 +159,12 @@ namespace ImageColorChanger.UI
                 Style = (Style)Resources["ScoreEditorCheckBox"], VerticalAlignment = VerticalAlignment.Center,
                 ToolTip = "勾选后显示Eb、Cm等和弦；默认关闭，随歌谱保存，不影响调号。谱码中的Off:hx仍优先隐藏。" };
             System.Windows.Automation.AutomationProperties.SetName(_renderChords, "和弦标记");
-            DockPanel.SetDock(_renderChords, Dock.Right); previewHeading.Children.Add(_renderChords);
-            var previewLabel = new TextBlock { Text = "预览", Foreground = EditorBrush("#64748B") }; _previewLabel = previewLabel; previewHeading.Children.Add(previewLabel);
+            var configButton=MakeButton("谱面配置");configButton.Content=new MaterialDesignThemes.Wpf.PackIcon{Kind=MaterialDesignThemes.Wpf.PackIconKind.Tune};configButton.ToolTip="谱面配置 / 返回预览";configButton.MinHeight=24;configButton.Padding=new Thickness(4);
+            configButton.Click+=(_,_)=>{_configOpen=!_configOpen;UpdateConfigLayout();};DockPanel.SetDock(configButton,Dock.Right);previewHeading.Children.Add(configButton);
+            var previewTitleRow=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+            var previewLabel = new TextBlock { Text = "预览", Foreground = EditorBrush("#64748B"),VerticalAlignment=VerticalAlignment.Center }; _previewLabel = previewLabel; previewTitleRow.Children.Add(previewLabel);
+            _layout.Width=86;_layout.Padding=new Thickness(6,3,6,3);_layout.Margin=new Thickness(8,0,0,0);_layout.MinHeight=26;
+            previewTitleRow.Children.Add(_layout);previewHeading.Children.Add(previewTitleRow);
             _body = new Grid(); _body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.88, GridUnitType.Star), MinWidth = 220 });
             _body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
             _body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.12, GridUnitType.Star), MinWidth = 260 }); root.Children.Add(_body);
@@ -184,16 +198,29 @@ namespace ImageColorChanger.UI
             _preview = new Image { Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Top };
             previewRoot.Children.Add(new ScrollViewer { Content = _preview, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(8, 8, 8, 64) });
             previewRoot.Children.Add(pagingCapsule);
-            _editTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(300) };
+            _body.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(10)});
+            _body.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(310)});
+            _labels.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(10)});
+            _labels.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(310)});
+            _configView=new StructuredScoreRenderConfigView(_configModel,_textColor,_renderChords);
+            _configPane=new Border{Child=_configView,Background=Brushes.White,CornerRadius=new CornerRadius(14),ClipToBounds=true};Grid.SetColumn(_configPane,4);_body.Children.Add(_configPane);
+            _configSplitter=new GridSplitter{Width=5,HorizontalAlignment=HorizontalAlignment.Center,ResizeDirection=GridResizeDirection.Columns,ResizeBehavior=GridResizeBehavior.PreviousAndNext,Background=EditorBrush("#DCE3EC"),ShowsPreview=true,Cursor=System.Windows.Input.Cursors.SizeWE};Grid.SetColumn(_configSplitter,3);_body.Children.Add(_configSplitter);
+            _configView.CloseRequested+=()=>{_configOpen=false;UpdateConfigLayout();};
+            _configModel.Changed+=()=>{_configDirty=true;_manualCutsEdited=false;ScheduleEdit(true);};
+            _configModel.ValidationChanged+=()=>{if(!_configModel.IsValid){_save.IsEnabled=false;_status.Text=_configModel.Error;}};
+            SizeChanged+=(_,_)=>UpdateConfigLayout();
+            Core.ConfigManager.Instance.ImageBackgroundColorChanged+=OnPreviewBackgroundChanged;
+            UpdateConfigLayout();
+            _editTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(200) };
             _editTimer.Tick += async (_, _) => { _editTimer.Stop(); if (_needsAnalysis) await AnalyzeAsync(true); else if (_numbersDirty) await ApplyNumbersAsync(); };
             _notation.TextChanged += (_, _) => ScheduleEdit(true);
             _title.TextChanged += (_, _) => ScheduleEdit(false);
-            _pageMarks.TextChanged += (_, _) => { UpdatePageHintVisibility(); ScheduleEdit(false); };
+            _pageMarks.TextChanged += (_, _) => { if(!_suppressChanges)_manualCutsEdited=true;UpdatePageHintVisibility(); ScheduleEdit(false); };
             _pageMarks.GotKeyboardFocus += (_, _) => UpdatePageHintVisibility();
             _pageMarks.LostKeyboardFocus += (_, _) => UpdatePageHintVisibility();
             _layout.SelectionChanged += (_, _) => ScheduleEdit(true);
-            _renderChords.Checked += (_, _) => ScheduleEdit(true);
-            _renderChords.Unchecked += (_, _) => ScheduleEdit(true);
+            _renderChords.Checked += (_, _) => { _configDirty=true;ScheduleEdit(true); };
+            _renderChords.Unchecked += (_, _) => { _configDirty=true;ScheduleEdit(true); };
             auto.Click += async (_, _) =>
             {
                 _suppressChanges = true; _pageMarks.Clear(); _suppressChanges = false;
@@ -218,7 +245,7 @@ namespace ImageColorChanger.UI
                     else { _suppressChanges = true; _textColor.SelectedItem = choices.First(c => c.Hex == _textColorHex); _suppressChanges = false; return; }
                 }
                 else _textColorHex = selected?.Hex;
-                ScheduleEdit(false);
+                _configDirty=true;ScheduleEdit(false);
             };
             WriteMarks();
             Loaded += async (_, _) => await AnalyzeAsync(false);
@@ -233,9 +260,23 @@ namespace ImageColorChanger.UI
                     if (_save.IsEnabled) _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(Close));
                 }
             };
-            Closed += (_, _) => { _closed = true; ++_editVersion; _editTimer.Stop(); _analysisCts?.Cancel(); CancelPreviewWork(); _previewBitmaps.Clear(); };
+            Closed += (_, _) => { Core.ConfigManager.Instance.ImageBackgroundColorChanged-=OnPreviewBackgroundChanged;_closed = true; ++_editVersion; _editTimer.Stop(); _analysisCts?.Cancel(); CancelPreviewWork(); _previewBitmaps.Clear(); };
         }
 
+        private void OnPreviewBackgroundChanged(string hex)
+        { if(_closed)return;Dispatcher.BeginInvoke(new Action(()=>{if(!_closed&&_configModel.DisplayStyle!=null)_previewPane.Background=EditorBrush(hex);})); }
+        private void UpdateConfigLayout()
+        {
+            if(_body==null||_configPane==null)return;
+            bool open=_configOpen&&!_codeExpanded;bool wide=ActualWidth>=1240 || ActualWidth==0&&Width>=1240;
+            _configPane.Visibility=open?Visibility.Visible:Visibility.Collapsed;
+            _configSplitter.Visibility=open&&wide?Visibility.Visible:Visibility.Collapsed;
+            _body.ColumnDefinitions[3].Width=new GridLength(open&&wide?10:0);_body.ColumnDefinitions[4].Width=new GridLength(open&&wide?310:0);
+            _labels.ColumnDefinitions[3].Width=_body.ColumnDefinitions[3].Width;_labels.ColumnDefinitions[4].Width=_body.ColumnDefinitions[4].Width;
+            Grid.SetColumn(_configPane,wide?4:2);Grid.SetColumnSpan(_configPane,wide?1:3);
+            _previewPane.Visibility=_codeExpanded||open&&!wide?Visibility.Collapsed:Visibility.Visible;
+            _previewLabel.Text=open&&!wide?"配置 · 点右侧按钮返回预览":"预览";
+        }
         private static Brush EditorBrush(string hex) => (Brush)new BrushConverter().ConvertFromString(hex);
         private void ToggleCodeExpanded()
         {
@@ -258,7 +299,7 @@ namespace ImageColorChanger.UI
                 }
             }
             _codeExpanded = !_codeExpanded;
-            _notation.Focus();
+            UpdateConfigLayout();_notation.Focus();
         }
         private Button MakeButton(string text) => new() { Content = text, Style = (Style)Resources["ScoreEditorButton"], Padding = new Thickness(16, 6, 16, 6), Margin = new Thickness(8, 0, 0, 0) };
         private void InitializeEditorStyles()
@@ -392,11 +433,36 @@ namespace ImageColorChanger.UI
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
+ <Style x:Key='ScoreEditorExpander' TargetType='Expander'>
+  <Setter Property='Background' Value='Transparent'/><Setter Property='Foreground' Value='#334155'/>
+  <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Expander'>
+   <StackPanel>
+    <ToggleButton Style='{x:Null}' OverridesDefaultStyle='True' IsChecked='{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}'
+                  Foreground='{TemplateBinding Foreground}' Background='#EFF2F6' HorizontalContentAlignment='Stretch' MinHeight='34'>
+     <ToggleButton.Template><ControlTemplate TargetType='ToggleButton'>
+      <Border x:Name='ExpanderHeader' Background='{TemplateBinding Background}' CornerRadius='8' Padding='10,8' BorderBrush='Transparent' BorderThickness='1'>
+       <DockPanel>
+        <Path x:Name='Chevron' DockPanel.Dock='Right' Data='M0 0L4 4L8 0' Stroke='#64748B' StrokeThickness='1.5' Width='8' Height='4' Margin='8,0,0,0' VerticalAlignment='Center' RenderTransformOrigin='0.5,0.5'/>
+        <ContentPresenter Content='{Binding Header, RelativeSource={RelativeSource AncestorType=Expander}}' VerticalAlignment='Center'/>
+       </DockPanel>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property='IsChecked' Value='True'><Setter TargetName='Chevron' Property='RenderTransform'><Setter.Value><RotateTransform Angle='180'/></Setter.Value></Setter></Trigger>
+       <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='ExpanderHeader' Property='Background' Value='#E5EBF3'/></Trigger>
+       <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='ExpanderHeader' Property='BorderBrush' Value='#2563EB'/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate></ToggleButton.Template>
+    </ToggleButton>
+    <ContentPresenter x:Name='ExpandedContent' Content='{TemplateBinding Content}' Visibility='Collapsed' Margin='2,8,2,0'/>
+   </StackPanel>
+   <ControlTemplate.Triggers><Trigger Property='IsExpanded' Value='True'><Setter TargetName='ExpandedContent' Property='Visibility' Value='Visible'/></Trigger></ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
 </ResourceDictionary>");
         }
         private void ScheduleEdit(bool analyze)
         {
-            if (_suppressChanges || _closed) return;
+            if (_suppressChanges || _closed || !_configModel.IsValid) return;
             ++_editVersion; _analysisCts?.Cancel(); CancelPreviewWork();
             _needsAnalysis |= analyze; _numbersDirty |= !analyze;
             _save.IsEnabled = false; _editTimer.Stop(); _editTimer.Start();
@@ -476,6 +542,7 @@ namespace ImageColorChanger.UI
         }
         private StructuredScoreDocument ReadEditor(bool readNumbers = true)
         {
+            if(!_configModel.IsValid)throw new ScoreIntegrationException(_configModel.Error);
             if (_analyzedNotation != _notation.Text) throw new ScoreIntegrationException("谱文正在分析或分析失败，请先完成自动分析。");
             string title = _title.Text.Trim(), notation = _notation.Text;
             var heading = new Regex(@"^T(?:<[^>]*>)?[:：]([^\r\n]*)", RegexOptions.Multiline);
@@ -486,7 +553,9 @@ namespace ImageColorChanger.UI
             var layout = (StructuredScoreLayout)_layout.SelectedIndex;
             var document = new StructuredScoreDocument { Id = _original.Id, Title = title, Notation = notation, ShigebenId = _original.ShigebenId,
                 Lyrics = _original.Lyrics, LyricsFromNotation = _original.LyricsFromNotation,
-                NotationType = _original.NotationType, TextColor = _textColorHex, RenderChords = _renderChords.IsChecked == true, Layout = layout, Page = 0, RenderRevision = _original.RenderRevision, PreferredOpeningLayout = _original.PreferredOpeningLayout,
+                ManualPaginationProfiles = notation == _original.Notation ? _original.ManualPaginationProfiles : null,
+                RenderStyle=_configModel.DisplayStyle, RenderStyleOverride=_configModel.DisplayStyle, OriginPath=_original.OriginPath, ExpectedNotation=_original.ExpectedNotation??_original.Notation, ExtensionData=_original.ExtensionData==null?null:new(_original.ExtensionData), PageLinesGeometryKey=_pageLinesGeometryKey, CombinedPageLinesGeometryKey=_combinedPageLinesGeometryKey,
+                NotationType = _original.NotationType, TextColor = _textColorHex, RenderChords = _renderChords.IsChecked == true, Layout = layout, Page = _previewPage, RenderRevision = _original.RenderRevision, PreferredOpeningLayout = _original.PreferredOpeningLayout,
                 PageLinesManual = _pageLinesManual, CombinedPageLinesManual = _combinedPageLinesManual,
                 PageLines = _pageLines?.Select(p => p.ToArray()).ToArray(), CombinedPageLines = _combinedPageLines?.ToArray() };
             if (readNumbers && layout != StructuredScoreLayout.LongPage)
@@ -495,15 +564,22 @@ namespace ImageColorChanger.UI
                 bool manual = !string.IsNullOrWhiteSpace(_pageMarks.Text);
                 if (layout == StructuredScoreLayout.Paginated)
                 {
+                    if (_manualCutsEdited) document.PageLinesGeometryKey = manual ? null : document.PaginationGeometry(document.RenderStyle);
                     document.PageLinesManual = manual;
                     document.PageLines = manual ? new[] { numbers } : _defaultPageLines.Select(p => p.ToArray()).ToArray();
                 }
-                else { document.CombinedPageLinesManual = manual; document.CombinedPageLines = numbers; }
+                else
+                {
+                    if (_manualCutsEdited) document.CombinedPageLinesGeometryKey = manual ? null : document.PaginationGeometry(document.RenderStyle);
+                    document.CombinedPageLinesManual = manual;
+                    document.CombinedPageLines = numbers;
+                }
             }
             return document;
         }
         private async Task AnalyzeAsync(bool reset)
         {
+            if(!_configModel.IsValid)return;
             _editTimer.Stop(); _needsAnalysis = false; _numbersDirty = false;
             _analysisCts?.Cancel(); var cts = new CancellationTokenSource(); _analysisCts = cts;
             long version = ++_editVersion; _busy = true; _save.IsEnabled = false;
@@ -511,22 +587,56 @@ namespace ImageColorChanger.UI
             if (sourceChanged) _codeLineCount.Text = "";
             string titleBeforeAnalysis = _title.Text;
             var layout = sourceChanged && reset ? StructuredScoreLayout.Paginated : (StructuredScoreLayout)_layout.SelectedIndex;
+            var renderStyle = _configModel.DisplayStyle;
+            if (_original.ManualPaginationProfiles != null && source == _original.Notation && !_manualCutsEdited)
+            {
+                var draft = new StructuredScoreDocument
+                {
+                    ManualPaginationProfiles = _original.ManualPaginationProfiles, RenderChords = _renderChords.IsChecked == true,
+                    PageLines = _pageLines, PageLinesManual = _pageLinesManual, PageLinesGeometryKey = _pageLinesGeometryKey,
+                    CombinedPageLines = _combinedPageLines, CombinedPageLinesManual = _combinedPageLinesManual,
+                    CombinedPageLinesGeometryKey = _combinedPageLinesGeometryKey
+                };
+                StructuredScorePaginationProfiles.Restore(draft, draft.PaginationGeometry(renderStyle));
+                _pageLines = draft.PageLines; _pageLinesManual = draft.PageLinesManual; _pageLinesGeometryKey = draft.PageLinesGeometryKey;
+                _combinedPageLines = draft.CombinedPageLines; _combinedPageLinesManual = draft.CombinedPageLinesManual;
+                _combinedPageLinesGeometryKey = draft.CombinedPageLinesGeometryKey;
+            }
             var combinedPlan = sourceChanged && reset ? null : _combinedPageLines?.ToArray();
             bool? combinedManual = sourceChanged && reset ? false : _combinedPageLinesManual;
             string renderRevision = _original.RenderRevision;
             bool renderChords = _renderChords.IsChecked == true;
+            string pageGeometry = _pageLinesGeometryKey, combinedGeometry = _combinedPageLinesGeometryKey;
+            bool manualPage = _pageLinesManual != false && _pageLines != null;
+            bool manualCombined = _combinedPageLinesManual != false && _combinedPageLines != null;
+            bool reconfirmedCuts = _manualCutsEdited;
             _status.Text = "正在分析谱文…";
             try
             {
                 var analysis = await Task.Run(() =>
                 {
-                    var availability = new StructuredScoreDocument { Notation = source, RenderRevision = renderRevision, RenderChords = renderChords,
-                        CombinedPageLines = combinedPlan, CombinedPageLinesManual = combinedManual };
+                    // 几何标识属于编辑草稿，不在分析/预览过程中修改原文档。
+                    // 来源未知的旧手动数字也先按原配置建立标识，不能直接绑定新字号。
+                    if (manualPage && pageGeometry == null)
+                        pageGeometry = StructuredScoreDocument.ManualPaginationGeometryKey(StructuredScoreLayoutRenderer.BandIdentity(_original.Notation, StructuredScoreLayout.Paginated, cts.Token, _original.RenderChords, _original.EffectiveRenderStyle), _original.RenderChords, _original.EffectiveRenderStyle);
+                    if (manualCombined && combinedGeometry == null)
+                        combinedGeometry = StructuredScoreDocument.ManualPaginationGeometryKey(StructuredScoreLayoutRenderer.BandIdentity(_original.Notation, StructuredScoreLayout.Combined, cts.Token, _original.RenderChords, _original.EffectiveRenderStyle), _original.RenderChords, _original.EffectiveRenderStyle);
+                    // 初次加载不是修改谱文，也必须核对旧数字是否属于当前布局引擎。
+                    bool layoutOnly = !sourceChanged || !reset && source == _original.Notation;
+                    bool reflowPage = layoutOnly && !reconfirmedCuts && manualPage &&
+                        ManualPageLinesNeedReflow(pageGeometry, source, StructuredScoreLayout.Paginated, renderChords, renderStyle, cts.Token);
+                    bool reflowCombined = layoutOnly && !reconfirmedCuts && manualCombined &&
+                        ManualPageLinesNeedReflow(combinedGeometry, source, StructuredScoreLayout.Combined, renderChords, renderStyle, cts.Token);
+                    var availability = new StructuredScoreDocument { Notation = source, RenderRevision = renderRevision, RenderChords = renderChords, RenderStyle=renderStyle, RenderStyleOverride=renderStyle,
+                        CombinedPageLines = reflowCombined ? null : combinedPlan, CombinedPageLinesManual = reflowCombined ? false : combinedManual };
                     bool canCombine = availability.PrepareSinglePageCombinedAvailability(cts.Token);
                     var selected = layout == StructuredScoreLayout.Combined && !canCombine ? StructuredScoreLayout.Paginated : layout;
-                    var plan = StructuredScoreLayoutRenderer.CreatePageLines(source,
-                        selected == StructuredScoreLayout.LongPage ? StructuredScoreLayout.Paginated : selected, cts.Token, renderChords);
-                    return (Plan: plan, Selected: selected, CanCombine: canCombine);
+                    var plan = selected==StructuredScoreLayout.LongPage ? StructuredScoreLayoutRenderer.MeasureBandLines(source,cts.Token,renderChords,renderStyle) :
+                        StructuredScoreLayoutRenderer.CreatePageLines(source,selected,cts.Token,renderChords,renderStyle);
+                    var sourceCounts = ExtendedScoreNotationRenderer.SourceRowCounts(source, cts.Token);
+                    int sourceRows = selected == StructuredScoreLayout.Combined ? sourceCounts[0] : sourceCounts.Sum();
+                    return (Plan: plan, SourceRows: sourceRows, Selected: selected, CanCombine: canCombine, ReflowPage: reflowPage,
+                        ReflowCombined: reflowCombined, PageGeometry: pageGeometry, CombinedGeometry: combinedGeometry);
                 }, cts.Token);
                 if (version != _editVersion || _closed) return;
                 var result = analysis.Plan; layout = analysis.Selected;
@@ -538,12 +648,22 @@ namespace ImageColorChanger.UI
                     if (title.Success && !string.IsNullOrWhiteSpace(title.Groups[1].Value) && _title.Text == titleBeforeAnalysis) _title.Text = title.Groups[1].Value.Trim();
                 }
                 _combinedLayoutItem.IsEnabled = analysis.CanCombine;
+                _combinedLayoutItem.ToolTip=analysis.CanCombine?"合页在当前方案中完整放入一页":"当前方案合页超高或不是同旋律多节；请使用分页/长页。";
                 _layout.SelectedIndex = (int)layout; _suppressChanges = false;
                 _totalLines = result.Sum(p => p.Sum());
-                _codeLineCount.Text = $"· {_totalLines} 行";
+                _codeLineCount.Text = analysis.SourceRows == _totalLines ? $"· 源谱 {_totalLines} 行" : $"· 源谱 {analysis.SourceRows} 行 / 显示 {_totalLines} 行";
+                _pageLinesGeometryKey = analysis.PageGeometry;
+                _combinedPageLinesGeometryKey = analysis.CombinedGeometry;
+                if (analysis.ReflowPage)
+                { _pageLines = null; _pageLinesManual = false; _pageLinesGeometryKey = null; }
+                if (analysis.ReflowCombined)
+                { _combinedPageLines = null; _combinedPageLinesManual = false; _combinedPageLinesGeometryKey = null; }
+                if (analysis.ReflowPage || analysis.ReflowCombined)
+                    _paginationReflowNotice = "新配置改变了谱行，预览已自动重新分页；原文件未改，点击保存后应用。";
                 if (sourceChanged && reset)
                 {
                     _pageLines = null; _combinedPageLines = null; _pageLinesManual = false; _combinedPageLinesManual = false;
+                    _pageLinesGeometryKey = null; _combinedPageLinesGeometryKey = null;
                 }
                 if (layout == StructuredScoreLayout.Combined)
                 {
@@ -558,12 +678,17 @@ namespace ImageColorChanger.UI
                     if (_pageLinesManual != true || _pageLines == null) _pageLines = result;
                 }
                 _analyzedNotation = source; WriteMarks();
-                _save.IsEnabled = true; _status.Text = "已自动分配";
+                _save.IsEnabled = _configModel.IsValid; _status.Text = _configDirty?"配置草稿 · 尚未保存":"已自动分配";
                 if (_previewPane.Visibility == Visibility.Visible) await RefreshPreviewAsync(ReadEditor());
             }
             catch (OperationCanceledException) { }
             catch (Exception ex) { if (version == _editVersion && !_closed) _status.Text = "分析失败，原文件不变：" + ex.Message; }
             finally { if (version == _editVersion) _busy = false; cts.Dispose(); if (_analysisCts == cts) _analysisCts = null; }
+        }
+        private static bool ManualPageLinesNeedReflow(string geometry, string notation, StructuredScoreLayout layout,
+            bool renderChords, StructuredScoreRenderStyle style, CancellationToken ct)
+        {
+            return !StructuredScoreDocument.ManualPaginationMatches(geometry, StructuredScoreLayoutRenderer.BandIdentity(notation, layout, ct, renderChords, style), renderChords, style);
         }
         private async Task ApplyNumbersAsync()
         {
@@ -575,8 +700,9 @@ namespace ImageColorChanger.UI
                 if (document.Layout == StructuredScoreLayout.Combined &&
                     !await Task.Run(() => document.PrepareSinglePageCombinedAvailability(CancellationToken.None)))
                     throw new ScoreIntegrationException("合页须在正常字号下完整放入一页且不超过5个谱行，请改用分页；原方案未保存。");
+                await Task.Run(() => document.PreparePageLines(CancellationToken.None));
                 if (version != _editVersion || _closed) return;
-                bool persist = _applyCuts != null && document.Notation == _original.Notation && document.Title == _original.Title;
+                bool persist = !_configDirty && _applyCuts != null && document.Notation == _original.Notation && document.Title == _original.Title;
                 await _writeGate.WaitAsync();
                 try
                 {
@@ -584,18 +710,36 @@ namespace ImageColorChanger.UI
                     if (persist)
                     {
                         _writing = true; _status.Text = "正在自动保存分页脚本…";
-                        await _applyCuts(document);
+                        var cuts=new StructuredScoreDocument{Id=document.Id,Title=document.Title,Notation=document.Notation,ShigebenId=document.ShigebenId,NotationType=document.NotationType,Layout=document.Layout,Page=document.Page,
+                            ExpectedNotation=_original.ExpectedNotation??_original.Notation,ExtensionData=_original.ExtensionData,
+                            ManualPaginationProfiles = document.ManualPaginationProfiles,
+                            TextColor=_original.TextColor,RenderChords=_original.RenderChords,RenderStyle=document.EffectiveRenderStyle?.Clone(),Lyrics=_original.Lyrics,LyricsFromNotation=_original.LyricsFromNotation,RenderRevision=document.RenderRevision,PreferredOpeningLayout=_original.PreferredOpeningLayout,
+                            PageLines=document.PageLines,CombinedPageLines=document.CombinedPageLines,PageLinesManual=document.PageLinesManual,CombinedPageLinesManual=document.CombinedPageLinesManual,
+                            PageLinesGeometryKey=document.PageLinesGeometryKey,CombinedPageLinesGeometryKey=document.CombinedPageLinesGeometryKey};
+                        var oldBands=await Task.Run(()=>StructuredScoreLayoutRenderer.BandIdentity(cuts.Notation,cuts.Layout,CancellationToken.None,cuts.RenderChords,cuts.EffectiveRenderStyle));
+                        var newBands=await Task.Run(()=>StructuredScoreLayoutRenderer.BandIdentity(document.Notation,document.Layout,CancellationToken.None,document.RenderChords,document.EffectiveRenderStyle));
+                        if(oldBands!=newBands)throw new ScoreIntegrationException("新配置改变了谱行，分页数字须随配置一起保存，未覆盖当前投影。");
+                        await _applyCuts(cuts);
+                        StructuredScorePaginationProfiles.Collect(cuts);
+                        _original.ManualPaginationProfiles = cuts.ManualPaginationProfiles;
+                        _original.RenderStyle=cuts.RenderStyle?.Clone();
+                        _original.RenderRevision=cuts.RenderRevision;
+                        _original.PageLinesGeometryKey=cuts.PageLinesGeometryKey;_original.CombinedPageLinesGeometryKey=cuts.CombinedPageLinesGeometryKey;
+                        _pageLinesGeometryKey=cuts.PageLinesGeometryKey;_combinedPageLinesGeometryKey=cuts.CombinedPageLinesGeometryKey;
                         _original.PageLines = document.PageLines?.Select(p => p.ToArray()).ToArray();
                         _original.CombinedPageLines = document.CombinedPageLines?.ToArray();
                         _original.PageLinesManual = document.PageLinesManual; _original.CombinedPageLinesManual = document.CombinedPageLinesManual;
-                        _original.TextColor = document.TextColor;
-                        _original.RenderChords = document.RenderChords;
+
                     }
                 }
                 finally { _writing = false; _writeGate.Release(); }
                 if (version != _editVersion || _closed) return;
                 _pageLines = document.PageLines; _combinedPageLines = document.CombinedPageLines;
                 _pageLinesManual = document.PageLinesManual; _combinedPageLinesManual = document.CombinedPageLinesManual;
+                _pageLinesGeometryKey = document.PageLinesGeometryKey;
+                _combinedPageLinesGeometryKey = document.CombinedPageLinesGeometryKey;
+                _manualCutsEdited=false;
+                _paginationReflowNotice=null;
                 _save.IsEnabled = true; UpdateSummary();
                 _status.Text = persist ? "已自动保存" : "已调整";
                 if (_previewPane.Visibility == Visibility.Visible) await RefreshPreviewAsync(document);
@@ -611,6 +755,7 @@ namespace ImageColorChanger.UI
             {
                 _editTimer.Stop();
                 if (_needsAnalysis) await AnalyzeAsync(true);
+                if(!_configModel.IsValid)throw new ScoreIntegrationException(_configModel.Error);
                 var document = ReadEditor();
                 await _writeGate.WaitAsync();
                 try
@@ -622,6 +767,8 @@ namespace ImageColorChanger.UI
                             throw new ScoreIntegrationException("合页须在正常字号下完整放入一页且不超过5个谱行，请改用分页。");
                         document.Render(CancellationToken.None);
                     });
+                    if (_configModel.IsDirty) _configModel.SaveGlobal();
+                    document.RenderStyleOverride = null;
                     Result = document; _numbersDirty = false; _needsAnalysis = false;
                 }
                 finally { _writing = false; _writeGate.Release(); }
@@ -630,7 +777,7 @@ namespace ImageColorChanger.UI
             catch (Exception ex) { _status.Text = "未保存：" + ex.Message; }
             finally { _writing = false; _save.IsEnabled = true; }
         }
-        private static Task<IReadOnlyList<string>> RenderPreviewAsync(StructuredScoreDocument document, SkiaSharp.SKColor color, CancellationToken ct)
+        private static Task<IReadOnlyList<string>> RenderPreviewAsync(StructuredScoreDocument document, SkiaSharp.SKColor color, CancellationToken ct, Action<IReadOnlyList<string>,int> pageReady=null)
         {
             // 编辑预览不是导出：被新输入替代的任务正常结束，不把取消保存变成故障任务。
             // 不传Task.Run的调度取消令牌，让工作体统一观察取消并释放自己的渲染资源。
@@ -639,7 +786,7 @@ namespace ImageColorChanger.UI
                 if (ct.IsCancellationRequested) return Array.Empty<string>();
                 try
                 {
-                    return document.RenderForDisplay(color, StructuredScoreDocument.TextBackground(color), ct, (_, _) => { });
+                    return document.RenderForDisplay(color, StructuredScoreDocument.TextBackground(color), ct, pageReady ?? ((_, _) => { }));
                 }
                 catch (OperationCanceledException ex) when (ct.IsCancellationRequested && ex.CancellationToken == ct)
                 {
@@ -653,11 +800,21 @@ namespace ImageColorChanger.UI
         {
             CancelPreviewWork();
             var cts = new CancellationTokenSource(); _previewCts = cts;
+            var token=cts.Token;
             long version = _editVersion;
             try
             {
                 var previewColor = StructuredScoreDocument.ParseTextColor(document.TextColor ?? _defaultTextColor);
-                var pages = await RenderPreviewAsync(document, previewColor, cts.Token);
+                var pages = await RenderPreviewAsync(document, previewColor, cts.Token, (ready,index)=>
+                {
+                    if(index!=Math.Min(document.Page,ready.Count-1))return;
+                    Dispatcher.BeginInvoke(new Action(async ()=>
+                    {
+                        try{var first=await LoadPreviewBitmapAsync(ready[index],token);if(cts.IsCancellationRequested||_previewCts!=cts||version!=_editVersion||_closed)return;
+                            _preview.Source=first;_pageNumber.Text=$"{index+1} / {ready.Count}";}
+                        catch(OperationCanceledException){}catch(Exception ex){if(!_closed)Utils.StructuredScorePerfTrace.Error("editor-priority-page",ex);}
+                    }));
+                });
                 if (cts.IsCancellationRequested || _previewCts != cts || version != _editVersion || _closed || _previewPane.Visibility != Visibility.Visible) return;
                 if (pages.Count == 0) throw new ScoreIntegrationException("谱文没有可预览的页面。");
                 if (_previewPages == null || !_previewPages.SequenceEqual(pages)) _previewBitmaps.Clear();
@@ -665,13 +822,17 @@ namespace ImageColorChanger.UI
                 var bitmap = await LoadPreviewBitmapAsync(pages[page], cts.Token);
                 if (cts.IsCancellationRequested || _previewCts != cts || version != _editVersion || _closed) return;
                 _previewPages = pages; _previewPage = page; _preview.Source = bitmap; _pageNumber.Text = $"{page + 1} / {pages.Count}";
-                var background = StructuredScoreDocument.TextBackground(previewColor);
+                var background = StructuredScoreDocument.ParseTextColor(Core.ConfigManager.Instance.ImageBackgroundColor);
                 _previewPane.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(background.Red, background.Green, background.Blue));
                 var diagnostics = await Task.Run(() => ExtendedScoreNotationRenderer.GetDiagnostics(document.Notation, cts.Token), cts.Token);
                 if (cts.IsCancellationRequested || _previewCts != cts || version != _editVersion || _closed) return;
                 _status.ToolTip = diagnostics.Count > 0 || document.PaginationNotice != null ? string.Join("\n", diagnostics.Concat(document.PaginationNotice == null ? Array.Empty<string>() : new[] { document.PaginationNotice })) : null;
-                if (diagnostics.Count > 0) _status.Text = $"可预览 · {diagnostics.Count} 项谱文提示";
-                else if (document.PaginationWasUpdated) _status.Text = "已兼容旧分页脚本";
+                if (_paginationReflowNotice != null) _status.Text = _paginationReflowNotice;
+                else if (diagnostics.Count > 0) _status.Text = $"可预览 · {diagnostics.Count} 项谱文提示";
+                else if (document.PaginationNotice!=null) _status.Text=document.PaginationNotice;
+                else if(_configDirty)_status.Text="配置草稿 · 尚未保存";
+                double light=.2126*previewColor.Red+.7152*previewColor.Green+.0722*previewColor.Blue;double bgLight=.2126*background.Red+.7152*background.Green+.0722*background.Blue;
+                if(Math.Abs(light-bgLight)<60)_status.Text="字色与背景对比偏低，请调整字色或右键背景。";
             }
             catch (OperationCanceledException ex) when (cts.IsCancellationRequested && ex.CancellationToken == cts.Token) { }
             catch (Exception ex)

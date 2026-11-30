@@ -22,6 +22,15 @@ namespace ImageColorChanger.UI
     {
         private void ApplyFolderSelectionDecision(ProjectTreeItem selectedItem, FolderSelectionDecision folderDecision)
         {
+            // 当前歌谱所在文件夹的点击仅展开/折叠导航；不重置原图、字色、页号或缩放。
+            // 普通图片、在线参考图片及切换其它文件夹仍沿用既有文件夹标记行为。
+            if (_structuredScore != null && !_structuredShowingImage &&
+                _structuredScoreAnchor == _imagePath && _currentFolderId == selectedItem.Id)
+            {
+                _currentFolderId = folderDecision.NewCurrentFolderId;
+                return;
+            }
+
             ApplyStructuredScoreColorDefault(false);
             if (folderDecision.EnableOriginalMode)
             {
@@ -84,6 +93,7 @@ namespace ImageColorChanger.UI
 
         private async Task HandleImageFileSingleClickAsync(ProjectTreeItem selectedItem, int fileId)
         {
+            await StopStructuredScoreTransportAsync();
             if (!await PrepareStructuredImageAsync(selectedItem.Path)) return;
             if (TextEditorPanel.Visibility == Visibility.Visible && IsInSplitMode())
             {
@@ -148,6 +158,7 @@ namespace ImageColorChanger.UI
 
         private async void HandleImageFileDoubleClick(ProjectTreeItem selectedItem, Stopwatch clickTime)
         {
+            await StopStructuredScoreTransportAsync();
             if (!await PrepareStructuredImageAsync(selectedItem.Path)) return;
             if (_isLyricsMode)
             {

@@ -14,6 +14,24 @@ namespace ImageColorChanger.UI
         private async void BtnRecord_Click(object sender, RoutedEventArgs e)
         {
             if (_playbackViewModel == null) return;
+            ConfigureStructuredScoreTransport();
+            if (IsStructuredScorePaged)
+            {
+                ConfigureStructuredScoreTransport();
+                _playbackViewModel.CurrentImageId = _currentImageId;
+                _playbackViewModel.CurrentMode = Database.Models.Enums.PlaybackMode.Original;
+                if (!_playbackViewModel.IsRecording)
+                {
+                    if (_structuredScore.Page != 0 && !await TryShowStructuredScorePageAsync(0)) return;
+                    await _playbackViewModel.StartRecordingCommand.ExecuteAsync(null);
+                }
+                else
+                {
+                    await _playbackViewModel.StopRecordingCommand.ExecuteAsync(null);
+                    await StartOriginalModePlaybackAsync();
+                }
+                return;
+            }
 
             _playbackViewModel.CurrentImageId = _currentImageId;
             _playbackViewModel.CurrentMode = _originalMode
@@ -90,6 +108,7 @@ namespace ImageColorChanger.UI
         private async void BtnPlay_Click(object sender, RoutedEventArgs e)
         {
             if (_playbackViewModel == null) return;
+            ConfigureStructuredScoreTransport();
 
             if (_originalMode)
             {
@@ -128,6 +147,12 @@ namespace ImageColorChanger.UI
         /// </summary>
         private async void BtnScript_Click(object sender, RoutedEventArgs e)
         {
+            if (IsStructuredScorePaged)
+            {
+                ConfigureStructuredScoreTransport();
+                MessageBox.Show(_structuredPageTransport?.GetScriptInfo() ?? "暂无分页脚本", "码谱分页脚本", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
             if (_currentImageId == 0)
             {
                 ShowStatus("请先选择一张图片");

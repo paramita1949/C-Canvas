@@ -306,8 +306,9 @@ namespace ImageColorChanger.ViewModels
                     if (_stateMachine.TryTransition(PlaybackStatus.Recording))
                     {
                         await recordingService.StartRecordingAsync(CurrentImageId, CurrentMode);
-                        IsRecording = true;
-                        RecordButtonText = "停止录制";
+                        IsRecording = recordingService.IsRecording;
+                        RecordButtonText = IsRecording ? "停止录制" : "开始录制";
+                        if (!IsRecording) _stateMachine.TryTransition(PlaybackStatus.Idle);
                     }
                 }
 
@@ -356,7 +357,8 @@ namespace ImageColorChanger.ViewModels
                         
                         playbackService.PlayCount = PlayCount;
                         await playbackService.StartPlaybackAsync(CurrentImageId);
-                        IsPlaying = true;
+                        IsPlaying = playbackService.IsPlaying;
+                        if (!IsPlaying) _stateMachine.TryTransition(PlaybackStatus.Idle);
                         IsPaused = false;
                         PlayButtonText = "停止播放";
                     }
@@ -447,6 +449,8 @@ namespace ImageColorChanger.ViewModels
         /// </summary>
         public async Task<string> GetFormattedScriptInfoAsync()
         {
+            if (CurrentMode == PlaybackMode.Original && _serviceFactory.StructuredPages != null)
+                return _serviceFactory.StructuredPages.GetScriptInfo();
             try
             {
                 #if DEBUG
@@ -678,6 +682,11 @@ namespace ImageColorChanger.ViewModels
                 }
                 else if (mode == PlaybackMode.Original)
                 {
+                    if (_serviceFactory.StructuredPages != null)
+                    {
+                        HasTimingData = _serviceFactory.StructuredPages.HasTimingData;
+                        UpdateButtonStates(); return;
+                    }
                     var baseImageId = await _originalModeRepository.FindBaseImageIdBySimilarImageAsync(imageId);
                     
                     if (baseImageId.HasValue)

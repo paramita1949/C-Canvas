@@ -149,7 +149,9 @@ namespace ImageColorChanger.UI
                     {
                         // Keep folder badge-style icon variants (sync/download/cog) from the same source
                         // so highlight recolor only changes color and never downgrades icon kind to plain Folder.
-                        (iconKind, iconColor) = _originalManager.GetFolderIconKind(folder.Id, isManualSort);
+                        bool containsStructuredScores = files.Any(f => f.FileType == FileType.Image &&
+                            Services.OnlineScores.StructuredScoreDocument.IsScoreFile(f.Path));
+                        (iconKind, iconColor) = _originalManager.GetFolderIconKind(folder.Id, isManualSort, containsStructuredScores);
                     }
                     iconColor = ResolveFolderHighlightIconColor(folder.Id, folder.HighlightColor, iconColor);
                     bool hasCustomHighlightColor = !string.IsNullOrWhiteSpace(folder.HighlightColor);

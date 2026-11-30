@@ -211,6 +211,8 @@ namespace ImageColorChanger.UI
         /// </summary>
         private async void BtnAddKeyframe_Click(object sender, RoutedEventArgs e)
         {
+            if (IsStructuredScorePaged)
+            { ShowStatus("分页按页录制；需要关键帧时请切换长页。"); return; }
             #if DEBUG
             System.Diagnostics.Debug.WriteLine($"[关键帧][AddClick] enter, imageId={_currentImageId}, verticalOffset={ImageScrollViewer?.VerticalOffset:F2}, scrollableHeight={ImageScrollViewer?.ScrollableHeight:F2}");
             #endif
@@ -1455,6 +1457,7 @@ namespace ImageColorChanger.UI
         {
             Dispatcher.Invoke(() =>
             {
+                if (IsStructuredScorePaged) return;
                 try
                 {
                     var scrollViewer = ImageScrollViewer;
@@ -1550,7 +1553,7 @@ namespace ImageColorChanger.UI
                         {
                             var firstKeyframe = keyframes.OrderBy(k => k.YPosition).ThenBy(k => k.Id).First();
                             // P关键帧仅作为停止点：不要把起点“吸附”为当前位置，否则二次播放会卡在P点不动。
-                            if (!firstKeyframe.AutoPause && Math.Abs(currentOffsetBefore - firstKeyframe.YPosition) <= 1)
+                            if (!firstKeyframe.AutoPause && Math.Abs(currentOffsetBefore - GetKeyframeScrollOffset(firstKeyframe)) <= 1)
                             {
                                 actualStartPosition = currentOffsetBefore;
                                 //#if DEBUG
@@ -2228,6 +2231,7 @@ namespace ImageColorChanger.UI
         {
             try
             {
+                if (IsStructuredScorePaged) return;
                 if (_currentImageId <= 0) return;
 
                 //#if DEBUG
@@ -2258,7 +2262,7 @@ namespace ImageColorChanger.UI
                 // 绘制每个关键帧指示块
                 foreach (var keyframe in keyframes)
                 {
-                    double relativePosition = keyframe.YPosition / imageCanvasHeight;
+                    double relativePosition = GetKeyframeScrollOffset(keyframe) / imageCanvasHeight;
                     double indicatorY = relativePosition * scrollbarCanvasHeight;
 
                     // 创建容器

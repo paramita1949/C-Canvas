@@ -19,6 +19,10 @@ namespace ImageColorChanger.UI
     {
         #region 关键帧辅助方法
 
+        private double GetKeyframeScrollOffset(Keyframe keyframe) =>
+            Math.Clamp(double.IsFinite(keyframe.Position) ? keyframe.Position : 0, 0, 1) *
+            Math.Max(0, ImageScrollViewer?.ScrollableHeight ?? 0);
+
         /// <summary>
         /// 获取当前图片ID
         /// </summary>
@@ -85,6 +89,7 @@ namespace ImageColorChanger.UI
                     // 清空之前的预览线和指示块
                     KeyframePreviewLinesCanvas.Children.Clear();
                     ScrollbarIndicatorsCanvas.Children.Clear();
+                    if (IsStructuredScorePaged) return;
                     
                     // 获取当前图片ID
                     int _currentImageId = GetCurrentImageId();
@@ -118,8 +123,8 @@ namespace ImageColorChanger.UI
                         {
                             X1 = 0,
                             X2 = imageCanvasWidth,
-                            Y1 = keyframe.YPosition,
-                            Y2 = keyframe.YPosition,
+                            Y1 = GetKeyframeScrollOffset(keyframe),
+                            Y2 = GetKeyframeScrollOffset(keyframe),
                             StrokeThickness = 4,
                             Opacity = 0.8
                         };
@@ -144,7 +149,7 @@ namespace ImageColorChanger.UI
                         // 2. 在滚动条旁边绘制位置提示方块
                         if (scrollableHeight > 0)
                         {
-                            double relativePosition = keyframe.YPosition / imageCanvasHeight;
+                            double relativePosition = GetKeyframeScrollOffset(keyframe) / imageCanvasHeight;
                             double indicatorY = relativePosition * scrollbarCanvasHeight;
 
                             // 创建容器来放置方块和数字
@@ -228,7 +233,7 @@ namespace ImageColorChanger.UI
                 var currentKeyframe = keyframes[_keyframeManager.CurrentKeyframeIndex];
                 
                 // 计算在滚动条Canvas上的位置
-                double relativePosition = currentKeyframe.YPosition / imageCanvasHeight;
+                double relativePosition = GetKeyframeScrollOffset(currentKeyframe) / imageCanvasHeight;
                 double indicatorY = relativePosition * scrollbarCanvasHeight;
 
                 // 创建容器
@@ -328,6 +333,7 @@ namespace ImageColorChanger.UI
         /// </summary>
         private void ScrollbarIndicatorsCanvas_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
+            if (IsStructuredScorePaged) return;
             try
             {
                 int _currentImageId = GetCurrentImageId();
@@ -363,7 +369,7 @@ namespace ImageColorChanger.UI
                 for (int i = 0; i < keyframes.Count; i++)
                 {
                     var keyframe = keyframes[i];
-                    double relativePosition = keyframe.YPosition / imageCanvasHeight;
+                    double relativePosition = GetKeyframeScrollOffset(keyframe) / imageCanvasHeight;
                     double indicatorY = relativePosition * canvasHeight;
                     double distance = Math.Abs(indicatorY - clickY);
 
@@ -428,7 +434,7 @@ namespace ImageColorChanger.UI
                     
                     if (scrollableHeight > 0)
                     {
-                        double targetOffset = closestKeyframe.YPosition;
+                        double targetOffset = GetKeyframeScrollOffset(closestKeyframe);
                         ImageScrollViewer.ScrollToVerticalOffset(targetOffset);
                         
                         ShowStatus($"跳转到关键帧 #{closestIndex + 1}/{keyframes.Count}");
@@ -1009,6 +1015,7 @@ namespace ImageColorChanger.UI
         /// </summary>
         private bool IsOriginalMarkMode()
         {
+            if (IsStructuredScoreActive) return IsStructuredScorePaged;
             try
             {
                 // 检查当前图片是否被标记为原图模式

@@ -102,7 +102,8 @@ namespace ImageColorChanger.Core
         private static IServiceCollection AddCoreServices(this IServiceCollection services)
         {
             // 配置管理器（Singleton）- 全局唯一配置
-            services.AddSingleton<ConfigManager>();
+            // UI、配置中心和静态入口必须共享同一实例；否则退出保存会用旧快照覆盖即时布局选择。
+            services.AddSingleton(_ => ConfigManager.Instance);
             services.AddSingleton<ILyricsNdiConfigProvider>(sp => sp.GetRequiredService<ConfigManager>());
             services.AddSingleton<IProjectionNdiConfigProvider>(sp => sp.GetRequiredService<ConfigManager>());
             services.AddSingleton<ILyricsNdiSender, NoopLyricsNdiSender>();
