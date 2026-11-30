@@ -1,178 +1,54 @@
-## Global Coding Skills Policy (Mandatory)
-For any programming/development request in any workspace, the agent MUST load and follow these core Superpowers skills on every turn before analysis, planning, coding, or clarifying questions:
-- skill: `using-superpowers`
-- file: `C:/Users/Administrator/.codex/superpowers/skills/using-superpowers/SKILL.md`
-- skill: `systematic-debugging`
-- file: `C:/Users/Administrator/.codex/superpowers/skills/systematic-debugging/SKILL.md`
-- skill: `verification-before-completion`
-- file: `C:/Users/Administrator/.codex/superpowers/skills/verification-before-completion/SKILL.md`
+# Canvas 开发规则
 
-When a Superpowers plugin skill is available in the active Codex environment, prefer invoking/loading that plugin skill capability first; use the file path above as the explicit fallback/reference for environments that do not expose direct plugin skill invocation.
+## 1. 主程序是唯一修改入口
+- 主仓库：`D:/img/Canvas`；主工程：`ImageColorChanger.csproj`。
+- 功能、修复、优化默认直接修改当前主程序源码，在同一份源码上验证和交付。
+- 不再执行“复制工程 → 副本实现/测试 → 再搬回主程序”的重复流程。
+- 不默认创建测试工程、测试脚本、源码副本、编译副本或额外 worktree；用户明确要求时另行处理。
+- 不把安全备份、补丁或回滚记录变成第二套开发环境。需要保留的记录放在仓库外。
+- 如果本轮更高优先级约束要求保留原件或限制直接修改，必须先说明限制及实际交付位置，不能把副本结果说成主程序结果。
+- 修改源码不等于获准升版、安装、提交、推送或发布；这些交付动作按用户请求执行。
 
-## Global Development Workflow Skills (Mandatory When Matched)
-When a request matches the condition, the agent MUST additionally load and follow the skill:
+## 2. 精简工作流程
+1. 明确本次目标，检查 Git 现状，保留已有未提交修改。
+2. 定位实际源码，先读相关状态、调用入口和相邻实现，再做最小完整修改。
+3. 在主源码上做与影响面匹配的验证，报告实际命令、结果和未验证项。
+4. 默认只汇报结果，不自动新增计划、发现、进度、门禁或测试报告文件。
+- 每次加载 `skills/project-context/SKILL.md` 和适用的验证技能；诊断、UI、浏览器、发布等技能按任务需要加载，不堆叠无关流程。
+- CodeGraph 可用时优先缩小代码定位范围；CLI 使用 `status/query/callers/callees/impact`，没有 `context` 子命令。索引过期先同步；工具失败或长时间无输出时记录实际问题并直接检查相关源码，不阻塞任务。
+- 明确需求直接执行；只有会改变结果的实质歧义才询问，不重复索要确认。
 
-### Planning / Implementation
-- `brainstorming` before creative feature work, behavior changes, or new components.
-- `writing-plans` for multi-step requirements before editing code.
-- `planning-with-files-zh` when the task needs file-backed planning, persistent task state, or iterative execution against an on-disk plan. Use it alongside `writing-plans`, not as a replacement for the Superpowers planning workflow.
-- `test-driven-development` before implementing a feature or bugfix.
-- `executing-plans` when executing an existing written plan.
+## 3. 验证不是副本开发
+- 文案、版本、YML、简单配置：只核对对应文件、格式和差异，不运行无关构建或测试套件。
+- 业务逻辑修改：在主程序上验证相关默认态、正常路径、异常路径；没有适用自动化入口时说明手动验收项，不为凑流程新建测试工程。
+- 必要构建使用主工程；不编译旧副本，不重复构建多份源码。可重建输出只使用标准 `bin/obj` 或明确的仓库外输出位置。
+- UI 修改先检查现有样式、间距和交互层级，复用资源；需要视觉验收时检查实际界面。
+- 构建通过不等于业务、设备、投影、性能或升级通过；不能把未运行项目写成已通过。
 
-### Quality / Collaboration
-- `requesting-code-review` before merge or after major implementation.
-- `receiving-code-review` before applying review feedback.
-- `dispatching-parallel-agents` when 2+ independent subtasks can run in parallel.
-- `subagent-driven-development` when executing an implementation plan with independent tasks.
-- `finishing-a-development-branch` after tests pass and branch is ready for integration.
-- `self-improvement` (aka `self-im`) after failures, user corrections, or tool/API issues.
-- `find-skills` when the user asks how to do something via skills, asks to find/install skills, or asks whether a skill exists for a capability.
+## 4. 主程序约束
+- .NET 8 / WPF；Nullable 关闭；保留现有 unsafe、手动 DPI 和单实例机制。
+- 中文界面；优先复用现有配置字段、默认值和持久化路径。
+- 修改状态及显示映射时保持单一数据源，不从 UI 文案反推内部状态。
+- 结构化码谱规则或逻辑变更，必须同一轮同步 `docs/maintenance/structured-scores.md` 的对应章节；明确当前实现与待实现目标，统一测量、策略和渲染入口，禁止在主显示/编辑器追加互相独立的分页或合页补丁。
+- `.hdp` 模型字段变化需同步导出映射、DTO、导入映射和旧文件默认值。
+- 公告滚动需同时核对方向对称、边界回绕及 16:9 / 4:3；图像/渲染修改需核对缓存、生命周期和失败回退。
+- `BuildTools/PackResources.csproj` 是正式资源打包工具，不是测试副本，必须保留。
+- 版本取自 `ImageColorChanger.csproj`，不要从历史文档推断当前版本。
 
-### Tech/Domain-Specific Programming Skills
-- `aspnet-core` for ASP.NET Core web app build/refactor/review/troubleshooting.
-- `winui-app` for WinUI 3/Windows App SDK app work.
-- `playwright` / `playwright-interactive` / `agent-browser` for browser automation, UI flow testing, and interactive debugging.
-- `chatgpt-apps` + `openai-docs` for OpenAI API/Apps SDK implementation.
-- `figma` / `figma-implement-design` for design-to-code tasks.
-- `security-best-practices` / `security-threat-model` / `security-ownership-map` only when user explicitly requests security-focused work.
-- `cli-anything` when building or validating CLI-Anything harnesses.
-- `develop-web-game` for iterative web game development/testing.
-- `jupyter-notebook` for notebook-based coding tasks.
+## 5. 文件夹约定
+- 保留业务源码、`data`、`Fonts`、正式图标/图片、工程文件、`.github`、必要工具、维护中的说明和技能。
+- 不在主目录积累 `release-txn`、`artifacts`、`output`、`.tmp*`、浏览器截图、原型、测试结果、备份或旧编译包。
+- 本次旧文件归档：`D:/img/Canvas-archive/20261122-cleanup`。归档是历史恢复资料，不是当前源码，不自动读取或恢复执行。
+- 后续必要发布事务和恢复资料放在 `D:/img/Canvas-archive` 下，不复制整套主程序。
+- 不删除 `.git`、用户数据库/配置、正式资源、签名/保护项目或未确认用途的数据。
 
-### Release / Delivery (When Explicitly Requested)
-- `vercel-deploy` / `netlify-deploy` / `cloudflare-deploy` / `render-deploy` for deployment tasks.
-- `yeet` only when user explicitly asks for stage+commit+push+PR in one flow.
+## 6. 官网与发布
+- 官网唯一源仓库：`D:/img/cloudflare/cf-admin`；网盘工具：`D:/img/cloudflare/Cloudflare-R2`。
+- 不重新建立 `D:/img/Canvas/cf-admin` 镜像，不进行“开发镜像 → 发布目录”的重复同步。
+- 请求“更新版本”“更新版本，日志，推送”或继续发布时，加载 `skills/canvas-release/SKILL.md`。
+- 默认发布链：版本/客户日志 → scoped push → 精确 SHA CI 包 → 原桌面 `123.nrproj` DLL 保护/重新压包 → 网盘上传/完整校验/最新 3 包 → 官网部署/在线验证 → 最后只清理桌面 `Canvas-Update.zip`。
+- 更窄的用户请求优先；失败保留包，永远保留保护项目、证据和归档，未完成事务不重复升版。
 
-## Skill Selection Notes
-- Source scanned: `C:/Users/Administrator/.codex` (including `skills` and `superpowers/skills`, with duplicates from `vendor_imports` ignored).
-- The core skill set above is always-on for programming turns; scenario skills are mandatory once matched.
-
---- project-doc ---
-
-## Repository Skill Entry (Mandatory)
-For any user request in this repository, the agent MUST load and follow BOTH global and repository skills before analysis, planning, coding, or clarifying questions.
-
-## CodeGraph Usage (Mandatory When Available)
-For coding, debugging, refactoring, review, or impact-analysis requests in this repository, the agent MUST use CodeGraph before broad file scanning when the CodeGraph MCP tools are available.
-
-Required pattern:
-1. When CodeGraph MCP tools are exposed, run `codegraph_context` / `codegraph_search` / `codegraph_callers` / `codegraph_callees` / `codegraph_impact` first to identify relevant files, symbols, entry points, and impacted surfaces.
-2. Then read only the directly relevant source files to verify details before editing.
-3. If CodeGraph MCP tools are not exposed in the current session, use the CLI fallback from `d:/img/Canvas`. The CLI does not currently provide a `context` subcommand, so do not run `codegraph context`:
-   - `codegraph status`
-   - `codegraph query "<symbol-or-feature-or-task-keywords>"`
-   - `codegraph callers "<symbol>"`
-   - `codegraph callees "<symbol>"`
-   - `codegraph impact "<symbol>"`
-4. If the index is stale, run `codegraph sync` before relying on CodeGraph results.
-5. Do not replace source reads with CodeGraph output for final implementation decisions; use CodeGraph to narrow the search and source files as final truth.
-
-## Always-Load Skills Per Turn (Lean)
-### Keep always-on (high value / low waste)
-- skill: `project-context`
-- file: `d:/img/Canvas/skills/project-context/SKILL.md`
-- skill: `verification-before-completion`
-- file: `C:/Users/Administrator/.codex/superpowers/skills/verification-before-completion/SKILL.md`
-
-## Scenario-Required Skills (Mandatory When Matched)
-### Repository-local
-- When the request involves notice/marquee scrolling behavior, boundary wrapping, direction symmetry, or 16:9 vs 4:3 movement differences:
-  - skill: `notice-scroll-development`
-  - file: `d:/img/Canvas/skills/notice-scroll-development/SKILL.md`
-- When the request is a bug / failure / unexpected runtime behavior:
-  - skill: `systematic-debugging`
-  - file: `C:/Users/Administrator/.codex/superpowers/skills/systematic-debugging/SKILL.md`
-- When the request is about finding/installing skills:
-  - skill: `find-skills`
-  - file: `C:/Users/Administrator/.codex/skills/find-skills/SKILL.md`
-- After user correction, repeated failure, or tool/API issue:
-  - skill: `self-improvement`
-  - file: `C:/Users/Administrator/.codex/skills/self-improvement/SKILL.md`
-
-### UI / Layout Change Gate
-For any request that adds or changes buttons, toolbars, panels, dialogs, spacing, typography, colors, or control layout:
-1. Inspect the existing UI region first, including neighboring controls, styles, resource keys, spacing, density, icon/text conventions, and primary vs secondary action hierarchy.
-2. State the existing UI pattern before editing code.
-3. Place new controls inside the existing pattern unless the user explicitly asks for a redesign.
-4. Prefer reusing existing styles/resources over inline one-off styling.
-5. Verify visually after implementation with a screenshot or equivalent UI inspection. The new element must look like it belongs to the same interface, not like a functional control pasted onto the surface.
-6. If the requested control does not fit the current layout, propose a layout adjustment before coding instead of forcing it into the nearest container.
-
-### Global workflow
-- Product-first chain (run before implementation for NEW feature/flow/UI architecture work only):
-  - `product-manager-toolkit`
-  - `prd-development`
-  - `user-story`
-  - `roadmap-planning`
-  - execution order: `product-manager-toolkit` -> `user-story` -> `prd-development` -> `roadmap-planning`
-  - requirement: do not start coding until user outcome, interaction flow, and naming semantics are明确
-- Creative feature/behavior work: `brainstorming` (only when scope is open-ended)
-- Multi-step requirement: `writing-plans` (only when work is truly multi-step)
-- Feature/bugfix implementation: `test-driven-development` (for non-trivial logic changes)
-- Executing an existing plan: `executing-plans`
-- Ready for merge/review: `requesting-code-review`, `finishing-a-development-branch`
-- Applying review comments: `receiving-code-review`
-- 2+ independent subtasks: `dispatching-parallel-agents` / `subagent-driven-development`
-
-## Purpose
-Use this repository entry to ensure every turn in `d:/img/Canvas` can invoke both global skill capabilities and repository-specific skill context.
-## System Change Gate (Mandatory)
-For any non-trivial feature/bugfix/UI behavior change (not pure text copy edits), the agent MUST complete this full-chain workflow before claiming completion.
-
-### Lightweight Change Exception (Mandatory)
-For small, explicitly scoped changes such as GitHub Actions/YML filename edits, copy-only text edits, documentation wording, version metadata, or simple config value changes:
-1. Do **not** run unrelated app/test suites unless the user explicitly asks for build verification.
-2. Do **not** update `docs/engineering-change-gate.md`, `task_plan.md`, `progress.md`, or `findings.md` unless the user asks for persistent task records or the change is a non-trivial feature/bugfix/UI behavior change.
-3. Verify only the directly changed surface with targeted checks, for example:
-   - `rg` for old/new text in the edited files.
-   - `git diff --check` when whitespace or YAML formatting could matter.
-   - A YAML parser/linter only if already available and directly relevant.
-4. In the final response, state that broad tests were intentionally skipped because the change is configuration/text-only.
-5. If the user says “just modify YML/config/text”, treat that as an explicit request for this lightweight path.
-
-### 1) Impact Surface First
-Before code edits, enumerate the impacted surface in `docs/engineering-change-gate.md`:
-- modules/files touched
-- state owners and data flow boundaries
-- UI entry points and event triggers
-- persistence / fallback / default-value sources
-
-### 2) Invariants Before Implementation
-Define explicit invariants before edits:
-- internal canonical value(s) and single source of truth
-- display mapping rule(s) and rendering boundaries
-- forbidden couplings (e.g., never infer internal state from UI text)
-
-### 3) Layered Change Rule
-Implement by layer, not by patch-point:
-- state/domain layer
-- mapping/presentation layer
-- interaction/UI layer
-Do not ship if a behavior is fixed in only one layer while related layers are unreviewed.
-
-### 4) Scenario Regression Gate
-Before completion, run scenario regression (not build-only):
-- empty/default state
-- selected/active state
-- search/filter state (if present)
-- delete/fallback/recovery state
-- one negative path (invalid input or missing data)
-
-### 5) Verification Artifact Required
-For non-trivial feature/bugfix/UI behavior changes, the turn must include:
-- updated `docs/engineering-change-gate.md` checklist section for the task
-- verification command output summary from task-relevant checks, such as targeted unit tests, `dotnet build`, UI inspection, or scenario-specific scripts
-
-If any checklist item is not validated, explicitly mark it as pending and do not claim full completion.
-
-## CF-ADMIN Source Policy (Mandatory)
-For any request involving `cf-admin` content/features/config:
-
-1. Treat `D:\img\cloudflare\cf-admin` as the source of truth for edits.
-2. Apply all `cf-admin` code/content/config changes directly in `D:\img\cloudflare\cf-admin`.
-3. Do not maintain or recreate `D:\img\Canvas\cf-admin` as a mirror.
-4. Verify changes in the source repository itself using task-relevant checks, such as targeted `npm test`, `git diff --check`, static page inspection, or browser verification.
-5. Commit/push/deploy from `D:\img\cloudflare\cf-admin` only when the user explicitly asks for that delivery step.
-
-Completion rule:
-- Do not mark a `cf-admin` task complete by relying on a Canvas mirror. The source repository state in `D:\img\cloudflare\cf-admin` is authoritative.
+## 7. 回复
+- 中文、简洁、直接说明改了什么、验证了什么、还有什么未验证。
+- 区分主源码、构建产物、已安装程序和已发布版本；不作没有证据的完成声明。
