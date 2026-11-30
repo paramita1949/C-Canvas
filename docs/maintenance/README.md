@@ -9,6 +9,8 @@
 | [live-caption.md](live-caption.md) | 字幕、输入法快照与输出 |
 | [shigeben-api-maintenance.md](shigeben-api-maintenance.md) | 诗歌本接口与历史实测边界 |
 | [structured-scores.md](structured-scores.md) | 码谱分页/合页/长页统一规则、文件格式与编辑 |
+| [structured-score-large-print-rendering.md](structured-score-large-print-rendering.md) | 大字版渲染失败复盘、最终算法、排障流程与全量验收门禁 |
 | [ai-provider-protocol-matrix.md](ai-provider-protocol-matrix.md) | AI预设协议矩阵与历史探测边界 |
+| [canvas-release/SKILL.md#更新窗口日志索引维护](../../skills/canvas-release/SKILL.md#更新窗口日志索引维护) | 自动更新弹窗的逐版本日志合并与最近10个版本保留规则 |
 
 返回：[文档总索引](../README.md) · [项目入口](../../README.md)

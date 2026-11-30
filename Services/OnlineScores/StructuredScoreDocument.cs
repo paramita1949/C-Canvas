@@ -36,7 +36,7 @@ namespace ImageColorChanger.Services.OnlineScores
         public int NotationType { get; set; }
         // 旧PNG中没有此字段，导入时必须刷新像素，不能沿用旧解析器生成的预览。
         public string RenderRevision { get; set; }
-        internal const string CurrentRenderRevision = "native-score-v2.33-verse-page-boundaries";
+        internal const string CurrentRenderRevision = "native-score-v2.42-round-parenthesis-ink-gap";
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public StructuredScoreRenderStyle RenderStyle { get; set; }
         public string PageLinesGeometryKey { get; set; }
@@ -271,7 +271,7 @@ namespace ImageColorChanger.Services.OnlineScores
             {
                 bool geometryProvesAutomatic = PageLinesGeometryKey != null && PageLinesGeometryKey == geometry;
                 bool legacyAlgorithmProvesAutomatic = !geometryProvesAutomatic && RenderRevision != CurrentRenderRevision &&
-                    StructuredScoreLayoutRenderer.MatchesLegacyAutomaticPageLines(Notation, PageLines, ct, RenderChords, renderStyle);
+                    StructuredScoreLayoutRenderer.MatchesLegacyAutomaticPageLines(Notation, PageLines, ct, RenderChords, renderStyle, PageLinesGeometryKey == null ? RenderRevision : null);
                 PageLinesManual = geometryProvesAutomatic || legacyAlgorithmProvesAutomatic ? false : true;
             }
             if (Layout == StructuredScoreLayout.Combined && CombinedPageLinesManual == null && CombinedPageLines != null)

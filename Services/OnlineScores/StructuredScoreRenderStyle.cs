@@ -46,6 +46,13 @@ namespace ImageColorChanger.Services.OnlineScores
                 ?? throw new ScoreIntegrationException("不支持的排版方案。");
             var snapshot=new StructuredScoreRenderSnapshot();snapshot.ScalePixels(definition.Width/1920f);
             snapshot.PageWidth=definition.Width;snapshot.PageHeight=definition.Height;
+            if (id == "standard-4x3-v1")
+            {
+                snapshot.BandGapPx = 19.466667f;
+                snapshot.LyricLineGapPx = 72.8f;
+                snapshot.NoteLyricGapPx = 88.8f;
+                snapshot.FontRoles.Lyrics.Weight = "Bold";
+            }
             if (id == "large-print-4x3-v2")
             {
                 // 字号和间距分开设计：字放大，列间隙及纵向留白缩小，普通页目标4～5行。

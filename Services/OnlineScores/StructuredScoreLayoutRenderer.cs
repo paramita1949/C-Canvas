@@ -104,7 +104,7 @@ namespace ImageColorChanger.Services.OnlineScores
 
         /// <summary>只把与旧版逐歌词节自动算法逐项完全一致的旧分页认作自动；偏离项仍视为用户切点。</summary>
         internal static bool MatchesLegacyAutomaticPageLines(string source, int[][] stored, CancellationToken ct,
-            bool renderChords, StructuredScoreRenderStyle currentStyle)
+            bool renderChords, StructuredScoreRenderStyle currentStyle, string renderRevision)
         {
             int count = ExtendedScoreNotationRenderer.VerseCount(source, ct);
             if (stored == null || stored.Length != count) return false;
@@ -120,7 +120,23 @@ namespace ImageColorChanger.Services.OnlineScores
                 return true;
             }
 
-            // v2.4及更早方案使用标准几何；大字版逐节旧计划可按文件/当前冻结样式复核。
+            // 无来源的 v2.4 文件：仅处理每节都恰在同一末尾副歌前切开、且整节能装入一页的旧格式。
+            if (renderRevision == "native-score-v2.4-balanced-systems" && count > 1 && stored[0]?.Length == 2 &&
+                stored.All(lines => lines != null && lines.SequenceEqual(stored[0])))
+            {
+                bool wholeVerses = true;
+                for (int verse = 0; verse < count; verse++)
+                {
+                    using var score = ExtendedScoreNotationRenderer.Record(source, verse, ct, measureOnly: true,
+                        renderChords: renderChords, renderStyle: currentStyle);
+                    int split = stored[verse][0];
+                    if (split <= 0 || stored[verse][1] != score.Bands.Count - split ||
+                        !score.ChorusRanges.SequenceEqual(new[] { (split, score.Bands.Count) }) ||
+                        !CombinedFitsNativePage(score, currentStyle))
+                    { wholeVerses = false; break; }
+                }
+                if (wholeVerses) return true;
+            }
             return Matches(null) || currentStyle != null && Matches(currentStyle);
         }
 
