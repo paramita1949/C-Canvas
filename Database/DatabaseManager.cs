@@ -44,7 +44,9 @@ namespace ImageColorChanger.Database
             _databaseMaintenanceRepository = databaseMaintenanceRepository ?? throw new ArgumentNullException(nameof(databaseMaintenanceRepository));
         }
 
-        public DatabaseManager(string dbPath = null)
+        public DatabaseManager(string dbPath = null) : this(dbPath, initializeSchema: true) { }
+
+        internal DatabaseManager(string dbPath, bool initializeSchema)
         {
             if (string.IsNullOrEmpty(dbPath))
             {
@@ -54,7 +56,7 @@ namespace ImageColorChanger.Database
 
             _dbPath = dbPath;
             _context = new CanvasDbContext(dbPath);
-            _context.InitializeDatabase();
+            if (initializeSchema) _context.InitializeDatabase();
 
             _folderRepository = new FolderRepository(_context);
             _mediaRepository = new MediaRepository(_context);

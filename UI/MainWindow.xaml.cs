@@ -118,7 +118,7 @@ namespace ImageColorChanger.UI
 
         // 项目数据
         private ObservableCollection<ProjectTreeItem> _projectTreeItems = new ObservableCollection<ProjectTreeItem>();
-        private ObservableCollection<ProjectTreeItem> _filteredProjectTreeItems = new ObservableCollection<ProjectTreeItem>(); // 过滤后的项目树
+        private ProjectSearchResultCollection _filteredProjectTreeItems = new(); // 过滤后的项目树
         private int _currentImageId = 0; // 当前加载的图片ID
         
         // 视图模式枚举

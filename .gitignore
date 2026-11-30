@@ -144,3 +144,26 @@ PRN
 AUX
 COM[1-9]
 LPT[1-9]
+
+# Keep the main-source workspace free from local verification/copy artifacts
+Canvas.TextEditor.Tests/
+release-txn/
+output/
+.tmp*/
+.playwright-cli/
+.superpowers/
+design-exports/
+training_data/
+TestResults/
+*.bak
+*.orig
+*.rej
+# Maintained entrypoints must not be hidden by broad Markdown ignores
+!README.md
+!CLAUDE.md
+!skills/**/SKILL.md
+!docs/
+docs/*
+!docs/maintenance/
+docs/maintenance/*
+!docs/maintenance/structured-score-large-print-rendering.md

@@ -4,6 +4,8 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using ImageColorChanger.Database;
 using ImageColorChanger.Database.Models;
 using ImageColorChanger.UI;
@@ -34,6 +36,19 @@ namespace ImageColorChanger.Managers
             _configManager = configManager;
         }
 
+        internal Task<ObservableCollection<ProjectTreeItem>> SearchProjectsAsync(string term, string scope,
+            MediaSearchFilterMode mode, CancellationToken token)
+        {
+            string path = _dbManager.GetDatabasePath();
+            return Task.Run(() =>
+            {
+                if (token.IsCancellationRequested) return null;
+                // 主窗口已经初始化数据库。每次后台搜索只打开独立上下文，不重复迁移。
+                using var reader = new DatabaseManager(path, initializeSchema: false);
+                return new SearchManager(reader, _configManager).SearchProjects(term, scope, mode, token);
+            });
+        }
+
         /// <summary>
         /// 搜索项目
         /// </summary>
@@ -44,17 +59,31 @@ namespace ImageColorChanger.Managers
         public ObservableCollection<ProjectTreeItem> SearchProjects(
             string searchTerm,
             string searchScope,
-            MediaSearchFilterMode mediaFilterMode = MediaSearchFilterMode.All)
+            MediaSearchFilterMode mediaFilterMode = MediaSearchFilterMode.All, CancellationToken token = default)
         {
             var results = new ObservableCollection<ProjectTreeItem>();
 
             // 如果搜索词为空，返回所有项目
-            if (string.IsNullOrWhiteSpace(searchTerm))
+            if (token.IsCancellationRequested || string.IsNullOrWhiteSpace(searchTerm))
             {
                 return null; // 返回null表示重新加载所有项目
             }
 
             ParseSearchScope(searchScope, out int? searchFolderId, out int? searchLyricsGroupId);
+
+            var folders = new Dictionary<int, (string Name, string Color)>();
+            (string Name, string Color) FolderInfo(MediaFile file, int folderId)
+            {
+                if (folderId <= 0) return ("根目录", "#666666");
+                if (!folders.TryGetValue(folderId, out var info))
+                {
+                    var folder = file.Folder?.Id == folderId ? file.Folder :
+                        _dbManager.GetDbContext().Folders.AsNoTracking().FirstOrDefault(f => f.Id == folderId);
+                    info = (folder?.Name ?? "根目录", _configManager?.GetFolderColor(folderId, folder?.HighlightColor) ?? "#666666");
+                    folders.Add(folderId, info);
+                }
+                return info;
+            }
 
             // 图片/媒体文件搜索（选择歌词库范围时，不参与文件搜索）
             if (!searchLyricsGroupId.HasValue)
@@ -68,20 +97,13 @@ namespace ImageColorChanger.Managers
 
                     foreach (var file in imageFiles)
                     {
+                        if (token.IsCancellationRequested) return null;
                         // 缓存已是普通本地图片：只识别来源标签，不请求网络或重新登记。
                         string onlineTag = ResolveOnlineScoreSearchTag(onlineStorage, file);
                         if (onlineTag != null && IsNumericFolderSearch(searchTerm)) continue;
                         if (onlineTag != null && !File.Exists(file.Path)) continue;
                         var folderId = ResolveSearchFolderId(file, searchFolderId);
-                        var folderName = ResolveTopLevelFolderName(file, searchFolderId);
-
-                        // 获取文件夹颜色（优先使用自定义颜色）
-                        string folderColor = "#666666";
-                        if (_configManager != null && folderId > 0)
-                        {
-                            string customColor = _dbManager.GetFolderHighlightColor(folderId);
-                            folderColor = _configManager.GetFolderColor(folderId, customColor);
-                        }
+                        var (folderName, folderColor) = FolderInfo(file, folderId);
 
                         results.Add(new ProjectTreeItem
                         {
@@ -105,7 +127,7 @@ namespace ImageColorChanger.Managers
 
                 if (mediaFilterMode != MediaSearchFilterMode.ImageOnly)
                 {
-                    AppendMediaSearchResults(results, searchTerm, searchFolderId);
+                    AppendMediaSearchResults(results, searchTerm, searchFolderId, FolderInfo, token);
                 }
             }
 
@@ -113,20 +135,21 @@ namespace ImageColorChanger.Managers
             // 1) 全部范围：同时搜索文件与歌词库
             // 2) 文件夹范围(ID): 仅搜索该文件夹文件
             // 3) 歌词库范围(LID): 仅搜索该歌词库
+            if (token.IsCancellationRequested) return null;
             bool includeLyrics = mediaFilterMode != MediaSearchFilterMode.MediaOnly;
             if (includeLyrics)
             {
                 if (searchLyricsGroupId.HasValue)
                 {
-                    AppendLyricsSearchResults(results, searchTerm, searchLyricsGroupId);
+                    AppendLyricsSearchResults(results, searchTerm, searchLyricsGroupId, token);
                 }
                 else if (!searchFolderId.HasValue)
                 {
-                    AppendLyricsSearchResults(results, searchTerm, null);
+                    AppendLyricsSearchResults(results, searchTerm, null, token);
                 }
             }
 
-            return results;
+            return token.IsCancellationRequested ? null : results;
         }
 
         // 只有纯数字启用本地文件夹快速定位；中文、英文及混合输入保持原有全局范围。
@@ -166,7 +189,8 @@ namespace ImageColorChanger.Managers
             return null;
         }
 
-        private void AppendMediaSearchResults(ObservableCollection<ProjectTreeItem> results, string searchTerm, int? searchFolderId)
+        private void AppendMediaSearchResults(ObservableCollection<ProjectTreeItem> results, string searchTerm, int? searchFolderId,
+            Func<MediaFile, int, (string Name, string Color)> folderInfo, CancellationToken token)
         {
             var onlineStorage = ReadOnlineScoreStorageSettings();
             IEnumerable<MediaFile> mediaFiles;
@@ -183,17 +207,11 @@ namespace ImageColorChanger.Managers
 
             foreach (var file in mediaFiles.Where(f => !IsAppleDoubleSidecarFileName(f?.Name)).GroupBy(f => f.Id).Select(g => g.First()))
             {
+                if (token.IsCancellationRequested) return;
                 string onlineTag = ResolveOnlineScoreSearchTag(onlineStorage, file);
                 if (onlineTag != null && IsNumericFolderSearch(searchTerm)) continue;
                 var folderId = ResolveSearchFolderId(file, searchFolderId);
-                var folderName = ResolveTopLevelFolderName(file, searchFolderId);
-
-                string folderColor = "#666666";
-                if (_configManager != null && folderId > 0)
-                {
-                    string customColor = _dbManager.GetFolderHighlightColor(folderId);
-                    folderColor = _configManager.GetFolderColor(folderId, customColor);
-                }
+                var (folderName, folderColor) = folderInfo(file, folderId);
 
                 results.Add(new ProjectTreeItem
                 {
@@ -281,7 +299,7 @@ namespace ImageColorChanger.Managers
             }
         }
 
-        private void AppendLyricsSearchResults(ObservableCollection<ProjectTreeItem> results, string searchTerm, int? lyricsGroupId)
+        private void AppendLyricsSearchResults(ObservableCollection<ProjectTreeItem> results, string searchTerm, int? lyricsGroupId, CancellationToken token)
         {
             try
             {
@@ -328,6 +346,7 @@ namespace ImageColorChanger.Managers
                 var hitGroupIds = new HashSet<int>();
                 foreach (var song in songs)
                 {
+                    if (token.IsCancellationRequested) return;
                     int gid = song.GroupId ?? 0;
                     string groupName = gid > 0 && groupMap.TryGetValue(gid, out var groupInfo) ? groupInfo.Name : "未分组";
                     string lyricsGroupLabel = BuildLyricsSearchTag(groupName);
@@ -381,6 +400,7 @@ namespace ImageColorChanger.Managers
                     });
                 }
             }
+            catch (OperationCanceledException) { throw; }
             catch
             {
             }
@@ -478,30 +498,5 @@ namespace ImageColorChanger.Managers
             return file?.FolderId ?? 0;
         }
 
-        private string ResolveTopLevelFolderName(MediaFile file, int? scopedFolderId)
-        {
-            int folderId = ResolveSearchFolderId(file, scopedFolderId);
-            if (folderId <= 0)
-            {
-                return "根目录";
-            }
-
-            try
-            {
-                var db = _dbManager.GetDbContext();
-                if (db == null)
-                {
-                    return file?.Folder?.Name ?? "根目录";
-                }
-
-                var folder = db.Folders.AsNoTracking().FirstOrDefault(f => f.Id == folderId);
-                return folder?.Name ?? file?.Folder?.Name ?? "根目录";
-            }
-            catch
-            {
-                return file?.Folder?.Name ?? "根目录";
-            }
-        }
     }
 }
-

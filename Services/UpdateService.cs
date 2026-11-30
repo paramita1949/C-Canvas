@@ -62,8 +62,6 @@ namespace ImageColorChanger.Services
         private static string LATEST_VERSION_URL => _currentBaseUrl + "/latest.txt";
         private static readonly string[] VERSION_DIR_PREFIXES = new[] { "v", "V" };
         private static readonly string[] VERSION_LIST_FILES = new[] { "versions.txt" };
-        private static readonly string[] RELEASE_NOTES_VERSION_LIST_FILES = new[] { "release-notes-versions.txt", "versions.txt" };
-        private const int MaxReleaseNoteVersions = 10;
         
         // 尝试自动发现的文件名列表（如果 files.txt 不存在时使用）
         // 优先级：压缩包 > DLL > 资源文件 > 配置文件
@@ -355,65 +353,23 @@ namespace ImageColorChanger.Services
             return null;
         }
 
-        /// <summary>
-        /// 合并当前版本之后到目标版本之间的更新说明，最多显示最近十个版本。
-        /// release-notes-versions.txt 独立于可回退安装包清单，避免安装包保留策略截断更新日志历史。
-        /// </summary>
-        private static async Task<string> GetUpdateReleaseNotesAsync(string currentVersion, string latestVersion)
+        /// <summary>更新窗口直接读取根目录唯一的总更新日志 read.txt，不按版本拆分或拼接。</summary>
+        private static async Task<string> GetUpdateReleaseNotesAsync()
         {
-            var current = NormalizeVersion(currentVersion);
-            var latest = NormalizeVersion(latestVersion);
-            if (string.IsNullOrEmpty(latest))
+            var baseUrls = new[] { PermanentDownloadBaseUrl }
+                .Concat(GetOrderedDownloadBaseUrlsSnapshot())
+                .Distinct(StringComparer.OrdinalIgnoreCase);
+            foreach (var baseUrl in baseUrls)
             {
-                return string.Empty;
-            }
-
-            var versions = await GetReleaseNoteVersionsAsync();
-            versions.Add(latest);
-            var selectedVersions = versions
-                .Where(version => CompareVersions(version, latest) <= 0 &&
-                    (string.IsNullOrEmpty(current) || CompareVersions(version, current) > 0))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderByDescending(version => version, Comparer<string>.Create(CompareVersions))
-                .Take(MaxReleaseNoteVersions)
-                .OrderBy(version => version, Comparer<string>.Create(CompareVersions))
-                .ToList();
-
-            var notesByVersion = await Task.WhenAll(selectedVersions.Select(async version =>
-                (Version: version, Notes: await GetVersionReadmeAsync(version))));
-            return string.Join(Environment.NewLine + Environment.NewLine,
-                notesByVersion
-                    .Where(item => !string.IsNullOrWhiteSpace(item.Notes))
-                    .Select(item => item.Notes!.Trim()));
-        }
-
-        private static async Task<List<string>> GetReleaseNoteVersionsAsync()
-        {
-            foreach (var listFile in RELEASE_NOTES_VERSION_LIST_FILES)
-            {
-                foreach (var baseUrl in GetOrderedDownloadBaseUrlsSnapshot())
+                var content = await TryGetStringWithTimeoutAsync(
+                    $"{baseUrl}/read.txt", RollbackRequestTimeoutSeconds);
+                if (!string.IsNullOrWhiteSpace(content))
                 {
-                    try
-                    {
-                        var content = await TryGetStringWithTimeoutAsync(
-                            $"{baseUrl}/{listFile}", RollbackRequestTimeoutSeconds);
-                        var versions = string.IsNullOrWhiteSpace(content)
-                            ? new List<string>()
-                            : ExtractVersions(content).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                        if (versions.Count > 0)
-                        {
-                            EndpointSelector.MarkSuccess(baseUrl);
-                            return versions;
-                        }
-                    }
-                    catch
-                    {
-                        // 更新说明索引不可用时继续尝试兼容清单或下一个地址。
-                    }
+                    EndpointSelector.MarkSuccess(baseUrl);
+                    return content;
                 }
             }
-
-            return new List<string>();
+            return string.Empty;
         }
 
         /// <summary>
@@ -676,7 +632,7 @@ namespace ImageColorChanger.Services
                 {
                     Version = latestVersion,
                     Files = files,
-                    ReleaseNotes = await GetUpdateReleaseNotesAsync(currentVersion, latestVersion)
+                    ReleaseNotes = await GetUpdateReleaseNotesAsync()
                 };
                 
                 // 保存版本信息供UI使用

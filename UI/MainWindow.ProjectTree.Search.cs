@@ -2,6 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.IO;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -29,8 +34,24 @@ namespace ImageColorChanger.UI
         private string _projectSearchTerm;
         private int? _projectSearchFolderId;
 
+        private CancellationTokenSource _localSearchRequest;
+
+        private sealed class ProjectSearchResultCollection : ObservableCollection<ProjectTreeItem>
+        {
+            public void ReplaceWith(IEnumerable<ProjectTreeItem> rows)
+            {
+                CheckReentrancy();
+                Items.Clear();
+                foreach (var row in rows) Items.Add(row);
+                OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
+                OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+                OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+            }
+        }
+
         private void PublishProjectSearchResults(IEnumerable<ProjectTreeItem> results, string term, bool preserveFolder = false)
         {
+            _localSearchRequest?.Cancel();
             bool keepFolder = preserveFolder && _projectSearchTerm == term;
             if (_projectSearchTerm != term) ProjectSearchFolderTagsPanel?.SetCollapsed(false);
             _projectSearchTerm = term;
@@ -44,13 +65,10 @@ namespace ImageColorChanger.UI
 
         private void ApplyProjectSearchFolderFilter()
         {
-            // ObservableCollection 的 Reset/Add 会访问视图当前位置，不能放入 DeferRefresh。
-            _filteredProjectTreeItems.Clear();
-            foreach (var item in _projectTreeItems)
-                if (!_projectSearchNumericActive || !_projectSearchFolderId.HasValue ||
-                    item.Type == TreeItemType.File && !item.IsOnlineScoreSearchResult &&
-                    (item.RootFolderId ?? 0) == _projectSearchFolderId.Value)
-                    _filteredProjectTreeItems.Add(item);
+            _filteredProjectTreeItems.ReplaceWith(_projectTreeItems.Where(item =>
+                !_projectSearchNumericActive || !_projectSearchFolderId.HasValue ||
+                item.Type == TreeItemType.File && !item.IsOnlineScoreSearchResult &&
+                (item.RootFolderId ?? 0) == _projectSearchFolderId.Value));
             RefreshOnlineLibraryRoots();
         }
 
@@ -126,6 +144,7 @@ namespace ImageColorChanger.UI
 
         private void ResetProjectSearchFolderTags()
         {
+            _localSearchRequest?.Cancel();
             _projectSearchNumericActive = false; _projectSearchTerm = null; _projectSearchFolderId = null;
             ProjectSearchFolderTagsPanel?.ClearCards();
             ProjectSearchFolderTagsPanel?.SetCollapsed(false);
@@ -134,6 +153,8 @@ namespace ImageColorChanger.UI
 
         private async void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
         {
+            _localSearchRequest?.Cancel();
+            CancellationTokenSource request = null;
             try
             {
                 string searchTerm = SearchBox.Text?.Trim() ?? "";
@@ -168,25 +189,30 @@ namespace ImageColorChanger.UI
                     return;
                 }
 
-                // 执行搜索
-                var searchResults = searchManager.SearchProjects(searchTerm, searchScope, GetMediaSearchFilterMode());
-                
-                // System.Diagnostics.Debug.WriteLine($"搜索结果: {searchResults?.Count ?? 0} 项");
+                var viewMode = _currentViewMode;
+                var mode = GetMediaSearchFilterMode();
+                request = _localSearchRequest = new CancellationTokenSource();
+                // 被后续输入替代属于正常流程，等待和后台扫描都用状态判断退出。
+                await Task.Delay(150);
+                if (request.IsCancellationRequested || _onlineScoreClosed) return;
+                var results = await searchManager.SearchProjectsAsync(searchTerm, searchScope, mode, request.Token);
+                if (request.IsCancellationRequested || _onlineScoreClosed || _isBibleMode || IsOnlineScoreMode ||
+                    viewMode != _currentViewMode || SearchBox.Text.Trim() != searchTerm ||
+                    ((SearchScope.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "全部") != searchScope) return;
 
-                if (searchResults == null)
-                {
-                    LoadProjects();
-                    return;
-                }
-
-                PublishProjectSearchResults(searchResults, searchTerm);
-
-                // 不需要重新设置ItemsSource，ObservableCollection会自动通知UI更新
+                _localSearchRequest = null;
+                PublishProjectSearchResults(results, searchTerm);
             }
+            catch (Exception) when (request?.IsCancellationRequested == true || _onlineScoreClosed) { }
             catch (Exception ex)
             {
                 //System.Diagnostics.Debug.WriteLine($" 搜索失败: {ex}");
                 MessageBox.Show($"搜索失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                if (ReferenceEquals(_localSearchRequest, request)) _localSearchRequest = null;
+                request?.Dispose();
             }
         }
 
