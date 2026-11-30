@@ -101,10 +101,10 @@ namespace ImageColorChanger.Database.Repositories
                 _context.Folders.Remove(folder);
                 _context.SaveChanges();
 
-                // 按需清理“仅属于该目录且无业务引用”的孤儿素材。
+                // 清理仅属于该目录的孤儿素材；仍映射到其他目录的素材继续保留。
                 if (mappedImageIds.Count > 0)
                 {
-                    DeleteOrphanImages(mappedImageIds, forceDelete, operationId);
+                    DeleteOrphanImages(mappedImageIds, operationId);
                 }
 
                 transaction.Commit();
@@ -124,7 +124,7 @@ namespace ImageColorChanger.Database.Repositories
             }
         }
 
-        private void DeleteOrphanImages(List<int> candidateImageIds, bool forceDelete, string operationId)
+        private void DeleteOrphanImages(List<int> candidateImageIds, string operationId)
         {
             var linkedByOtherFolders = _context.FolderImages
                 .Where(x => candidateImageIds.Contains(x.ImageId))
@@ -142,27 +142,9 @@ namespace ImageColorChanger.Database.Repositories
                 return;
             }
 
-            var hasReferences = _context.Keyframes.Where(k => orphanIds.Contains(k.ImageId)).Select(k => k.ImageId).Distinct()
-                .Concat(_context.KeyframeTimings.Where(t => orphanIds.Contains(t.ImageId)).Select(t => t.ImageId).Distinct())
-                .Concat(_context.ImageDisplayLocations.Where(l => orphanIds.Contains(l.ImageId)).Select(l => l.ImageId).Distinct())
-                .Concat(_context.CompositeScripts.Where(s => orphanIds.Contains(s.ImageId)).Select(s => s.ImageId).Distinct())
-                .Concat(_context.OriginalMarks.Where(m => m.ItemTypeString == "image" && orphanIds.Contains(m.ItemId)).Select(m => m.ItemId).Distinct())
-                .Concat(_context.OriginalModeTimings
-                    .Where(t => orphanIds.Contains(t.BaseImageId) || orphanIds.Contains(t.FromImageId) || orphanIds.Contains(t.ToImageId))
-                    .Select(t => t.BaseImageId)
-                    .Distinct())
-                .Concat(_context.LyricsProjects.Where(lp => lp.ImageId.HasValue && orphanIds.Contains(lp.ImageId.Value)).Select(lp => lp.ImageId.Value).Distinct())
-                .Distinct()
-                .ToHashSet();
-
-            var safeToDelete = forceDelete
-                ? orphanIds
-                : orphanIds.Where(id => !hasReferences.Contains(id)).ToList();
-
-            if (safeToDelete.Count == 0)
-            {
-                return;
-            }
+            // 删除文件夹意味着移除仅属于该文件夹的项目素材；图片级播放、标记和歌词数据
+            // 随素材清理或归档，不能反过来把素材留成文件导航栏中的根节点。
+            var safeToDelete = orphanIds;
 
 #if DEBUG
             // System.Diagnostics.Trace.WriteLine($"[DeleteFolder] op={operationId} 清理孤儿素材: {safeToDelete.Count}");
