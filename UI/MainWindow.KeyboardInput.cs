@@ -85,6 +85,15 @@ namespace ImageColorChanger.UI
 
             if (Keyboard.Modifiers == ModifierKeys.Control && (key == Key.C || key == Key.V))
             {
+                if (IsNativeTextClipboardInput(Keyboard.FocusedElement as System.Windows.DependencyObject)) return;
+                // 先消费路由再等待保存/复制，不能让同一按键继续冒泡并重复插入页面。
+                if (CanHandleSlideClipboardShortcut(key, Keyboard.Modifiers))
+                {
+                    e.Handled = true;
+                    await TryHandleSlideClipboardShortcutAsync(key, Keyboard.Modifiers);
+                    return;
+                }
+
                 if (SlideListBox?.IsKeyboardFocusWithin == true)
                 {
                     return;

@@ -32,6 +32,7 @@ namespace ImageColorChanger.UI
         private void PublishProjectSearchResults(IEnumerable<ProjectTreeItem> results, string term, bool preserveFolder = false)
         {
             bool keepFolder = preserveFolder && _projectSearchTerm == term;
+            if (_projectSearchTerm != term) ProjectSearchFolderTagsPanel?.SetCollapsed(false);
             _projectSearchTerm = term;
             _projectSearchNumericActive = SearchManager.IsNumericFolderSearch(term);
             if (!keepFolder || !_projectSearchNumericActive) _projectSearchFolderId = null;
@@ -56,83 +57,78 @@ namespace ImageColorChanger.UI
         private void SelectProjectSearchFolder(int? folderId)
         {
             _projectSearchFolderId = folderId;
-            foreach (ToggleButton chip in ProjectSearchFolderTagsWrap.Children)
-                chip.IsChecked = Equals(chip.Tag, folderId);
+            ProjectSearchFolderTagsPanel.SelectFolder(folderId);
             // 只过滤已经取得的结果，不重新查询数据库、联网或打开歌谱。
             ApplyProjectSearchFolderFilter();
         }
 
+        private void CollapseProjectSearchFolderTagsForFile(ProjectTreeItem item)
+        {
+            if (item?.Type == TreeItemType.File && _projectSearchNumericActive &&
+                ProjectSearchFolderTagsPanel?.Visibility == Visibility.Visible)
+                ProjectSearchFolderTagsPanel.SetCollapsed(true);
+        }
+
+        private void ProjectSearchFolderTags_SelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
+            => CollapseProjectSearchFolderTagsForFile(e.NewValue as ProjectTreeItem);
+
         private void BuildProjectSearchFolderTags()
         {
-            if (ProjectSearchFolderTagsWrap == null) return;
-            ProjectSearchFolderTagsWrap.Children.Clear();
+            if (ProjectSearchFolderTagsPanel == null) return;
+            ProjectSearchFolderTagsPanel.ClearCards();
             if (!_projectSearchNumericActive) { UpdateProjectSearchFolderTagsVisibility(); return; }
             var groups = _projectTreeItems.Where(i => i.Type == TreeItemType.File && !i.IsOnlineScoreSearchResult)
                 .GroupBy(i => i.RootFolderId ?? 0).ToArray();
             if (_projectSearchFolderId.HasValue && !groups.Any(g => g.Key == _projectSearchFolderId.Value))
                 _projectSearchFolderId = null;
-            var style = (Style)ProjectSearchFolderTagsPanel.FindResource("ProjectSearchFolderChip");
-            void AddChip(int? id, string label, int count, string tooltip)
-            {
-                var chip = new ToggleButton { Style = style, Tag = id, IsChecked = id == _projectSearchFolderId,
-                    Content = new TextBlock { Text = $"{label} {count}", TextTrimming = TextTrimming.CharacterEllipsis },
-                    ToolTip = tooltip };
-                System.Windows.Automation.AutomationProperties.SetName(chip, $"{label}，{count}项");
-                chip.Click += (_, _) => SelectProjectSearchFolder(id);
-                ProjectSearchFolderTagsWrap.Children.Add(chip);
-            }
             if (groups.Length > 0)
             {
-                AddChip(null, "全部", _projectTreeItems.Count, "全部本地搜索结果");
+                ProjectSearchFolderTagsPanel.AddFolder(null, "全部", _projectTreeItems.Count, "全部本地搜索结果");
                 foreach (var group in groups)
                 {
                     var first = group.First();
                     string label = string.IsNullOrWhiteSpace(first.SearchFolderName) ? "根目录" : first.SearchFolderName;
                     string path = Path.GetDirectoryName(first.Path ?? "");
-                    AddChip(group.Key, label, group.Count(), string.IsNullOrEmpty(path) ? label : label + "\n" + path);
+                    ProjectSearchFolderTagsPanel.AddFolder(group.Key, label, group.Count(), string.IsNullOrEmpty(path) ? label : label + "\n" + path);
                 }
             }
-            ProjectSearchFolderTagsScroll.MaxHeight = 64;
-            ProjectSearchFolderTagsScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
-            ProjectSearchFolderTagsMore.IsChecked = false;
-            ProjectSearchFolderTagsMore.Content = "更多";
-            ProjectSearchFolderTagsMore.Click -= ProjectSearchFolderTagsMore_Click;
-            ProjectSearchFolderTagsMore.Click += ProjectSearchFolderTagsMore_Click;
-            ProjectSearchFolderTagsScroll.SizeChanged -= ProjectSearchFolderTags_SizeChanged;
-            ProjectSearchFolderTagsScroll.SizeChanged += ProjectSearchFolderTags_SizeChanged;
+            ProjectSearchFolderTagsPanel.SelectFolder(_projectSearchFolderId);
+            ProjectSearchFolderTagsPanel.FolderSelected -= SelectProjectSearchFolder;
+            ProjectSearchFolderTagsPanel.FolderSelected += SelectProjectSearchFolder;
             UpdateProjectSearchFolderTagsVisibility();
         }
 
-        private void ProjectSearchFolderTagsMore_Click(object sender, RoutedEventArgs e)
+        private void ProjectSearchFolderTagsHost_SizeChanged(object sender, SizeChangedEventArgs e)
         {
-            bool expanded = ProjectSearchFolderTagsMore.IsChecked == true;
-            ProjectSearchFolderTagsScroll.MaxHeight = expanded ? 180 : 64;
-            ProjectSearchFolderTagsScroll.VerticalScrollBarVisibility = expanded ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
-            ProjectSearchFolderTagsMore.Content = expanded ? "收起" : "更多";
+            UpdateProjectSearchFolderTagsPlacement();
         }
 
-        private void ProjectSearchFolderTags_SizeChanged(object sender, SizeChangedEventArgs e)
+        private void UpdateProjectSearchFolderTagsPlacement()
         {
-            double width = ProjectSearchFolderTagsScroll.ActualWidth;
-            if (width <= 0) return;
-            ProjectSearchFolderTagsWrap.Measure(new System.Windows.Size(width, double.PositiveInfinity));
-            ProjectSearchFolderTagsMore.Visibility = ProjectSearchFolderTagsWrap.DesiredSize.Height > 64
-                ? Visibility.Visible : Visibility.Collapsed;
+            if (ProjectSearchFolderTagsPanel == null || NavigationSearchPanel == null || MainContentGrid == null) return;
+            double top = NavigationSearchPanel.ActualHeight + NavigationSearchPanel.Margin.Top + NavigationSearchPanel.Margin.Bottom;
+            ProjectSearchFolderTagsPanel.Margin = new Thickness(0, top, 0, 0);
+            ProjectSearchFolderTagsPanel.MaxHeight = Math.Max(0, MainContentGrid.ActualHeight - top - 12);
+            double availableWidth = ImageViewingSurface?.ActualWidth ?? 0;
+            ProjectSearchFolderTagsPanel.MinWidth = ProjectSearchFolderTagsPanel.IsCollapsed ? 0 : Math.Min(96, Math.Max(0, availableWidth));
+            ProjectSearchFolderTagsPanel.MaxWidth = Math.Max(ProjectSearchFolderTagsPanel.MinWidth, Math.Min(300, availableWidth * .45));
         }
 
         private void UpdateProjectSearchFolderTagsVisibility()
         {
             if (ProjectSearchFolderTagsPanel == null) return;
+            UpdateProjectSearchFolderTagsPlacement();
             ProjectSearchFolderTagsPanel.Visibility = _projectSearchNumericActive && !_isBibleMode &&
                 _currentViewMode == NavigationViewMode.Files && !IsOnlineScoreMode &&
-                SearchBox?.Text?.Trim() == _projectSearchTerm && ProjectSearchFolderTagsWrap.Children.Count > 0
+                SearchBox?.Text?.Trim() == _projectSearchTerm && ProjectSearchFolderTagsPanel.CardCount > 0
                 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void ResetProjectSearchFolderTags()
         {
             _projectSearchNumericActive = false; _projectSearchTerm = null; _projectSearchFolderId = null;
-            ProjectSearchFolderTagsWrap?.Children.Clear();
+            ProjectSearchFolderTagsPanel?.ClearCards();
+            ProjectSearchFolderTagsPanel?.SetCollapsed(false);
             if (ProjectSearchFolderTagsPanel != null) ProjectSearchFolderTagsPanel.Visibility = Visibility.Collapsed;
         }
 

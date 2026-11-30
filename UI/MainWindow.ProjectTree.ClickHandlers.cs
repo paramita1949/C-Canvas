@@ -68,6 +68,8 @@ namespace ImageColorChanger.UI
             }
             else if (selectedItem.Type == TreeItemType.File && !string.IsNullOrEmpty(selectedItem.Path))
             {
+                // 已选中的同一文件再次点击也收起标签，不能只依赖选中项变化。
+                CollapseProjectSearchFolderTagsForFile(selectedItem);
                 await HandleFileNodeClickAsync(selectedItem);
             }
         }

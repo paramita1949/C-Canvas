@@ -47,6 +47,69 @@ namespace ImageColorChanger.UI
         private bool _isDeletingSlide;
         private bool _isNormalizingSlideSortOrder;
         private SlideClipboardData _slideClipboardData;
+        private bool _isSlideClipboardOperation;
+
+        // 同一组Ctrl+C/V按当前选择分派：输入文字 > 明确选中的缩略图 > 文本框对象 > 当前页。
+        private bool ShouldUseSlideClipboardShortcut(DependencyObject focusedElement)
+        {
+            if (TextEditorPanel?.Visibility != Visibility.Visible || _currentTextProject == null)
+                return false;
+            if (IsNativeTextClipboardInput(focusedElement)) return false;
+
+            for (var current = focusedElement; current != null; current = GetDependencyParent(current))
+            {
+                if (ReferenceEquals(current, SlideListBox)) return true;
+                if (ReferenceEquals(current, ProjectTree)) return false;
+            }
+
+            if (IsTextBoxInEditMode() || GetActiveSelectedTextBoxes().Count > 0) return false;
+            return SlideListBox?.SelectedItem is Slide selectedSlide && selectedSlide.ProjectId == _currentTextProject.Id ||
+                SlideListBox?.Items.Count == 0 && _slideClipboardData?.SlideTemplate != null;
+        }
+
+        internal bool IsNativeTextClipboardInput(DependencyObject focusedElement)
+        {
+            for (var current = focusedElement; current != null; current = GetDependencyParent(current))
+            {
+                if (current is PasswordBox) return true;
+                if (current is System.Windows.Controls.Primitives.TextBoxBase)
+                {
+                    // 未进入编辑的只读RichTextBox是拖动文本框的显示面，仍按对象复制。
+                    if (current is System.Windows.Controls.RichTextBox rich && rich.IsReadOnly && _selectedTextBox != null &&
+                        !_selectedTextBox.IsInEditMode && IsDescendantOf(rich, _selectedTextBox)) continue;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        internal bool CanHandleSlideClipboardShortcut(Key key, ModifierKeys modifiers) =>
+            modifiers == ModifierKeys.Control && (key == Key.C || key == Key.V) &&
+            ShouldUseSlideClipboardShortcut(Keyboard.FocusedElement as DependencyObject);
+
+        internal async Task<bool> TryHandleSlideClipboardShortcutAsync(Key key, ModifierKeys modifiers)
+        {
+            if (!CanHandleSlideClipboardShortcut(key, modifiers)) return false;
+            await RunSlideClipboardOperationAsync(key == Key.V);
+            return true;
+        }
+
+        private async Task RunSlideClipboardOperationAsync(bool paste)
+        {
+            // 复制尚未完成时再次粘贴不能读取旧快照；按住快捷键也不能并发插入页面。
+            if (_isSlideClipboardOperation || _isSwitchingSlide || _isDeletingSlide || _isReorderingSlides)
+            {
+                ShowToast("页面操作进行中，请稍候");
+                return;
+            }
+            _isSlideClipboardOperation = true;
+            try
+            {
+                if (paste) await PasteSelectedSlideAsync();
+                else await CopySelectedSlideAsync();
+            }
+            finally { _isSlideClipboardOperation = false; }
+        }
 
         private sealed class SlideClipboardData
         {
@@ -299,23 +362,14 @@ namespace ImageColorChanger.UI
         /// <summary>
         /// 幻灯片列表键盘事件
         /// </summary>
-        private void SlideListBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        private async void SlideListBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
-            if (Keyboard.Modifiers == ModifierKeys.Control)
+            if (e.Handled) return;
+            if (CanHandleSlideClipboardShortcut(e.Key, Keyboard.Modifiers))
             {
-                if (e.Key == Key.C && SlideListBox.SelectedItem != null)
-                {
-                    BtnCopySlide_Click(sender, new RoutedEventArgs());
-                    e.Handled = true;
-                    return;
-                }
-
-                if (e.Key == Key.V && _slideClipboardData != null && _currentTextProject != null)
-                {
-                    BtnPasteSlide_Click(sender, new RoutedEventArgs());
-                    e.Handled = true;
-                    return;
-                }
+                e.Handled = true;
+                await TryHandleSlideClipboardShortcutAsync(e.Key, Keyboard.Modifiers);
+                return;
             }
 
             if (e.Key == System.Windows.Input.Key.Delete)
@@ -350,6 +404,7 @@ namespace ImageColorChanger.UI
             }
 
             var copyItem = CreateIconMenuItem("复制", "IconLucideCopy2", () => BtnCopySlide_Click(sender, new RoutedEventArgs()));
+            copyItem.InputGestureText = "Ctrl+C";
             copyItem.IsEnabled = SlideListBox.SelectedItem != null;
             contextMenu.Items.Add(copyItem);
 
@@ -358,6 +413,7 @@ namespace ImageColorChanger.UI
             contextMenu.Items.Add(deleteItem);
 
             var pasteItem = CreateIconMenuItem("粘贴", "IconLucideFileText", () => BtnPasteSlide_Click(sender, new RoutedEventArgs()));
+            pasteItem.InputGestureText = "Ctrl+V";
             pasteItem.IsEnabled = _slideClipboardData?.SlideTemplate != null && _currentTextProject != null;
             contextMenu.Items.Add(pasteItem);
 
@@ -934,6 +990,9 @@ namespace ImageColorChanger.UI
         /// </summary>
         private async void TextEditorPanel_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
+            if (e.Handled) return;
+            if ((e.Key == Key.C || e.Key == Key.V) && Keyboard.Modifiers == ModifierKeys.Control &&
+                IsNativeTextClipboardInput(Keyboard.FocusedElement as DependencyObject)) return;
             // 只在文本编辑器可见时处理
             if (TextEditorPanel.Visibility != Visibility.Visible)
                 return;
@@ -1333,6 +1392,11 @@ namespace ImageColorChanger.UI
         /// </summary>
         private async void BtnCopySlide_Click(object sender, RoutedEventArgs e)
         {
+            await RunSlideClipboardOperationAsync(paste: false);
+        }
+
+        private async Task CopySelectedSlideAsync()
+        {
             if (!TryRequireSlidesFeature())
                 return;
 
@@ -1387,7 +1451,7 @@ namespace ImageColorChanger.UI
                     Elements = clipboardElements
                 };
 
-                ShowToast("已复制幻灯片，请在目标项目右键选择“粘贴”");
+                ShowToast("已复制幻灯片，选中目标页后按 Ctrl+V 粘贴");
             }
             catch (Exception ex)
             {
@@ -1398,6 +1462,11 @@ namespace ImageColorChanger.UI
         }
 
         private async void BtnPasteSlide_Click(object sender, RoutedEventArgs e)
+        {
+            await RunSlideClipboardOperationAsync(paste: true);
+        }
+
+        private async Task PasteSelectedSlideAsync()
         {
             if (!TryRequireSlidesFeature())
                 return;

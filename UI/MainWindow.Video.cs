@@ -569,7 +569,10 @@ namespace ImageColorChanger.UI
                 Utils.StructuredScorePerfTrace.Event("mode-switch-prepared-view-retained");
                 return;
             }
-            // 普通图片、缺失/已失效的结构谱仍沿用原来的清空行为。
+            // 已选择的有效目标图片也由随后的LoadImage原位替换；不要在目标文件夹
+            // 原图标记已经应用后再清空显示模式，导致首帧先绘成普通大图。
+            if (preparedImagePath != null && System.IO.File.Exists(preparedImagePath)) return;
+            // 无目标/缺失文件仍清空。
             ClearImageDisplay();
         }
         

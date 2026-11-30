@@ -329,7 +329,7 @@
         </Border>
 
         <!-- ========== 主内容区 ========== -->
-        <Grid Grid.Row="1" x:Name="MainContentGrid">
+        <Grid Grid.Row="1" x:Name="MainContentGrid" SizeChanged="ProjectSearchFolderTagsHost_SizeChanged">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*"/>
                 <!-- 右侧画面 -->
@@ -358,7 +358,8 @@
                     </Grid.RowDefinitions>
 
                     <!-- 搜索区域 -->
-                    <StackPanel Grid.Row="0" Background="White" Margin="8">
+                    <StackPanel x:Name="NavigationSearchPanel" Grid.Row="0" Background="White" Margin="8"
+                                SizeChanged="ProjectSearchFolderTagsHost_SizeChanged">
                         <Grid Margin="0,4,0,8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -605,57 +606,6 @@
                                     BorderThickness="0,1,1,1"
                                     Click="BtnShowProjects_Click"/>
                         </StackPanel>
-                        <!-- 仅纯数字搜索出现：本地文件夹二次筛选，不混入在线歌本。 -->
-                        <Grid x:Name="ProjectSearchFolderTagsPanel" Visibility="Collapsed" Margin="0,0,0,4">
-                            <Grid.Resources>
-                                <Style x:Key="ProjectSearchFolderChip" TargetType="ToggleButton">
-                                    <Setter Property="Background" Value="{DynamicResource BrushMenuSurface}"/>
-                                    <Setter Property="Foreground" Value="{DynamicResource BrushMenuText}"/>
-                                    <Setter Property="BorderBrush" Value="{DynamicResource BrushMenuBorder}"/>
-                                    <Setter Property="BorderThickness" Value="1"/>
-                                    <Setter Property="Padding" Value="10,4"/>
-                                    <Setter Property="Margin" Value="0,0,5,5"/>
-                                    <Setter Property="MinHeight" Value="28"/>
-                                    <Setter Property="MaxWidth" Value="180"/>
-                                    <Setter Property="FontSize" Value="12"/>
-                                    <Setter Property="Cursor" Value="Hand"/>
-                                    <Setter Property="Template">
-                                        <Setter.Value>
-                                            <ControlTemplate TargetType="ToggleButton">
-                                                <Border x:Name="ChipBorder" CornerRadius="8" Background="{TemplateBinding Background}"
-                                                        BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
-                                                        Padding="{TemplateBinding Padding}">
-                                                    <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
-                                                </Border>
-                                                <ControlTemplate.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True">
-                                                        <Setter TargetName="ChipBorder" Property="Background" Value="{DynamicResource BrushMenuHover}"/>
-                                                    </Trigger>
-                                                    <Trigger Property="IsKeyboardFocused" Value="True">
-                                                        <Setter TargetName="ChipBorder" Property="BorderBrush" Value="{DynamicResource BrushMenuText}"/>
-                                                    </Trigger>
-                                                    <Trigger Property="IsChecked" Value="True">
-                                                        <Setter TargetName="ChipBorder" Property="Background" Value="{DynamicResource BrushMenuSubSurface}"/>
-                                                        <Setter TargetName="ChipBorder" Property="BorderBrush" Value="{DynamicResource BrushMenuText}"/>
-                                                        <Setter Property="FontWeight" Value="SemiBold"/>
-                                                    </Trigger>
-                                                </ControlTemplate.Triggers>
-                                            </ControlTemplate>
-                                        </Setter.Value>
-                                    </Setter>
-                                </Style>
-                            </Grid.Resources>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <ScrollViewer x:Name="ProjectSearchFolderTagsScroll" MaxHeight="64" ClipToBounds="True"
-                                          HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
-                                <WrapPanel x:Name="ProjectSearchFolderTagsWrap"/>
-                            </ScrollViewer>
-                            <ToggleButton x:Name="ProjectSearchFolderTagsMore" Grid.Column="1" Content="更多" Visibility="Collapsed"
-                                          VerticalAlignment="Top" Style="{StaticResource ProjectSearchFolderChip}" ToolTip="展开文件夹标签"/>
-                        </Grid>
                     </StackPanel>
 
                     <!--  圣经导航面板（圣经模式下显示） -->
@@ -1204,6 +1154,7 @@
                             <RowDefinition x:Name="OnlineLibraryPaneRow" Height="0"/>
                         </Grid.RowDefinitions>
                     <TreeView Grid.Row="0" x:Name="ProjectTree"
+                                  SelectedItemChanged="ProjectSearchFolderTags_SelectedItemChanged"
                                   Style="{StaticResource ProjectTreeStyle}"
                                   VirtualizingPanel.IsVirtualizing="True"
                                   VirtualizingPanel.VirtualizationMode="Recycling"
@@ -1569,6 +1520,7 @@
                         <TreeView x:Name="OnlineLibraryTree" Grid.Row="1"
                                   Style="{StaticResource ProjectTreeStyle}"
                                   ItemContainerStyle="{Binding ElementName=ProjectTree, Path=ItemContainerStyle}"
+                                  SelectedItemChanged="ProjectSearchFolderTags_SelectedItemChanged"
                                   ItemTemplate="{Binding ElementName=ProjectTree, Path=ItemTemplate}"
                                   VirtualizingPanel.IsVirtualizing="True"
                                   VirtualizingPanel.VirtualizationMode="Recycling"
@@ -1649,6 +1601,11 @@
                 </Grid>
             </Border>
 
+            <!-- 本地数字搜索分类：贴导航右侧，透明底板，不参与左右栏宽度分配或投影。 -->
+            <controls:SearchFolderEdgeTags x:Name="ProjectSearchFolderTagsPanel"
+                                           Grid.Column="2" Grid.RowSpan="2" Panel.ZIndex="450"
+                                           Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+
             <!-- 分隔条 -->
             <GridSplitter x:Name="NavigationSplitter" 
                           Grid.Column="1" Grid.RowSpan="2" Width="3" HorizontalAlignment="Stretch"
@@ -1656,7 +1613,8 @@
                           DragCompleted="NavigationSplitter_DragCompleted"/>
 
             <!-- 右侧：图片显示区 -->
-            <Grid x:Name="ImageViewingSurface" Grid.Column="2" Background="{Binding ImageBackgroundBrush, RelativeSource={RelativeSource AncestorType={x:Type Window}}}">
+            <Grid x:Name="ImageViewingSurface" Grid.Column="2" SizeChanged="ProjectSearchFolderTagsHost_SizeChanged"
+                  Background="{Binding ImageBackgroundBrush, RelativeSource={RelativeSource AncestorType={x:Type Window}}}">
                 <!-- 结构谱悬浮工具栏：不占谱面高度，不进入投影；移入图片区显示，移出隐藏。 -->
                 <Border x:Name="StructuredScoreBar" Tag="False" Panel.ZIndex="300"
                         HorizontalAlignment="Center" VerticalAlignment="Top" Margin="12,14,12,0"

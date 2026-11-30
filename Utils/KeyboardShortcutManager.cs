@@ -27,6 +27,10 @@ namespace ImageColorChanger.Utils
         /// <returns>是否处理了该按键</returns>
         public async Task<bool> HandleKeyAsync(Key key, ModifierKeys modifiers)
         {
+            if (modifiers == ModifierKeys.Control && (key == Key.C || key == Key.V) &&
+                _mainWindow.IsNativeTextClipboardInput(Keyboard.FocusedElement as System.Windows.DependencyObject)) return false;
+            if (await _mainWindow.TryHandleSlideClipboardShortcutAsync(key, modifiers)) return true;
+
             // Ctrl+C: 复制选中文本框（文本编辑器）
             if (key == Key.C && modifiers == ModifierKeys.Control)
             {
