@@ -76,6 +76,7 @@ namespace ImageColorChanger.Services.OnlineScores
         private sealed class Note
         {
             public Note Copy() => (Note)MemberwiseClone();
+            public bool FloatingChorus => Comment == "〔副歌〕";
             public string Symbol, Accidental = "", Beat = "", Chord = "", Comment = "", Dynamics = "", Repeat = "", Key = "";
             public List<string> Marks = new(); public List<Note> Grace = new(); public bool GraceAfter;
             public int Octave, Dots, Beams, Height, HeightWithoutChords, Measure, Ordinal, Voice, BeatCount = 4, BeatUnit = 4, RowIndex = -1, LyricIndex = -1;
@@ -772,6 +773,12 @@ namespace ImageColorChanger.Services.OnlineScores
                     }
                     else DrawNote(canvas, n, numbers, words, paint, stroke, config?.CompactNoteLayout == true, rowBeamDepth);
                     DrawAnnotations(canvas, n, row.Section, annotations, paint, stroke);
+                    if (n.FloatingChorus)
+                    {
+                        float em = numbers.Size * noteFactor;
+                        using var cue = new SKFont(words.Typeface, em * .36f);
+                        Text(canvas, "副歌", n.X - em * .40f, n.Y - em * .57f, cue, paint, 1);
+                    }
                 }
                 Beams(canvas, row, stroke);
                 float baseLyricStep = (compact ? ProjectionLyricStep : 40) * row.Section.Ratio("c", 1.1f);
@@ -1552,7 +1559,7 @@ namespace ImageColorChanger.Services.OnlineScores
                             float arcSpace = rowArcs.Select(a => 8 + a.Depth * 17 + (a.Tuplet > 0 ? compact ? 72 : 29 : 0)).DefaultIfEmpty(5).Max();
                             if (compact && rowArcs.Count > 0) arcSpace += 12; // 曲线的实际顶点也位于本系统band内。
                             float arcClearance = 0;
-                            if (compact && rowArcs.Count > 0 && notes.Any(n => n.Comment.Contains("副歌")))
+                            if (compact && rowArcs.Count > 0 && notes.Any(n => !n.FloatingChorus && n.Comment.Contains("副歌")))
                             {
                                 arcClearance = TopSpace(notes, section, excludeChorusLabel: true);
                                 float labelClearance = arcClearance + arcSpace + 20;
@@ -1837,7 +1844,7 @@ namespace ImageColorChanger.Services.OnlineScores
             if (!section.HideChords && n.Chord.Length > 0) yield return (n.Chord, "hx");
             if (n.Key.Length > 0) yield return (n.Key, "pd");
             if (!n.HideBeat && n.Beat.Length > 0) yield return (n.Beat, "pd");
-            if (n.Comment.Length > 0) yield return (n.Comment, "zs");
+            if (n.Comment.Length > 0 && !n.FloatingChorus) yield return (n.Comment, "zs");
         }
         private static float AnnotationWidth(Section section) => Math.Min(520, Width - section.LeftMargin - section.RightMargin);
         private static float TopSpace(List<Note> notes, Section section, bool excludeChorusLabel = false)

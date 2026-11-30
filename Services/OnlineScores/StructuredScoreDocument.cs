@@ -36,7 +36,7 @@ namespace ImageColorChanger.Services.OnlineScores
         public int NotationType { get; set; }
         // 旧PNG中没有此字段，导入时必须刷新像素，不能沿用旧解析器生成的预览。
         public string RenderRevision { get; set; }
-        internal const string CurrentRenderRevision = "native-score-v2.42-round-parenthesis-ink-gap";
+        internal const string CurrentRenderRevision = "native-score-v2.43-floating-chorus";
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public StructuredScoreRenderStyle RenderStyle { get; set; }
         public string PageLinesGeometryKey { get; set; }

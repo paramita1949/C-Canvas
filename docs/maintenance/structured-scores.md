@@ -391,3 +391,4 @@ legacy上限M=5；下方数字示例是legacy行为。显式快照M为1～5，�
 相关：[上游简谱语法](../research/shigeben-structured-score-script-reference.md) · [独立离线导出标准](../research/shigeben-book1218-rendering-standard.md) · [时长设计](../design/结构化歌谱_自动时长与合成循环_技术方案.md)
 
 导航：[模块维护索引](README.md) · [文档总索引](../README.md)
+- 首音注释 `5/."〔副歌〕"` 在音符左上方用小字显示“副歌”。它仍标记副歌起点，不新增歌词或音符列，不参与正文居中；普通 `(副歌)` 谱内注释和歌词行标保持原排法。仅在首音左上方有空白时选用。
