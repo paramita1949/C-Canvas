@@ -1004,15 +1004,15 @@
                             <TextBlock x:Name="OnlineScoreStatus" Text="使用上方搜索框输入歌名或歌词。"
                                        Foreground="#666666" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,7"/>
                             <StackPanel Orientation="Horizontal"
-                                        ToolTip="按已确认的歌谱元数据筛选；类型尚未识别时保留在全部中。同一首可同时有结构化谱和原始图片。">
+                                        ToolTip="按已确认的歌谱元数据筛选；类型尚未识别时保留在全部中。同一首可同时有图片和码谱。">
                                 <TextBlock x:Name="ScoreKindAllText" Text="全部" FontSize="13" Cursor="Hand" Foreground="#1976D2" FontWeight="SemiBold"
                                            MouseLeftButtonDown="ScoreKindAllText_MouseLeftButtonDown"/>
-                                <TextBlock x:Name="ScoreKindStructuredText" Text="结构化" FontSize="13" Cursor="Hand" Foreground="#757575" Margin="18,0,0,0"
-                                           ToolTip="有普通或大字结构化谱文；不代表所有语法都能正确渲染"
-                                           MouseLeftButtonDown="ScoreKindStructuredText_MouseLeftButtonDown"/>
-                                <TextBlock x:Name="ScoreKindImageText" Text="普通图片" FontSize="13" Cursor="Hand" Foreground="#757575" Margin="18,0,0,0"
+                                <TextBlock x:Name="ScoreKindImageText" Text="图片" FontSize="13" Cursor="Hand" Foreground="#757575" Margin="18,0,0,0"
                                            ToolTip="目录确认有官方原始位图；不是结构化谱生成的PNG，也不保证节点当前可下载"
                                            MouseLeftButtonDown="ScoreKindImageText_MouseLeftButtonDown"/>
+                                <TextBlock x:Name="ScoreKindStructuredText" Text="码谱" FontSize="13" Cursor="Hand" Foreground="#757575" Margin="18,0,0,0"
+                                           ToolTip="有普通或大字码谱；不代表所有语法都能正确渲染"
+                                           MouseLeftButtonDown="ScoreKindStructuredText_MouseLeftButtonDown"/>
                             </StackPanel>
                         </StackPanel>
                         <ListBox x:Name="OnlineScoreList" Grid.Row="1" Background="Transparent" BorderThickness="0"
@@ -1105,9 +1105,25 @@
                                                     </Style>
                                                 </Grid.Style>
                                             </Grid>
-                                            <StackPanel x:Name="StructuredAvailableBadge" Orientation="Horizontal" Margin="0,0,0,3"
-                                                        ToolTip="有结构化谱文，可重新排版；复杂语法支持与下载是否成功需另行验证"
-                                                        AutomationProperties.Name="有结构化歌谱">
+                                            <StackPanel x:Name="ImageAvailableBadge" Orientation="Horizontal" Margin="0,0,0,3"
+                                                        ToolTip="目录确认有官方原始图片；不保证节点当前可下载"
+                                                        AutomationProperties.Name="有图片歌谱">
+                                                <StackPanel.Style>
+                                                    <Style TargetType="StackPanel">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding HasOriginalImage}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </StackPanel.Style>
+                                                <Ellipse x:Name="ImageAvailableDot" Width="6" Height="6" Fill="#219653" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                                <TextBlock Text="图片" FontSize="11" Foreground="#219653"/>
+                                            </StackPanel>
+                                            <StackPanel x:Name="StructuredAvailableBadge" Orientation="Horizontal"
+                                                        ToolTip="有码谱，可重新排版；复杂语法支持与下载是否成功需另行验证"
+                                                        AutomationProperties.Name="有码谱">
                                                 <StackPanel.Style>
                                                     <Style TargetType="StackPanel">
                                                         <Setter Property="Visibility" Value="Collapsed"/>
@@ -1119,23 +1135,22 @@
                                                     </Style>
                                                 </StackPanel.Style>
                                                 <Ellipse Width="6" Height="6" Fill="#1976D2" Margin="0,0,4,0" VerticalAlignment="Center"/>
-                                                <TextBlock Text="结构化" FontSize="11" Foreground="#1976D2"/>
+                                                <TextBlock Text="码谱" FontSize="11" Foreground="#1976D2"/>
                                             </StackPanel>
-                                            <StackPanel x:Name="LyricsAvailableBadge" Orientation="Horizontal"
-                                                        ToolTip="有完整歌词，打开图片后可使用图片－歌词功能" AutomationProperties.Name="有歌词">
-                                                <StackPanel.Style>
-                                                    <Style TargetType="StackPanel">
+                                            <TextBlock x:Name="ScoreDownloadedBadge" Text="已下载" FontSize="11" Foreground="#D32F2F" FontWeight="Bold" Margin="0,4,0,0"
+                                                       ToolTip="本地已有此歌谱，点击优先复用本地文件；搜索结果顺序不变"
+                                                       AutomationProperties.Name="歌谱已下载到本地">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
                                                         <Setter Property="Visibility" Value="Collapsed"/>
                                                         <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding HasLyrics}" Value="True">
+                                                            <DataTrigger Binding="{Binding IsDownloaded}" Value="True">
                                                                 <Setter Property="Visibility" Value="Visible"/>
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
-                                                </StackPanel.Style>
-                                                <Ellipse x:Name="LyricsAvailableDot" Width="6" Height="6" Fill="#219653" Margin="0,0,4,0" VerticalAlignment="Center"/>
-                                                <TextBlock Text="歌词" FontSize="11" Foreground="#219653"/>
-                                            </StackPanel>
+                                                </TextBlock.Style>
+                                            </TextBlock>
                                         </StackPanel>
                                     </Grid>
                                 </DataTemplate>

@@ -30,7 +30,6 @@ namespace ImageColorChanger.UI
         private bool _onlineScoreClosed;
         private OnlineScoreResult _pressedOnlineScore;
         private OnlineScoreLibrary _onlineScoreLibrary;
-        private readonly HashSet<OnlineScoreResult> _onlineScoreLyricsProbes = new();
         private readonly HashSet<OnlineScoreResult> _onlineScoreKindProbes = new();
         private readonly HashSet<string> _onlineScoreKindFailures = new(StringComparer.Ordinal);
         private long _onlineScoreKindEnrichmentVersion = -1;
@@ -89,7 +88,6 @@ namespace ImageColorChanger.UI
             StopOnlineScoreDownloadFeedback();
             SetOnlineScoreSearchBusy(false);
             _pressedOnlineScore = null;
-            _onlineScoreLyricsProbes.Clear();
             _onlineScoreKindProbes.Clear();
             _onlineScoreKindFailures.Clear();
             _onlineScoreResults = Array.Empty<OnlineScoreResult>();
@@ -154,8 +152,13 @@ namespace ImageColorChanger.UI
         }
         private bool IsCurrentOnlineScoreSearch(long version) => !_onlineScoreClosed && IsOnlineScoreMode && version == _onlineScoreSearchVersion;
 
-        private static IReadOnlyList<OnlineScoreResult> OrderOnlineScoreResults(IEnumerable<OnlineScoreResult> results, IReadOnlyDictionary<int, string> localPaths) =>
-            results.OrderByDescending(score => localPaths.ContainsKey(score.Id)).ToArray(); // Stable sort retains upstream relevance within each group.
+        private static IReadOnlyList<OnlineScoreResult> OrderOnlineScoreResults(IEnumerable<OnlineScoreResult> results, IReadOnlyDictionary<int, string> localPaths)
+        {
+            // 保留上游相关度顺序；已确认的本地文件只更新状态，不把已下载歌曲置顶。
+            var ordered = results.ToArray();
+            foreach (var score in ordered) score.SetDownloaded(localPaths.ContainsKey(score.Id));
+            return ordered;
+        }
 
         private void PublishOnlineScoreResults(IEnumerable<OnlineScoreResult> results)
         {
@@ -238,34 +241,14 @@ namespace ImageColorChanger.UI
 
         private async void OnlineScoreResult_Loaded(object sender, RoutedEventArgs e)
         {
-            if (sender is FrameworkElement row)
-            {
-                await UpdateOnlineScoreLyricsHintAsync(row);
-                if (row.IsLoaded && row.DataContext is OnlineScoreResult score) await UpdateOnlineScoreKindHintAsync(score);
-            }
+            if (sender is FrameworkElement row && row.IsLoaded && row.DataContext is OnlineScoreResult score)
+                await UpdateOnlineScoreKindHintAsync(score);
         }
         private async void OnlineScoreResult_DataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
         {
             // 回收虚拟行可能只换 DataContext，不再触发 Loaded。
-            if (sender is FrameworkElement row && row.IsLoaded)
-            {
-                await UpdateOnlineScoreLyricsHintAsync(row);
-                if (row.IsLoaded && row.DataContext is OnlineScoreResult score) await UpdateOnlineScoreKindHintAsync(score);
-            }
-        }
-        private async Task UpdateOnlineScoreLyricsHintAsync(FrameworkElement row)
-        {
-            if (!IsOnlineScoreMode || _onlineScoreClosed || _onlineScoreSearchCts == null ||
-                row.DataContext is not OnlineScoreResult result || !_onlineScoreLyricsProbes.Add(result)) return;
-            long version = _onlineScoreSearchVersion;
-            CancellationToken ct = _onlineScoreSearchCts.Token;
-            try
-            {
-                bool available = await GetOnlineScoreClient().GetLyricsAvailabilityAsync(result.Id, ct);
-                if (!ct.IsCancellationRequested && IsCurrentOnlineScoreSearch(version)) result.SetLyricsAvailability(available);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-            catch (Exception) { /* 可选提示失败不影响搜索/选中/画面，也不误标成无歌词。 */ }
+            if (sender is FrameworkElement row && row.IsLoaded && row.DataContext is OnlineScoreResult score)
+                await UpdateOnlineScoreKindHintAsync(score);
         }
         private static string OnlineScoreError(Exception ex) => ex is ScoreIntegrationException ? ex.Message :
             ex is HttpRequestException || ex is OperationCanceledException ? "网络连接或请求超时；主屏幕保持当前画面，请稍后重试。" :
@@ -333,6 +316,9 @@ namespace ImageColorChanger.UI
                 // 实际文件可证明已取得谱码；原图能力保持原有未知/已确认状态，不伪造另一类能力。
                 if (StructuredScoreDocument.IsScoreFile(path))
                     result.SetCapabilities(new ScoreCapabilities(true, result.HasOriginalImage));
+                // 文件已保存即原位更新状态；不重建结果视图，不改变选中行或滚动位置。
+                _onlineScoreLocalPaths[result.Id] = path;
+                result.SetDownloaded(true);
                 // 使用真实本地 ID 和文件夹归属，不再维护在线预览/缩放/播放/投影分支。
                 ReloadProjectsPreservingTreeState(TreeItemType.File, image.Id);
                 LoadSearchScopes();
@@ -343,8 +329,6 @@ namespace ImageColorChanger.UI
                 await HandleFileNodeClickAsync(item);
                 if (IsCurrent())
                 {
-                    _onlineScoreLocalPaths[result.Id] = path;
-                    PublishOnlineScoreResults(_onlineScoreResults);
                     OnlineScoreStatus.Text = $"找到 {_onlineScoreResults.Count(score => score.MatchesKind(_onlineScoreKind))} 首";
                     if (_imagePath == path && _currentImageId == image.Id)
                         _ = CompleteOnlineScoreLyricsAsync(result, library, image.Id, path, version, searchVersion);

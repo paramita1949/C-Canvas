@@ -34,6 +34,13 @@ namespace ImageColorChanger.Services.OnlineScores
         public string NumberLabel => No > 0 ? No.ToString(CultureInfo.InvariantCulture) : "";
         public string BookDisplayName => string.IsNullOrWhiteSpace(BookName) ? "歌本未解析" : BookName;
         public string Description => $"{BookName ?? "歌本未解析"} · {No} 号";
+        public bool IsDownloaded { get; private set; }
+        internal void SetDownloaded(bool value)
+        {
+            if (IsDownloaded == value) return;
+            IsDownloaded = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsDownloaded)));
+        }
         public bool IsPreparingDownload { get; private set; }
         internal void SetPreparingDownload(bool value)
         {
