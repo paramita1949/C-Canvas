@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using ImageColorChanger.Services.OnlineScores;
-using Microsoft.EntityFrameworkCore;
 
 namespace ImageColorChanger.UI
 {
@@ -40,7 +39,7 @@ namespace ImageColorChanger.UI
         private CancellationTokenSource _structuredViewCancellation = new();
         private StructuredScoreView _structuredCurrentView, _structuredPreparedView;
         private string _structuredPreparedAnchor, _structuredPreparedFileKey;
-        private bool _structuredPreparedOpeningOriginalMark;
+        private bool _structuredPreparedFolderPaginationLocked;
         private long _structuredSwitchVersion;
         private CancellationTokenSource _structuredWarmCancellation;
         private bool _structuredRendererWarmupStarted;
@@ -603,7 +602,7 @@ namespace ImageColorChanger.UI
 
         private void WarmStructuredRendererCore(CancellationToken ct = default)
         {
-            ct.ThrowIfCancellationRequested();
+            if (ct.IsCancellationRequested) return;
             var processor = _imageProcessor;
             if (processor == null) return;
             using var trace = Utils.StructuredScorePerfTrace.Start("renderer-warmup");
@@ -614,13 +613,13 @@ namespace ImageColorChanger.UI
                 Notation = "T:渲染预热\nXL:1\nTR:预热\n1=C 4/4\nQ:1d.1/ (3/4/) 5g\"hx:C\" - ||\nC1:<1.>预热歌谱\nC2:<2.>内存显示",
                 Layout = StructuredScoreLayout.Paginated
             };
-            SelectStructuredScoreOpeningLayout(document, ct);
-            document.PreparePageLines(ct);
+            SelectStructuredScoreOpeningLayout(document, CancellationToken.None, false);
+            document.PreparePageLines(CancellationToken.None);
             trace?.Mark("small-score-analysis");
             var textColor = SkiaSharp.SKColors.Black;
             using var score = ExtendedScoreNotationRenderer.Record(document.Notation,
-                document.Layout == StructuredScoreLayout.Combined ? null : 0, ct, textColor: textColor);
-            ct.ThrowIfCancellationRequested();
+                document.Layout == StructuredScoreLayout.Combined ? null : 0, CancellationToken.None, textColor: textColor);
+            if (ct.IsCancellationRequested) return;
             // 走真实解析、字体、矢量绘制和冻结像素管线，但不生成正式1920页或任何PNG/文件索引。
             using var bitmap = new SkiaSharp.SKBitmap(640, 480, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Opaque);
             using (var canvas = new SkiaSharp.SKCanvas(bitmap))
@@ -630,7 +629,7 @@ namespace ImageColorChanger.UI
                 canvas.DrawPicture(score.Picture);
             }
             trace?.Mark("small-score-draw");
-            ct.ThrowIfCancellationRequested();
+            if (ct.IsCancellationRequested) return;
             var prepared = processor.PrepareStructuredBitmap("renderer-warmup-memory", bitmap,
                 invert: false, color: textColor, nativeTextRendered: true);
             prepared.Bitmap.Dispose(); // 不挂载到Image控件，不加入当前歌会话，冻结图也不保留。
@@ -648,31 +647,26 @@ namespace ImageColorChanger.UI
             return available;
         }
 
-        // 新会话：合页实际只有一页时优先；否则由目标文件/文件夹的原图标记决定。
+        // 新会话：当前文件夹锁定默认分页时优先；否则可用单页合页优先，再回到长页。
         private static void SelectStructuredScoreOpeningLayout(StructuredScoreDocument document, CancellationToken ct,
-            Utils.StructuredScorePerfTrace trace = null, bool markedOriginal = false)
+            bool folderPaginationLocked, Utils.StructuredScorePerfTrace trace = null)
         {
             bool singlePage = PrepareSinglePageCombinedAvailability(document, ct, trace);
-            document.Layout = singlePage ? StructuredScoreLayout.Combined
-                : markedOriginal ? StructuredScoreLayout.Paginated : StructuredScoreLayout.LongPage;
+            document.Layout = folderPaginationLocked
+                ? StructuredScoreLayout.Paginated
+                : singlePage ? StructuredScoreLayout.Combined : StructuredScoreLayout.LongPage;
             document.Page = 0;
             trace?.Mark("opening-layout-selected");
         }
 
-        private bool HasStructuredScoreOpeningOriginalMark(string path)
+        private bool ResolveStructuredScoreFolderPagination(string path, StructuredScoreDocument document, out bool migrated)
         {
-            if (string.IsNullOrEmpty(path) || _originalManager == null || _mainWindowServices == null) return false;
-            // 预读时_currentImageId仍是上一首，必须按目标路径找标记；循环和顺序都算原图。
-            var db = DatabaseManagerService.GetDbContext();
-            var file = db.MediaFiles.AsNoTracking().FirstOrDefault(f => f.Path == path);
-            if (file != null && _originalManager.CheckOriginalMark(Database.Models.Enums.ItemType.Image, file.Id)) return true;
-            int? folderId = file?.FolderId;
-            if (!folderId.HasValue)
-            {
-                string directory = Path.GetDirectoryName(path);
-                folderId = db.Folders.AsNoTracking().Where(f => f.Path == directory).Select(f => (int?)f.Id).FirstOrDefault();
-            }
-            return folderId.HasValue && _originalManager.CheckOriginalMark(Database.Models.Enums.ItemType.Folder, folderId.Value);
+            bool locked = _configManager?.IsStructuredScoreFolderPaginationLocked(path) == true;
+            migrated = document?.PreferredOpeningLayout == StructuredScoreLayout.Paginated;
+            if (!migrated) return locked;
+            if (!locked) _configManager?.SetStructuredScoreFolderPaginationLocked(path, true);
+            document.PreferredOpeningLayout = null;
+            return true;
         }
 
         private bool TryGetPreparedStructuredView(string path, out StructuredScoreView view)
@@ -680,7 +674,7 @@ namespace ImageColorChanger.UI
             view = _structuredPreparedView;
             return view != null && _structuredPreparedAnchor == path &&
                 _structuredPreparedFileKey == Core.ImageFileCacheKey.GetRawKey(path) &&
-                _structuredPreparedOpeningOriginalMark == HasStructuredScoreOpeningOriginalMark(path) &&
+                _structuredPreparedFolderPaginationLocked == (_configManager?.IsStructuredScoreFolderPaginationLocked(path) == true) &&
                 StructuredViewMatchesRenderStyle(view) && StructuredFrameMatchesColor(view.Frames[0]);
         }
 
@@ -815,15 +809,15 @@ namespace ImageColorChanger.UI
                 if (document == null) { ApplyStructuredScoreColorDefault(false); return true; }
                 ApplyStructuredScoreColorDefault(true);
                 string identity = Core.ImageFileCacheKey.GetRawKey(path);
-                bool markedOriginal = HasStructuredScoreOpeningOriginalMark(path);
+                bool folderPaginationLocked = ResolveStructuredScoreFolderPagination(path, document, out bool migratedOpeningPreference);
                 if (_structuredPreparedAnchor != path || _structuredPreparedFileKey != identity ||
-                    _structuredPreparedOpeningOriginalMark != markedOriginal)
+                    _structuredPreparedFolderPaginationLocked != folderPaginationLocked)
                 {
                     ResetStructuredViews();
                 }
                 string storedRenderRevision = document.RenderRevision;
                 bool hadCombinedPlan = document.CombinedPageLines != null;
-                await Task.Run(() => SelectStructuredScoreOpeningLayout(document, cancellation.Token, trace, markedOriginal), cancellation.Token);
+                await Task.Run(() => SelectStructuredScoreOpeningLayout(document, cancellation.Token, folderPaginationLocked, trace), cancellation.Token);
                 trace?.Mark("opening-policy");
                 if (version != _structuredOpenVersion) return false;
                 var view = await GetStructuredViewAsync(document);
@@ -831,9 +825,9 @@ namespace ImageColorChanger.UI
                 if (version != _structuredOpenVersion) return false;
                 bool saveNormalizedPlan = (document.Layout == StructuredScoreLayout.Paginated && document.PageLines == null) ||
                     (document.Layout == StructuredScoreLayout.Combined && !hadCombinedPlan) ||
-                    storedRenderRevision != view.Document.RenderRevision || view.Document.PaginationWasUpdated;
+                    storedRenderRevision != view.Document.RenderRevision || view.Document.PaginationWasUpdated || migratedOpeningPreference;
                 _structuredPreparedView = view; _structuredPreparedAnchor = path;
-                _structuredPreparedOpeningOriginalMark = markedOriginal;
+                _structuredPreparedFolderPaginationLocked = folderPaginationLocked;
                 _structuredPreparedFileKey = Core.ImageFileCacheKey.GetRawKey(path);
                 if (saveNormalizedPlan && StructuredScoreDocument.IsScoreFile(path))
                     _ = SaveNormalizedStructuredPlanAsync(path, view, version);
@@ -900,7 +894,7 @@ namespace ImageColorChanger.UI
                 ReferenceEquals(_structuredCurrentView, _structuredPreparedView) &&
                 StructuredViewMatchesRenderStyle(_structuredCurrentView) &&
                 _structuredPreparedFileKey == Core.ImageFileCacheKey.GetRawKey(path) &&
-                _structuredPreparedOpeningOriginalMark == HasStructuredScoreOpeningOriginalMark(path))
+                _structuredPreparedFolderPaginationLocked == (_configManager?.IsStructuredScoreFolderPaginationLocked(path) == true))
             { UpdateStructuredScoreButtons(_structuredScore.Layout, _structuredCurrentView.CanCombine); UpdateStructuredScoreTransportMode(); return; }
             long version = ++_structuredScoreVersion;
             if (StructuredScoreBar == null) return;
@@ -918,7 +912,7 @@ namespace ImageColorChanger.UI
             try
             {
                 StructuredScoreView view;
-                bool markedOriginal = HasStructuredScoreOpeningOriginalMark(path);
+                bool migratedOpeningPreference = false;
                 if (!TryGetPreparedStructuredView(path, out view))
                 {
                     var loaded = await Task.Run(() => StructuredScoreDocument.ReadFromFile(path));
@@ -927,16 +921,19 @@ namespace ImageColorChanger.UI
                         ResetStructuredViews(); _structuredCurrentView = _structuredPreparedView = null;
                         _structuredPreparedAnchor = null; _structuredWarmCancellation?.Cancel(); return;
                     }
+                    bool folderPaginationLocked = ResolveStructuredScoreFolderPagination(path, loaded, out migratedOpeningPreference);
                     if (_structuredPreparedAnchor != path || _structuredPreparedFileKey != Core.ImageFileCacheKey.GetRawKey(path) ||
-                        _structuredPreparedOpeningOriginalMark != markedOriginal) ResetStructuredViews();
-                    await Task.Run(() => SelectStructuredScoreOpeningLayout(loaded, CancellationToken.None, markedOriginal: markedOriginal));
+                        _structuredPreparedFolderPaginationLocked != folderPaginationLocked) ResetStructuredViews();
+                    await Task.Run(() => SelectStructuredScoreOpeningLayout(loaded, CancellationToken.None, folderPaginationLocked));
                     view = await GetStructuredViewAsync(loaded);
                 }
                 var document = view.Document;
                 if (version != _structuredScoreVersion || document == null || _imagePath != path) return;
                 _structuredPreparedView = view; _structuredPreparedAnchor = path;
                 _structuredPreparedFileKey = Core.ImageFileCacheKey.GetRawKey(path);
-                _structuredPreparedOpeningOriginalMark = markedOriginal;
+                _structuredPreparedFolderPaginationLocked = _configManager?.IsStructuredScoreFolderPaginationLocked(path) == true;
+                if (migratedOpeningPreference && StructuredScoreDocument.IsScoreFile(path))
+                    _ = SaveNormalizedStructuredPlanAsync(path, view, _structuredOpenVersion);
                 _structuredScore = document; _structuredScoreAnchor = path;
                 _structuredCurrentView = view;
                 UpdateStructuredScoreButtons(document.Layout, view.CanCombine);
@@ -1019,6 +1016,14 @@ namespace ImageColorChanger.UI
         {
             MediaFileDialogTheme.EnsureResources();
             UpdateStructuredScoreActions();
+            if (StructuredScorePaginatedButton != null)
+            {
+                bool preferred = _configManager?.IsStructuredScoreFolderPaginationLocked(_structuredScoreAnchor) == true;
+                StructuredScorePaginatedButton.Content = preferred ? "分页（默认）" : "分页";
+                StructuredScorePaginatedButton.ToolTip = preferred
+                    ? "当前文件夹已锁定默认分页；双击取消锁定"
+                    : "双击锁定，当前文件夹之后默认使用分页";
+            }
             if (_structuredButtonLayout == layout && _structuredButtonCanCombine == canCombine) return;
             _structuredButtonLayout = layout;
             _structuredButtonCanCombine = canCombine;
@@ -1046,6 +1051,29 @@ namespace ImageColorChanger.UI
                 return;
             }
             await ApplyStructuredScoreAsync(document);
+        }
+        private async void StructuredScorePaginated_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if (e.ChangedButton != System.Windows.Input.MouseButton.Left || e.ClickCount < 2 ||
+                _structuredScore == null || StructuredScoreBar?.IsEnabled != true || string.IsNullOrEmpty(_structuredScoreAnchor)) return;
+            e.Handled = true;
+            var document = CloneStructuredScore(_structuredScore);
+            bool wasLocked = _configManager?.IsStructuredScoreFolderPaginationLocked(_structuredScoreAnchor) == true;
+            bool makeDefault = !wasLocked;
+            _configManager?.SetStructuredScoreFolderPaginationLocked(_structuredScoreAnchor, makeDefault);
+            document.PreferredOpeningLayout = null;
+            document.Layout = StructuredScoreLayout.Paginated;
+            document.Page = 0;
+            if (await ApplyStructuredScoreAsync(document))
+            {
+                _structuredPreparedFolderPaginationLocked = makeDefault;
+                UpdateStructuredScoreButtons(document.Layout, _structuredCurrentView?.CanCombine == true);
+                ShowStatus(makeDefault ? "已锁定当前文件夹默认分页" : "已取消当前文件夹默认分页锁定");
+            }
+            else
+            {
+                _configManager?.SetStructuredScoreFolderPaginationLocked(_structuredScoreAnchor, wasLocked);
+            }
         }
         private async void StructuredScorePrevious_Click(object sender, RoutedEventArgs e)
         {

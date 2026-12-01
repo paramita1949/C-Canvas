@@ -1697,7 +1697,9 @@
                     <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" CanContentScroll="False">
                     <StackPanel>
                     <StackPanel x:Name="StructuredScoreMainActions" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Center">
-                        <Button x:Name="StructuredScorePaginatedButton" Content="分页" Tag="0" Padding="10,4" Click="StructuredScoreLayout_Click"/>
+                        <Button x:Name="StructuredScorePaginatedButton" Content="分页" Tag="0" Padding="10,4"
+                                ToolTip="双击锁定，当前文件夹之后默认使用分页" PreviewMouseLeftButtonDown="StructuredScorePaginated_PreviewMouseLeftButtonDown"
+                                Click="StructuredScoreLayout_Click"/>
                         <Button x:Name="StructuredScoreLongButton" Content="长页" Tag="2" Padding="10,4" Margin="4,0" Click="StructuredScoreLayout_Click"/>
                         <Button x:Name="StructuredScoreCombinedButton" Content="合页" Tag="1" IsEnabled="False" Padding="10,4" Click="StructuredScoreLayout_Click"/>
                         <Button x:Name="StructuredScorePresetButton" Margin="4,0,0,0" Padding="10,4" ContextMenuService.IsEnabled="False"
@@ -1766,7 +1768,7 @@
                             </StackPanel>
                         </Button>
                         <Button x:Name="StructuredScoreLyricsButton" Content="歌词" ToolTip="进入当前歌谱的歌词" Margin="4,0,0,0" Padding="10,4" Click="StructuredScoreLyrics_Click"/>
-                        <Button Content="编辑谱文" Margin="8,0,0,0" Padding="6,2" Click="StructuredScoreEdit_Click"/>
+                        <Button Content="编辑" Margin="8,0,0,0" Padding="6,2" Click="StructuredScoreEdit_Click"/>
                         <Button x:Name="StructuredScoreImageButton" Content="显示图片" Visibility="Collapsed" ToolTip="下载诗歌本提供的图片兜底，谱码保留；再次点击返回谱码" Margin="4,0,0,0" Padding="8,4" Click="StructuredScoreImage_Click"/>
                         <ToggleButton x:Name="StructuredScorePinButton" ToolTip="固定工具栏：点亮常显，关闭后移出隐藏" AutomationProperties.Name="固定歌谱工具栏"
                                       Click="StructuredScorePin_Click" Margin="6,0,0,0" Padding="8,4" MinWidth="32" MinHeight="32" Cursor="Hand">

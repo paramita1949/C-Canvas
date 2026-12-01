@@ -36,17 +36,19 @@ namespace ImageColorChanger.UI
                 {
                     using var trace = Utils.StructuredScorePerfTrace.Start("sync-open-fallback");
                     // 兼容同步入口也按相同首选版式预备，不让底层再次读取文件切回旧版式。
-                    bool markedOriginal = HasStructuredScoreOpeningOriginalMark(path);
+                    bool folderPaginationLocked = ResolveStructuredScoreFolderPagination(path, structuredDocument, out bool migratedOpeningPreference);
                     if (_structuredPreparedAnchor != path || _structuredPreparedFileKey != Core.ImageFileCacheKey.GetRawKey(path) ||
-                        _structuredPreparedOpeningOriginalMark != markedOriginal) ResetStructuredViews();
-                    SelectStructuredScoreOpeningLayout(structuredDocument, System.Threading.CancellationToken.None, markedOriginal: markedOriginal);
+                        _structuredPreparedFolderPaginationLocked != folderPaginationLocked) ResetStructuredViews();
+                    SelectStructuredScoreOpeningLayout(structuredDocument, System.Threading.CancellationToken.None, folderPaginationLocked);
                     trace?.Mark("opening-policy");
                     structuredView = GetStructuredViewAsync(structuredDocument).GetAwaiter().GetResult();
                     trace?.Mark("blocking-first-frame");
                     structuredDocument = structuredView.Document;
                     _structuredPreparedView = structuredView; _structuredPreparedAnchor = path;
-                    _structuredPreparedOpeningOriginalMark = markedOriginal;
+                    _structuredPreparedFolderPaginationLocked = folderPaginationLocked;
                     _structuredPreparedFileKey = Core.ImageFileCacheKey.GetRawKey(path);
+                    if (migratedOpeningPreference && Services.OnlineScores.StructuredScoreDocument.IsScoreFile(path))
+                        structuredDocument.Save(path);
                     prepared = true;
                 }
                 _keyframeManager?.StopScrollAnimation();
@@ -69,7 +71,10 @@ namespace ImageColorChanger.UI
                     ApplyOriginalModeUiState(targetOriginal);
                 }
                 if (wasForcedOriginal && !_originalMode) ResetNormalImageZoomState();
-                bool preserveZoom = _originalMode || shouldUseOriginalForCurrentImage || UsesStructuredScoreOriginalMode(structuredDocument);
+                bool structuredUsesOriginal = UsesStructuredScoreOriginalMode(structuredDocument);
+                bool preserveZoom = structuredDocument != null
+                    ? structuredUsesOriginal
+                    : _originalMode || shouldUseOriginalForCurrentImage;
 
                 if (!preserveZoom)
                 {
@@ -81,9 +86,8 @@ namespace ImageColorChanger.UI
                 else _imageProcessor.IsInverted = _isColorEffectEnabled;
                 if (prepared)
                 {
-                    bool useOriginal = UsesStructuredScoreOriginalMode(structuredDocument) ||
-                        shouldUseOriginalForCurrentImage || (_originalMode && !_structuredScoreForcedOriginal);
-                    _imageProcessor.SetPreparedOriginalMode(useOriginal);
+                    // 结构谱只由版式决定原图状态；普通文件/文件夹标记不能把长页重新切回原图。
+                    _imageProcessor.SetPreparedOriginalMode(structuredUsesOriginal);
                 }
                 bool success = prepared
                     ? _imageProcessor.LoadPreparedImage(path, structuredView.Frames[Math.Min(structuredDocument.Page, structuredView.Frames.Count - 1)])
@@ -94,7 +98,8 @@ namespace ImageColorChanger.UI
                     _imageProcessor.CurrentStructuredScore = structuredDocument;
                     if (_currentImageId > 0)
                     {
-                        bool shouldUseOriginal = _originalManager?.ShouldUseOriginalMode(_currentImageId) == true;
+                        bool shouldUseOriginal = structuredDocument == null &&
+                            _originalManager?.ShouldUseOriginalMode(_currentImageId) == true;
 
                         if (shouldUseOriginal && !_originalMode)
                         {
@@ -104,7 +109,7 @@ namespace ImageColorChanger.UI
                             ShowStatus("已自动启用原图模式");
                         }
 
-                        if (_originalMode)
+                        if (structuredDocument == null && _originalMode)
                         {
                             _originalManager?.FindSimilarImages(_currentImageId);
                             _ = TriggerSmartPreload();
@@ -120,7 +125,7 @@ namespace ImageColorChanger.UI
                         }
                     }
 
-                    if (_originalMode && !_structuredScoreForcedOriginal)
+                    if (structuredDocument == null && _originalMode && !_structuredScoreForcedOriginal)
                     {
                         _currentZoom = _originalModeZoomRatio;
                         SetZoom(_currentZoom);

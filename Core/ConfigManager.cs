@@ -243,6 +243,37 @@ namespace ImageColorChanger.Core
             }
         }
 
+        private static string StructuredScoreFolderKey(string scorePath)
+        {
+            if (string.IsNullOrWhiteSpace(scorePath)) return null;
+            try
+            {
+                string fullPath = Path.GetFullPath(scorePath);
+                string folder = Directory.Exists(fullPath) ? fullPath : Path.GetDirectoryName(fullPath);
+                return string.IsNullOrEmpty(folder) ? null : Path.TrimEndingDirectorySeparator(folder);
+            }
+            catch { return null; }
+        }
+
+        public bool IsStructuredScoreFolderPaginationLocked(string scorePath)
+        {
+            string key = StructuredScoreFolderKey(scorePath);
+            return key != null && (_config.StructuredScorePaginatedFolders ?? new()).Any(
+                folder => string.Equals(StructuredScoreFolderKey(folder), key, StringComparison.OrdinalIgnoreCase));
+        }
+
+        public void SetStructuredScoreFolderPaginationLocked(string scorePath, bool locked)
+        {
+            string key = StructuredScoreFolderKey(scorePath);
+            if (key == null) throw new ArgumentException("歌谱文件夹路径无效。", nameof(scorePath));
+            var folders = new HashSet<string>((_config.StructuredScorePaginatedFolders ?? new())
+                .Select(StructuredScoreFolderKey).Where(folder => folder != null), StringComparer.OrdinalIgnoreCase);
+            bool changed = locked ? folders.Add(key) : folders.Remove(key);
+            if (!changed) return;
+            _config.StructuredScorePaginatedFolders = folders.OrderBy(folder => folder, StringComparer.OrdinalIgnoreCase).ToList();
+            SaveConfig();
+        }
+
         /// <summary>
         /// 窗口状态
         /// </summary>
@@ -1479,6 +1510,9 @@ namespace ImageColorChanger.Core
         public OriginalDisplayMode StructuredScoreOriginalDisplayMode { get; set; } = OriginalDisplayMode.FitTop;
 
         public bool StructuredScoreToolbarPinned { get; set; } = true;
+
+        /// <summary>默认以分页打开的结构谱文件夹；使用规范化绝对路径并随config.json持久化。</summary>
+        public List<string> StructuredScorePaginatedFolders { get; set; } = new();
 
         /// <summary>
         /// 原图置顶模式缩放百分比（默认：80）
