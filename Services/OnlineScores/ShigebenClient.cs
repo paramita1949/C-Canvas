@@ -167,7 +167,7 @@ namespace ImageColorChanger.Services.OnlineScores
             public Task<string> Task { get; set; }
             public int Waiters { get; set; }
         }
-        // 只读类型元数据，单路串行；不取谱文、原图或票据，不调用绘谱引擎。
+        // 歌本缓存串行合并；单歌本索引最多3路并发，不取谱文、原图或票据。
         private readonly SemaphoreSlim _capabilityGate = new(1, 1);
         private Dictionary<string, int> _bookIdsByName;
         private DateTimeOffset _bookIdsLoaded;
@@ -266,6 +266,13 @@ namespace ImageColorChanger.Services.OnlineScores
 
         public async Task<ScoreCapabilities> GetCapabilitiesAsync(OnlineScoreResult score, CancellationToken ct)
         {
+            var items = await GetBookCapabilitiesAsync(score, ct);
+            return items.TryGetValue(score.Id, out var capabilities) ? capabilities : new ScoreCapabilities(null, null);
+        }
+
+        // 一次返回整个歌本，UI可批量更新同歌本结果；搜索响应缺少类型字段时才走索引。
+        public async Task<IReadOnlyDictionary<int, ScoreCapabilities>> GetBookCapabilitiesAsync(OnlineScoreResult score, CancellationToken ct)
+        {
             if (score == null || score.Id <= 0) throw new ArgumentOutOfRangeException(nameof(score));
             ct.ThrowIfCancellationRequested();
             await _capabilityGate.WaitAsync(ct);
@@ -291,47 +298,69 @@ namespace ImageColorChanger.Services.OnlineScores
                         _bookIdsByName = names; _bookIdsLoaded = DateTimeOffset.UtcNow;
                     }
                     if (string.IsNullOrWhiteSpace(score.BookName) || !_bookIdsByName.TryGetValue(score.BookName, out bookId) || bookId <= 0)
-                        return new ScoreCapabilities(null, null);
+                        return new Dictionary<int, ScoreCapabilities>();
                 }
                 if (!_bookCapabilities.TryGetValue(bookId, out var cached) || cached.Expires <= DateTimeOffset.UtcNow)
                 {
-                    var images = new Dictionary<int, bool?>();
-                    using (var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_api,
-                        "catalogue/image?ts=0&bookId=" + bookId.ToString(CultureInfo.InvariantCulture))))
-                    using (var json = await SendJsonAsync(request, ct))
-                    {
-                        foreach (var image in RequireResult(json.RootElement, JsonValueKind.Array).EnumerateArray())
-                        {
-                            int id = GetInt(image, "id");
-                            if (id <= 0 || (image.TryGetProperty("isDeleted", out var deleted) && deleted.ValueKind == JsonValueKind.True)) continue;
-                            // 仅正的原图文件元数据证明有原图；0/缺失不能当有图。
-                            images[id] = image.TryGetProperty("fileSize", out var size) && size.ValueKind == JsonValueKind.Number && size.TryGetInt64(out long bytes) && bytes > 0 ? true : null;
-                        }
-                    }
-                    var structuredIds = new HashSet<int>();
-                    // Done为已审核、ToCheck为待审核；普通及大字谱任一种存在即结构化。
-                    foreach (string path in new[] { "Pu/Done", "Pu/ToCheck", "Pu/big/Done", "Pu/big/ToCheck" })
-                    {
-                        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_api,
-                            path + "?bookId=" + bookId.ToString(CultureInfo.InvariantCulture)));
-                        using var json = await SendJsonAsync(request, ct);
-                        foreach (var item in RequireResult(json.RootElement, JsonValueKind.Array).EnumerateArray())
-                        {
-                            if (item.ValueKind != JsonValueKind.Number || !item.TryGetInt32(out int id) || id <= 0)
-                                throw new ScoreIntegrationException("诗歌本类型索引结构发生变化。");
-                            structuredIds.Add(id);
-                        }
-                    }
-                    var items = images.ToDictionary(x => x.Key, x => new ScoreCapabilities(structuredIds.Contains(x.Key), x.Value));
+                    var items = await LoadBookCapabilitiesAsync(bookId, ct);
                     if (_bookCapabilities.Count >= 32)
                         _bookCapabilities.Remove(_bookCapabilities.OrderBy(x => x.Value.Expires).First().Key);
                     cached = (items, DateTimeOffset.UtcNow.AddMinutes(10));
                     _bookCapabilities[bookId] = cached;
                 }
                 ct.ThrowIfCancellationRequested();
-                return cached.Items.TryGetValue(score.Id, out var capabilities) ? capabilities : new ScoreCapabilities(null, null);
+                return cached.Items;
             }
             finally { _capabilityGate.Release(); }
+        }
+
+        private async Task<Dictionary<int, ScoreCapabilities>> LoadBookCapabilitiesAsync(int bookId, CancellationToken ct)
+        {
+            using var parallel = new SemaphoreSlim(3, 3);
+            string query = "?bookId=" + bookId.ToString(CultureInfo.InvariantCulture);
+            async Task<JsonDocument> Fetch(string path)
+            {
+                await parallel.WaitAsync(ct);
+                try
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(_api, path));
+                    return await SendJsonAsync(request, ct);
+                }
+                finally { parallel.Release(); }
+            }
+            async Task<Dictionary<int, bool?>> ReadImages()
+            {
+                using var json = await Fetch("catalogue/image" + query + "&ts=0");
+                var images = new Dictionary<int, bool?>();
+                foreach (var image in RequireResult(json.RootElement, JsonValueKind.Array).EnumerateArray())
+                {
+                    int id = GetInt(image, "id");
+                    if (id <= 0 || (image.TryGetProperty("isDeleted", out var deleted) && deleted.ValueKind == JsonValueKind.True)) continue;
+                    // 0/缺失仍是未知，不假定有图或无图。
+                    images[id] = image.TryGetProperty("fileSize", out var size) && size.ValueKind == JsonValueKind.Number &&
+                        size.TryGetInt64(out long bytes) && bytes > 0 ? true : null;
+                }
+                return images;
+            }
+            async Task<HashSet<int>> ReadStructured(string path)
+            {
+                using var json = await Fetch(path + query);
+                var ids = new HashSet<int>();
+                foreach (var item in RequireResult(json.RootElement, JsonValueKind.Array).EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Number || !item.TryGetInt32(out int id) || id <= 0)
+                        throw new ScoreIntegrationException("诗歌本类型索引结构发生变化。");
+                    ids.Add(id);
+                }
+                return ids;
+            }
+            var imagesTask = ReadImages();
+            var indexTasks = new[] { "Pu/Done", "Pu/ToCheck", "Pu/big/Done", "Pu/big/ToCheck" }.Select(ReadStructured).ToArray();
+            // 全部成功才发布缓存；失败/取消也等所有任务退出，避免释放正在使用的信号量。
+            await Task.WhenAll(indexTasks.Cast<Task>().Append(imagesTask));
+            ct.ThrowIfCancellationRequested();
+            var structuredIds = new HashSet<int>(indexTasks.SelectMany(task => task.Result));
+            return imagesTask.Result.ToDictionary(x => x.Key, x => new ScoreCapabilities(structuredIds.Contains(x.Key), x.Value));
         }
 
         // 查询歌词正文是否存在，只读文字到内存；不取谱文、票据、图片，不写 YM/数据库。

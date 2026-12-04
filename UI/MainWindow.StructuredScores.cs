@@ -151,7 +151,7 @@ namespace ImageColorChanger.UI
         {
             if (!CanShowStructuredScoreImage() || _structuredImageLoading || !CanChangeStructuredScore()) return false;
             if (_structuredShowingImage)
-                return ShowStructuredScorePage(_structuredCurrentView, _structuredScore.Page, sourceChanged: true);
+                return await RestoreStructuredScoreCodeAsync();
             CancelStructuredScoreImageRequest();
             var cancellation = new CancellationTokenSource(); _structuredImageCancellation = cancellation;
             string anchor = _structuredScoreAnchor;
@@ -250,11 +250,19 @@ namespace ImageColorChanger.UI
             return true;
         }
 
-        private void StructuredScorePreset_Loaded(object sender, RoutedEventArgs e) =>
+        private void StructuredScorePreset_Loaded(object sender, RoutedEventArgs e)
+        {
             Core.ConfigManager.Instance.DefaultScoreRenderStyleChanged += RefreshStructuredScorePreset;
+            Core.ConfigManager.Instance.StructuredScoreTextColorChanged += RefreshStructuredScoreTextColor;
+            Core.ConfigManager.Instance.StructuredScoreRenderChordsChanged += RefreshStructuredScoreRenderChords;
+        }
 
-        private void StructuredScorePreset_Unloaded(object sender, RoutedEventArgs e) =>
+        private void StructuredScorePreset_Unloaded(object sender, RoutedEventArgs e)
+        {
             Core.ConfigManager.Instance.DefaultScoreRenderStyleChanged -= RefreshStructuredScorePreset;
+            Core.ConfigManager.Instance.StructuredScoreTextColorChanged -= RefreshStructuredScoreTextColor;
+            Core.ConfigManager.Instance.StructuredScoreRenderChordsChanged -= RefreshStructuredScoreRenderChords;
+        }
 
         private void StructuredScorePreset_Click(object sender, RoutedEventArgs e)
         {
@@ -282,6 +290,15 @@ namespace ImageColorChanger.UI
                 menu.Items.Add(item);
             }
             menu.IsOpen = true;
+        }
+
+        private void RefreshStructuredScoreRenderChords()
+        {
+            if (!Dispatcher.CheckAccess()) { _ = Dispatcher.BeginInvoke((Action)RefreshStructuredScoreRenderChords); return; }
+            ResetStructuredViews();
+            _structuredPreparedView = null;
+            _projectionManager?.ClearProjectionCache();
+            RefreshStructuredScorePreset();
         }
 
         private async void RefreshStructuredScorePreset()
@@ -335,8 +352,7 @@ namespace ImageColorChanger.UI
             frame.TargetColor == ResolveStructuredTextColor(_structuredPreparedView?.Document ?? _structuredScore);
 
         private SkiaSharp.SKColor ResolveStructuredTextColor(StructuredScoreDocument document) =>
-            document?.TextColor != null ? StructuredScoreDocument.ParseTextColor(document.TextColor)
-                : _imageProcessor.GetTargetColor();
+            StructuredScoreDocument.ParseTextColor((_configManager ?? Core.ConfigManager.Instance).StructuredScoreTextColor);
 
         private string StructuredViewKey(StructuredScoreDocument document)
         {
@@ -357,10 +373,14 @@ namespace ImageColorChanger.UI
                 + "|profiles=" + System.Text.Json.JsonSerializer.Serialize(document.ManualPaginationProfiles);
         }
 
-        private string StructuredEditorDefaultTextColor()
+        private string StructuredEditorDefaultTextColor() =>
+            (_configManager ?? Core.ConfigManager.Instance).StructuredScoreTextColor;
+
+        private void RefreshStructuredScoreTextColor()
         {
-            var color = _imageProcessor.GetTargetColor();
-            return $"#{color.Red:X2}{color.Green:X2}{color.Blue:X2}";
+            if (!Dispatcher.CheckAccess()) { _ = Dispatcher.BeginInvoke((Action)RefreshStructuredScoreTextColor); return; }
+            ResetStructuredViews();
+            _ = RefreshStructuredScoreColorAsync();
         }
 
         private async Task RefreshStructuredScoreColorAsync()
@@ -380,16 +400,44 @@ namespace ImageColorChanger.UI
             catch (Exception ex) { if (request == _structuredSwitchVersion) ShowStatus("歌谱配色未更新，原文保留：" + ex.Message); }
         }
 
-        private async Task SetStructuredScoreTextColorAsync(string hex)
+        private async Task<bool> RestoreStructuredScoreCodeAsync()
         {
-            if (_structuredScore == null) return;
-            var document = CloneStructuredScore(_structuredScore); document.TextColor = hex;
-            await ApplyStructuredScoreAsync(document);
+            if (_structuredScore == null || _structuredScoreAnchor != _imagePath) return false;
+            string anchor = _structuredScoreAnchor;
+            long request = ++_structuredSwitchVersion, version = _structuredScoreVersion;
+            var document = _structuredScore;
+            try
+            {
+                CancelStructuredScoreImageRequest();
+                // 图片显示期间全局字色或布局可能改变，必须重新解析视图，不能直接挂回旧帧。
+                var view = await GetStructuredViewAsync(document);
+                int page = Math.Min(document.Page, view.Paths.Count - 1);
+                await view.PrepareFrame(page);
+                if (request != _structuredSwitchVersion || version != _structuredScoreVersion ||
+                    anchor != _structuredScoreAnchor || anchor != _imagePath || !_structuredShowingImage) return false;
+                return ShowStructuredScorePage(view, page, sourceChanged: true);
+            }
+            catch (OperationCanceledException) { return false; }
+            catch (Exception ex)
+            {
+                if (request == _structuredSwitchVersion) ShowStatus("码谱未恢复，原图片保留：" + ex.Message);
+                return false;
+            }
+        }
+
+        private Task SetStructuredScoreTextColorAsync(string hex)
+        {
+            try
+            {
+                (_configManager ?? Core.ConfigManager.Instance).StructuredScoreTextColor = hex;
+            }
+            catch (Exception ex) { ShowStatus("全局码谱字色未保存：" + ex.Message); }
+            return Task.CompletedTask;
         }
 
         private MenuItem BuildStructuredScoreTextColorMenu()
         {
-            var menu = new MenuItem { Header = "代码歌谱" };
+            var menu = new MenuItem { Header = "代码歌谱", ToolTip = "字色对全部代码歌谱生效，并在重启后保留" };
             string anchor = _structuredScoreAnchor;
             var color = ResolveStructuredTextColor(_structuredScore);
             foreach (var choice in new[] { ("黄色", "#FFFF00"), ("秋麒麟", "#DAA520"), ("白色", "#FFFFFF"), ("黑色", "#000000") })
@@ -405,7 +453,7 @@ namespace ImageColorChanger.UI
             }
             menu.Items.Add(new Separator());
             var more = new MenuItem { Header = "更多色盘…" };
-            more.Click += (_, _) => { if (_structuredScoreAnchor == anchor) OpenColorPicker(); };
+            more.Click += (_, _) => { if (_structuredScoreAnchor == anchor) OpenColorPicker(structuredScore: true); };
             menu.Items.Add(more);
             return menu;
         }
@@ -414,9 +462,9 @@ namespace ImageColorChanger.UI
         {
             StopStructuredRendererWarmup(); // 用户打开优先；不与启动预热同时争抢解析/绘制资源。
             _structuredViews ??= new();
-            var snapshot = CloneStructuredScore(document);
+            var snapshot = CloneStructuredScore(document).RenderSnapshot();
             snapshot.RenderStyleOverride = snapshot.EffectiveRenderStyle; // 整个后台作业冻结一次，配置变化不串入半首谱。
-            if (snapshot.ManualPaginationProfiles != null)
+            if (snapshot.ManualPaginationProfiles != null && snapshot.CanvasEdits?.Portable?.Matches(snapshot) != true)
                 StructuredScorePaginationProfiles.Restore(snapshot, snapshot.PaginationGeometry(snapshot.RenderStyleOverride));
             var color = ResolveStructuredTextColor(snapshot);
             bool invert = _isColorEffectEnabled;
@@ -549,7 +597,7 @@ namespace ImageColorChanger.UI
             var previous = _structuredViewCancellation;
             _structuredViewCancellation = new CancellationTokenSource();
             previous?.Cancel();
-            _structuredViews.Clear();
+            _structuredViews?.Clear();
             previous?.Dispose();
         }
 
@@ -618,7 +666,8 @@ namespace ImageColorChanger.UI
             trace?.Mark("small-score-analysis");
             var textColor = SkiaSharp.SKColors.Black;
             using var score = ExtendedScoreNotationRenderer.Record(document.Notation,
-                document.Layout == StructuredScoreLayout.Combined ? null : 0, CancellationToken.None, textColor: textColor);
+                document.Layout == StructuredScoreLayout.Combined ? null : 0, CancellationToken.None, textColor: textColor,
+                renderChords: document.EffectiveRenderChords, renderStyle: document.EffectiveRenderStyle);
             if (ct.IsCancellationRequested) return;
             // 走真实解析、字体、矢量绘制和冻结像素管线，但不生成正式1920页或任何PNG/文件索引。
             using var bitmap = new SkiaSharp.SKBitmap(640, 480, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Opaque);
@@ -651,6 +700,8 @@ namespace ImageColorChanger.UI
         private static void SelectStructuredScoreOpeningLayout(StructuredScoreDocument document, CancellationToken ct,
             bool folderPaginationLocked, Utils.StructuredScorePerfTrace trace = null)
         {
+            if (document.CanvasEdits?.Portable?.Matches(document) == true)
+            { document.Page = 0; trace?.Mark("opening-portable-canvas-preserved"); return; }
             bool singlePage = PrepareSinglePageCombinedAvailability(document, ct, trace);
             document.Layout = folderPaginationLocked
                 ? StructuredScoreLayout.Paginated
@@ -679,7 +730,8 @@ namespace ImageColorChanger.UI
         }
 
         private static bool StructuredViewMatchesRenderStyle(StructuredScoreView view) =>
-            view != null && view.RenderStyleKey == StructuredScoreRenderStyleResolver.Resolve(view.Document).GeometryKey;
+            view != null && view.Document.EffectiveRenderChords == Core.ConfigManager.Instance.StructuredScoreRenderChords &&
+            view.RenderStyleKey == StructuredScoreRenderStyleResolver.Resolve(view.Document).GeometryKey;
 
         private async void WarmStructuredViews(StructuredScoreView current)
         {
@@ -789,6 +841,7 @@ namespace ImageColorChanger.UI
 
         private async Task<bool> PrepareStructuredImageAsync(string path)
         {
+            if ((_scoreCanvas != null || _scoreCanvasPreparing != null) && !await FinishScoreCanvasAsync()) return false;
             StopStructuredRendererWarmup();
             CancelStructuredScoreImageRequest(); ++_structuredSwitchVersion;
             long version = ++_structuredOpenVersion;
@@ -885,6 +938,7 @@ namespace ImageColorChanger.UI
 
         private async void RefreshStructuredScoreBar(string path)
         {
+            if (_scoreCanvas != null && path != _structuredScoreAnchor) DisposeScoreCanvas();
             if (path != _structuredScoreAnchor || _imageProcessor?.CurrentStructuredScore != null)
             {
                 CancelStructuredScoreImageRequest(); _structuredShowingImage = false;
@@ -961,6 +1015,7 @@ namespace ImageColorChanger.UI
         }
 
         private bool StructuredScoreContentChanged(StructuredScoreDocument document) =>
+            System.Text.Json.JsonSerializer.Serialize(_structuredScore?.CanvasEdits)!=System.Text.Json.JsonSerializer.Serialize(document.CanvasEdits) ||
             System.Text.Json.JsonSerializer.Serialize(_structuredScore?.RenderStyle)!=System.Text.Json.JsonSerializer.Serialize(document.RenderStyle) ||
             _structuredScore?.Notation != document.Notation || _structuredScore?.TextColor != document.TextColor ||
             _structuredScore?.PageLinesManual != document.PageLinesManual || _structuredScore?.CombinedPageLinesManual != document.CombinedPageLinesManual ||
@@ -969,7 +1024,7 @@ namespace ImageColorChanger.UI
 
         private async Task<bool> ApplyStructuredScoreAsync(StructuredScoreDocument document)
         {
-            if (_structuredScoreAnchor == null || !StructuredScoreBar.IsEnabled || !CanChangeStructuredScore()) return false;
+            if (_structuredScoreAnchor == null || (!StructuredScoreBar.IsEnabled && !_scoreCanvasSaving) || !CanChangeStructuredScore()) return false;
             if (_currentImageId > 0 && (_structuredScore.Notation != document.Notation ||
                 System.Text.Json.JsonSerializer.Serialize(_structuredScore.RenderStyle) != System.Text.Json.JsonSerializer.Serialize(document.RenderStyle)) &&
                 DatabaseManagerService.GetDbContext().Keyframes.Any(k => k.ImageId == _currentImageId))
@@ -1046,7 +1101,7 @@ namespace ImageColorChanger.UI
             var document = CloneStructuredScore(_structuredScore); document.Layout = (StructuredScoreLayout)int.Parse((string)button.Tag); document.Page = 0;
             if (document.Layout == _structuredScore.Layout)
             {
-                if (_structuredShowingImage) ShowStructuredScorePage(_structuredCurrentView, _structuredScore.Page, sourceChanged: true);
+                if (_structuredShowingImage) await RestoreStructuredScoreCodeAsync();
                 else if (_structuredImageLoading) { CancelStructuredScoreImageRequest(); ++_structuredSwitchVersion; UpdateStructuredScoreActions(); }
                 return;
             }
@@ -1171,6 +1226,7 @@ namespace ImageColorChanger.UI
         private static StructuredScoreDocument CloneStructuredScore(StructuredScoreDocument source) => new()
         {
             Id = source.Id, Title = source.Title, Notation = source.Notation, ShigebenId = source.ShigebenId,
+            CanvasEdits = source.CanvasEdits?.Clone(),
             NotationType = source.NotationType, Layout = source.Layout, Page = source.Page,
             ManualPaginationProfiles = source.ManualPaginationProfiles,
             RenderStyle=source.RenderStyle?.Clone(), OriginPath=source.OriginPath, ExpectedNotation=source.ExpectedNotation, ExtensionData=source.ExtensionData==null?null:new(source.ExtensionData), PageLinesGeometryKey=source.PageLinesGeometryKey, CombinedPageLinesGeometryKey=source.CombinedPageLinesGeometryKey,

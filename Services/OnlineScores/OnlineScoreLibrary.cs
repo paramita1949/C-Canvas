@@ -41,24 +41,26 @@ namespace ImageColorChanger.Services.OnlineScores
         /// <summary>只用外部身份识别本地谱，不用歌名猜同一首；数据库快照在UI线程取得，文件检查在后台完成。</summary>
         public Task<Dictionary<int, string>> GetLocalScorePathsAsync(IEnumerable<int> ids, CancellationToken ct)
         {
-            ct.ThrowIfCancellationRequested(); var wanted = ids.ToHashSet();
+            if (ct.IsCancellationRequested) return Task.FromCanceled<Dictionary<int, string>>(ct);
+            var wanted = ids.ToHashSet();
             var media = _db.GetDbContext().MediaFiles.AsNoTracking().Where(m => m.FileTypeString == "image")
                 .Select(m => new { m.Id, m.Path }).ToArray();
             var registered = media.ToDictionary(m => m.Id, m => m.Path);
             var sources = ReadSourceFiles();
-            return Task.Run(() =>
+            Dictionary<int, string> Scan()
             {
                 var paths = new HashSet<string>(media.Select(m => m.Path), StringComparer.OrdinalIgnoreCase);
                 foreach (string directory in _cacheDirectories)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    if (Directory.Exists(directory)) foreach (string file in Directory.EnumerateFiles(directory)) paths.Add(file);
+                    if (ct.IsCancellationRequested) return null;
+                    if (Directory.Exists(directory)) foreach (string file in Directory.EnumerateFiles(directory))
+                    { if (ct.IsCancellationRequested) return null; paths.Add(file); }
                 }
                 var result = new Dictionary<int, string>();
                 // Structure identity survives title-only filenames, moves and renames, including imported local folders.
                 foreach (string path in paths.OrderBy(p => StructuredScoreDocument.IsScoreFile(p) ? 0 : 1))
                 {
-                    ct.ThrowIfCancellationRequested();
+                    if (ct.IsCancellationRequested) return null;
                     if (!StructuredScoreDocument.IsScoreFile(path) && !string.Equals(System.IO.Path.GetExtension(path), ".png", StringComparison.OrdinalIgnoreCase)) continue;
                     int? id = ReadLocalIdentity(path);
                     if (id is > 0 && wanted.Contains(id.Value)) result.TryAdd(id.Value, path);
@@ -66,7 +68,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 // Ordinary images have no code chunk: persist external-id mapping separately, not as a filename prefix.
                 foreach (var item in sources.Where(p => wanted.Contains(p.Key)))
                 {
-                    ct.ThrowIfCancellationRequested();
+                    if (ct.IsCancellationRequested) return null;
                     string path = item.Value.MediaId.HasValue && registered.TryGetValue(item.Value.MediaId.Value, out string moved) ? moved : item.Value.Path;
                     if (result.ContainsKey(item.Key) || string.IsNullOrEmpty(path) || !File.Exists(path)) continue;
                     try
@@ -79,14 +81,28 @@ namespace ImageColorChanger.Services.OnlineScores
                 // Compatibility for historical raster downloads; never infer identity from a title alone.
                 foreach (string path in paths)
                 {
-                    ct.ThrowIfCancellationRequested();
+                    if (ct.IsCancellationRequested) return null;
                     var match = Regex.Match(System.IO.Path.GetFileName(path), @"^(\d+) - ");
                     if (!match.Success || !int.TryParse(match.Groups[1].Value, out int id) || !wanted.Contains(id) || result.ContainsKey(id)) continue;
                     if (_cacheDirectories.Contains(System.IO.Path.GetDirectoryName(path), StringComparer.OrdinalIgnoreCase) &&
                         !StructuredScoreDocument.IsScoreFile(path) && ReadLocalIdentity(path) == null && IsValidImage(path)) result.Add(id, path);
                 }
                 return result;
-            }, ct);
+            }
+            // Replacing a search is normal cancellation, not a worker fault. Never publish a partial scan.
+            // Do not token-cancel Task.Run: the worker must always complete the observed task below.
+            var completion = new TaskCompletionSource<Dictionary<int, string>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var result = Scan();
+                    if (ct.IsCancellationRequested) completion.TrySetCanceled(ct);
+                    else completion.TrySetResult(result);
+                }
+                catch (Exception ex) { completion.TrySetException(ex); }
+            });
+            return completion.Task;
         }
 
         private static int? ReadLocalIdentity(string path)
@@ -186,6 +202,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 ct.ThrowIfCancellationRequested();
                 Directory.CreateDirectory(DirectoryPath);
                 var local = await GetLocalScorePathsAsync(new[] { result.Id }, ct);
+                ct.ThrowIfCancellationRequested();
                 if (local.TryGetValue(result.Id, out string existing) &&
                     (result.HasStructuredNotation != true || StructuredScoreDocument.ReadFromFile(existing) != null)) return existing;
 

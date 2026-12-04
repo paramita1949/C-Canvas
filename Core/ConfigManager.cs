@@ -243,6 +243,50 @@ namespace ImageColorChanger.Core
             }
         }
 
+        public const string DefaultStructuredScoreTextColor = "#FFFF00";
+        public event Action StructuredScoreRenderChordsChanged;
+        /// <summary>全局和弦开关；旧配置缺字段时关闭，写盘成功后才通知所有渲染入口。</summary>
+        public bool StructuredScoreRenderChords
+        {
+            get => _config.StructuredScoreRenderChords;
+            set
+            {
+                if (_config.StructuredScoreRenderChords == value) return;
+                bool previous = _config.StructuredScoreRenderChords;
+                _config.StructuredScoreRenderChords = value;
+                try { SaveScoreRenderConfig(); }
+                catch { _config.StructuredScoreRenderChords = previous; throw; }
+                StructuredScoreRenderChordsChanged?.Invoke();
+            }
+        }
+        public event Action StructuredScoreTextColorChanged;
+        public string StructuredScoreTextColor
+        {
+            get
+            {
+                try
+                {
+                    Services.OnlineScores.StructuredScoreDocument.ParseTextColor(_config.StructuredScoreTextColor);
+                    return _config.StructuredScoreTextColor.ToUpperInvariant();
+                }
+                catch (Services.OnlineScores.ScoreIntegrationException)
+                {
+                    return DefaultStructuredScoreTextColor;
+                }
+            }
+            set
+            {
+                Services.OnlineScores.StructuredScoreDocument.ParseTextColor(value);
+                string normalized = value.ToUpperInvariant();
+                if (_config.StructuredScoreTextColor == normalized) return;
+                string previous = _config.StructuredScoreTextColor;
+                _config.StructuredScoreTextColor = normalized;
+                try { SaveScoreRenderConfig(); }
+                catch { _config.StructuredScoreTextColor = previous; throw; }
+                StructuredScoreTextColorChanged?.Invoke();
+            }
+        }
+
         private static string StructuredScoreFolderKey(string scorePath)
         {
             if (string.IsNullOrWhiteSpace(scorePath)) return null;
@@ -1556,6 +1600,12 @@ namespace ImageColorChanger.Core
         /// </summary>
         // 仅保留旧配置字段以兼容往返保存；应用不再使用自动变色开关。
         public bool StructuredScoreAutoColorEffect { get; set; } = true;
+
+        /// <summary>全局码谱字色；缺少此字段的旧配置默认使用纯黄。</summary>
+        public string StructuredScoreTextColor { get; set; } = ConfigManager.DefaultStructuredScoreTextColor;
+
+        /// <summary>全局和弦显示，首次初始化及旧配置缺字段均默认关闭。</summary>
+        public bool StructuredScoreRenderChords { get; set; } = false;
 
         public byte TargetColorR { get; set; } = 218;
 

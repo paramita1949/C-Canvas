@@ -16,6 +16,7 @@ namespace ImageColorChanger.UI
         {
             // 窗口的隧道路由早于编辑框；IME 候选键不能先被全局导航/快捷键吞掉。
             if (e.Key == Key.ImeProcessed || IsLyricsImeCompositionActive()) return;
+            if (_scoreCanvas != null) { _scoreCanvas.HandleKey(e); return; }
             if (TryHandleLyricsImageShortcut(e))
             {
                 e.Handled = true;

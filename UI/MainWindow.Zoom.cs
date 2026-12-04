@@ -12,6 +12,7 @@ namespace ImageColorChanger.UI
 
         private void ImageScrollViewer_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
         {
+            if (_scoreCanvas?.TryHandleWheel(e) == true) return;
             if (ImageDisplay.Source == null) return;
 
             // Ctrl+滚轮 = 缩放

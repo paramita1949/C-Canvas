@@ -396,8 +396,7 @@ namespace ImageColorChanger.Core
                 string rasterPath = path;
                 if (structured != null)
                 {
-                    var text = structured.TextColor != null ? StructuredScoreDocument.ParseTextColor(structured.TextColor)
-                        : GetTargetColor();
+                    var text = StructuredScoreDocument.ParseTextColor(ConfigManager.Instance.StructuredScoreTextColor);
                     var background = StructuredScoreDocument.TextBackground(text);
                     var pages = structured.RenderWithColors(text, background, System.Threading.CancellationToken.None);
                     rasterPath = pages[Math.Min(structured.Page, pages.Count - 1)];

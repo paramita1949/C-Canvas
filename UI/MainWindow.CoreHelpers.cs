@@ -69,6 +69,7 @@ namespace ImageColorChanger.UI
         /// </summary>
         private void ImageArea_PreviewMouseDown(object sender, MouseButtonEventArgs e)
         {
+            if (_scoreCanvas != null) return;
             Focus();
         }
     }

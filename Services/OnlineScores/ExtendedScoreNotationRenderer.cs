@@ -112,7 +112,7 @@ namespace ImageColorChanger.Services.OnlineScores
         private sealed record Arc(Note Start, Note End, int Depth, int Tuplet);
         private sealed record Ending(Note Start, Note End, string Label, bool Closed, int Height);
         private sealed class Score { public List<Section> Sections = new(); public List<Arc> Arcs = new(); public List<Ending> Endings = new(); public List<string> Diagnostics = new(); }
-        private sealed class Line { public Voice Voice; public Section Section; public List<Note> Notes; public float Baseline, Bottom, ExtraBelow, LabelRight, ArcClearance, NoteScale = 1; public int From, To; public TemporarySegment Segment; }
+        private sealed class Line { public Voice Voice; public Section Section; public List<Note> Notes; public float Baseline, Bottom, ExtraBelow, LabelRight, ArcClearance, EndingLabelClearance, NoteScale = 1; public int From, To; public TemporarySegment Segment; }
         private sealed class PositionedText
         {
             public string Tag, Text, SourceTag, SourceText; public float Y, XOffset, FontSize;
@@ -144,6 +144,10 @@ namespace ImageColorChanger.Services.OnlineScores
                 return latestAnalysis = new Analysis { Source = source, Template = score, VerseNumbers = VerseNumbers(score), CanCombine = CanCombineScore(score) };
             }
         }
+        internal static bool HasEndings(string source) => GetAnalysis(source, CancellationToken.None).Template.Endings.Count > 0;
+        internal static bool HasLowDots(string source) => GetAnalysis(source, CancellationToken.None).Template.Sections
+            .SelectMany(s => s.Blocks.OfType<SystemRow>()).SelectMany(s => s.Voices.Concat(s.Segments.Select(t => t.Voice)))
+            .Any(v => !v.Hidden && v.Notes.Any(n => !n.Invisible && n.Octave < 0));
         private static Score CopyScore(Score template, CancellationToken ct)
         {
             var notes = new Dictionary<Note, Note>();
@@ -526,7 +530,9 @@ namespace ImageColorChanger.Services.OnlineScores
             public List<(float Left, float Right)> BandInkBounds = new();
             public float? BodyCenter, BodyLeft, BodyRight;
             public int Height;
-            public void Dispose() => Picture?.Dispose();
+            internal List<ScoreCanvasRecording> Elements;
+            internal string CanvasPrefix;
+            public void Dispose() { Picture?.Dispose(); if (Elements != null) foreach (var element in Elements) element.Dispose(); }
         }
         public static bool CanCombine(string source, CancellationToken ct)
             => GetAnalysis(source, ct).CanCombine;
@@ -610,7 +616,12 @@ namespace ImageColorChanger.Services.OnlineScores
             if (encoded == null) throw Error(1, "渲染文件失败");
             using var file = new FileStream(path, FileMode.CreateNew); encoded.SaveTo(file);
         }
-        internal static RecordedScore Record(string source, int? verseIndex, CancellationToken ct, bool compact = true, SKColor? textColor = null, bool measureOnly = false, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null)
+        internal static RecordedScore Record(string source, int? verseIndex, CancellationToken ct, bool compact = true, SKColor? textColor = null, bool measureOnly = false, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool captureElements = false)
+            => RecordCore(source, verseIndex, ct, compact, textColor, measureOnly, renderChords, renderStyle, captureElements);
+
+        // Legacy manual profiles use this same renderer and pagination, with only the original ending
+        // placement retained until saved into a portable snapshot. Automatic scores never select it.
+        internal static RecordedScore RecordCore(string source, int? verseIndex, CancellationToken ct, bool compact = true, SKColor? textColor = null, bool measureOnly = false, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool captureElements = false, bool legacyEndingLayout = false, bool legacyLowDotLayout = false)
         {
             renderStyle = StructuredScoreRenderStyle.ForCurrentEngine(renderStyle); renderStyle?.Validate();
             var config = compact ? renderStyle?.Snapshot.ForLogicalCanvas() : null;
@@ -721,7 +732,7 @@ namespace ImageColorChanger.Services.OnlineScores
             var verseLabels = new List<RecordedScore.VerseLabel>();
             using var paint = new SKPaint { Color = textColor ?? SKColors.Black, IsAntialias = true };
             using var stroke = new SKPaint { Color = textColor ?? SKColors.Black, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 2.4f };
-            var layout = PositionCore(score, words, ct, compact, metrics, config, numbers, titleFace);
+            var layout = PositionCore(score, words, ct, compact, metrics, config, numbers, titleFace, legacyEndingLayout, legacyLowDotLayout);
             if (config?.UniformNoteSpacing == true)
             {
                 ConstrainBandInkToMargins(layout, config, metrics, numbers, ct);
@@ -729,16 +740,32 @@ namespace ImageColorChanger.Services.OnlineScores
             }
             // 分页分析仅需要完整谱行边界；复用相同量字/排版，不绘制不会显示的音符和歌词。
             if (measureOnly) return CompleteRecording(layout, null, verseLabels, ct, lyricRole);
+            var elements = captureElements ? new List<ScoreCanvasRecording>() : null;
             using var recorder = new SKPictureRecorder();
             var canvas = recorder.BeginRecording(new SKRect(0, 0, Width, layout.Height));
+            void CaptureText(string text, float x, float y, SKFont font, int align)
+            {
+                float width = font.MeasureText(text, out var bounds);
+                float start = x - (align == 0 ? width / 2 : align > 0 ? width : 0);
+                bounds.Offset(start, y); bounds.Inflate(3, 3);
+                ScoreCanvasRecording.Split(canvas, elements, "text", text, bounds, y, (target, parts) => CanvasText(target, parts, text, x, y, font, paint, align, y, "text"));
+            }
+            void CaptureSignature(Section section, float y, SKFont font, float? x = null)
+            {
+                float left = x ?? section.LeftMargin;
+                ScoreCanvasRecording.Draw(canvas, elements, "signature", "调拍号", new SKRect(left - 4, y - font.Size * 1.3f, left + font.Size * 8, y + font.Size * .5f), y,
+                    target => DrawSignature(target, section, y, font, paint, stroke, x));
+            }
+            try
+            {
             foreach (var item in layout.Texts)
             {
                 ct.ThrowIfCancellationRequested();
                 if (item.X.HasValue)
                 {
                     using var headerFont = new SKFont(item.UseTitleFont ? titleFace : face, item.FontSize);
-                    if (item.Signature != null) DrawSignature(canvas, item.Signature, item.Y, headerFont, paint, stroke, item.X.Value);
-                    else Text(canvas, item.Text, item.X.Value, item.Y, headerFont, paint, item.Alignment);
+                    if (item.Signature != null) CaptureSignature(item.Signature, item.Y, headerFont, item.X.Value);
+                    else CaptureText(item.Text, item.X.Value, item.Y, headerFont, item.Alignment);
                     continue;
                 }
                 using var font = new SKFont(compact && item.Tag == "T" ? titleFace : face,
@@ -749,12 +776,12 @@ namespace ImageColorChanger.Services.OnlineScores
                     string sizeTag = item.Signature != null ? "pd" : item.Tag is "XL" or "XR" ? "x" : item.Tag.ToLowerInvariant();
                     font.Size *= item.Owner.Ratio(sizeTag, item.Tag is "T" or "XL" or "XR" ? 1.5f : item.Tag is "Z" or "BL" or "BC" or "BR" ? .8f : 1);
                 }
-                if (item.Signature != null) { DrawSignature(canvas, item.Signature, item.Y, font, paint, stroke); continue; }
+                if (item.Signature != null) { CaptureSignature(item.Signature, item.Y, font); continue; }
                 float x = item.Tag is "T" or "T2" or "Z" or "BC" ? Width / 2f : item.Tag.EndsWith('R') ? Width - (item.Owner?.RightMargin ?? (compact ? Left : Right)) : item.Owner?.LeftMargin ?? Left;
                 if (item.Owner != null && item.Owner.TextOffsets.TryGetValue(item.Tag + "|" + item.Text, out float offset)) x += (item.Tag.EndsWith('R') ? -1 : 1) * offset * font.Size;
                 if(item.Tag=="T"&&config?.TitleAlignment is "Left" or "Right")
-                {float titleX=config.TitleAlignment=="Left"?item.Owner.LeftMargin:Width-item.Owner.RightMargin;Text(canvas,item.Text,titleX,item.Y,font,paint,config.TitleAlignment=="Left"?-1:1);continue;}
-                Text(canvas, item.Text, x + item.XOffset, item.Y, font, paint, item.Tag is "T" or "T2" or "Z" or "BC" ? 0 : item.Tag.EndsWith('R') ? 1 : -1);
+                {float titleX=config.TitleAlignment=="Left"?item.Owner.LeftMargin:Width-item.Owner.RightMargin;CaptureText(item.Text,titleX,item.Y,font,config.TitleAlignment=="Left"?-1:1);continue;}
+                CaptureText(item.Text, x + item.XOffset, item.Y, font, item.Tag is "T" or "T2" or "Z" or "BC" ? 0 : item.Tag.EndsWith('R') ? 1 : -1);
             }
             foreach (var row in layout.Lines)
             {
@@ -766,23 +793,32 @@ namespace ImageColorChanger.Services.OnlineScores
                 int rowBeamDepth = row.Notes.Max(n => n.Beams);
                 foreach (var n in row.Notes)
                 {
+                    float em = numbers.Size * noteFactor * (n.Accompaniment ? .8f : 1);
+                    var noteBounds = new SKRect(n.X - em * (n.Accidental.Length > 0 ? 1.1f : .65f), n.Y - em * (1.35f + Math.Max(0, n.Octave) * .24f),
+                        n.X + em * (.65f + n.Dots * .24f), n.Y + em * (.55f + Math.Max(0, -n.Octave) * .24f));
+                    if (!n.Invisible && n.Symbol != "|/") ScoreCanvasRecording.Split(canvas, elements, n.Bar ? "bar" : "note", n.Symbol, noteBounds, row.Baseline, (target, parts) =>
+                    {
                     if (noteFactor != 1 || n.Accompaniment)
                     {
-                        canvas.Save(); canvas.Translate(n.X, n.Y); canvas.Scale(noteFactor * (n.Accompaniment ? .8f : 1)); canvas.Translate(-n.X, -n.Y);
-                        DrawNote(canvas, n, numbers, words, paint, stroke, config?.CompactNoteLayout == true, rowBeamDepth); canvas.Restore();
+                        target.Save(); target.Translate(n.X, n.Y); target.Scale(noteFactor * (n.Accompaniment ? .8f : 1)); target.Translate(-n.X, -n.Y);
+                        DrawNote(target, n, numbers, words, paint, stroke, config?.CompactNoteLayout == true, rowBeamDepth, parts, legacyLowDotLayout); target.Restore();
                     }
-                    else DrawNote(canvas, n, numbers, words, paint, stroke, config?.CompactNoteLayout == true, rowBeamDepth);
-                    DrawAnnotations(canvas, n, row.Section, annotations, paint, stroke);
+                    else DrawNote(target, n, numbers, words, paint, stroke, config?.CompactNoteLayout == true, rowBeamDepth, parts, legacyLowDotLayout);
+                    });
+                    if (n.Marks.Any(m => m is not ("zkh" or "ykh")) || AnnotationTexts(n, row.Section).Any() || n.Repeat.Length > 0 || n.Grace.Count > 0 || n.Dynamics.Length > 0)
+                    ScoreCanvasRecording.Split(canvas, elements, "annotation", "音符注释", new SKRect(n.X - AnnotationWidth(row.Section) / 2, n.Y - Math.Max(100, TopSpace(new List<Note> { n }, row.Section)), n.X + AnnotationWidth(row.Section) / 2, n.Y + (n.Repeat.Length > 0 ? 85 : -em)), row.Baseline,
+                        (target, parts) => DrawAnnotations(target, n, row.Section, annotations, paint, stroke, parts, row.Baseline));
                     if (n.FloatingChorus)
                     {
-                        float em = numbers.Size * noteFactor;
                         using var cue = new SKFont(words.Typeface, em * .36f);
-                        Text(canvas, "副歌", n.X - em * .40f, n.Y - em * .57f, cue, paint, 1);
+                        CaptureText("副歌", n.X - em * .40f, n.Y - em * .57f, cue, 1);
                     }
                 }
-                Beams(canvas, row, stroke);
+                if (rowBeamDepth > 0 || row.Notes.Any(n => n.Hairpin != '\0'))
+                ScoreCanvasRecording.Draw(canvas, elements, "beams", "减时线 / 渐强弱线", new SKRect(row.Notes.Min(n => n.X) - 20, row.Notes.Any(n => n.Hairpin != '\0') ? row.Baseline - 110 : row.Baseline + 2, row.Notes.Max(n => n.X) + 20, row.Baseline + rowBeamDepth * noteFactor * 8 + 8), row.Baseline,
+                    target => Beams(target, row, stroke));
                 float baseLyricStep = (compact ? ProjectionLyricStep : 40) * row.Section.Ratio("c", 1.1f);
-                float lyricReserve = LyricReserve(row.Notes, rowBeamDepth, noteFactor, config?.CompactNoteLayout == true, row.Voice.Lyrics.Count > 0);
+                float lyricReserve = LyricReserve(row.Notes, rowBeamDepth, noteFactor, config?.CompactNoteLayout == true, row.Voice.Lyrics.Count > 0, legacyLowDotLayout);
                 float lyricY = row.Baseline + (compact ? ProjectionLyricOffset : 72) + row.ExtraBelow + lyricReserve;
                 foreach (var verse in row.Voice.Lyrics)
                 {
@@ -793,22 +829,28 @@ namespace ImageColorChanger.Services.OnlineScores
                         var cell = verse.Cells[n.LyricIndex]; if (cell.Text is "/" or "@" or "") continue;
                         var font = metrics.Font(words.Size * cell.Scale);
                         var lines = metrics.Wrap(cell, font.Size, 360); maxLines = Math.Max(maxLines, lines.Count);
+                        float cellWidth = lines.Max(l => font.MeasureText(l)) + font.Size * .7f;
+                        var lyricBounds = new SKRect(n.X - (cell.LeftAligned ? font.Size / 2 : cellWidth / 2), lyricY - font.Size * 1.15f,
+                            n.X + (cell.LeftAligned ? cellWidth : cellWidth / 2), lyricY + (lines.Count - 1) * lyricStep + font.Size * .3f);
+                        ScoreCanvasRecording.Split(canvas, elements, "lyric", cell.Text, lyricBounds, row.Baseline, (target, parts) =>
+                        {
                         for (int i = 0; i < lines.Count; i++)
-                        { float y = lyricY + i * lyricStep; if (cell.LeftAligned) Text(canvas, lines[i], n.X - font.Size / 2, y, font, paint, -1); else if (compact) DrawProjectionLyric(canvas, lines[i], n.X, y, font, paint, config?.CompactNoteLayout == true); else Text(canvas, lines[i], n.X, y, font, paint, 0); if (cell.Underline) { float start = cell.LeftAligned ? n.X - font.Size / 2 : n.X - font.MeasureText(lines[i]) / 2; canvas.DrawLine(start, y + 7, start + font.MeasureText(lines[i]), y + 7, stroke); } }
+                        { float y = lyricY + i * lyricStep; if (cell.LeftAligned) CanvasText(target, parts, lines[i], n.X - font.Size / 2, y, font, paint, -1, row.Baseline); else if (compact) DrawProjectionLyric(target, lines[i], n.X, y, font, paint, config?.CompactNoteLayout == true, parts, row.Baseline); else CanvasText(target, parts, lines[i], n.X, y, font, paint, 0, row.Baseline); if (cell.Underline) { float start = cell.LeftAligned ? n.X - font.Size / 2 : n.X - font.MeasureText(lines[i]) / 2; ScoreCanvasRecording.Draw(target, parts, "line", "歌词下划线", new(start, y + 5, start + font.MeasureText(lines[i]), y + 9), row.Baseline, child => child.DrawLine(start, y + 7, start + font.MeasureText(lines[i]), y + 7, stroke)); } }
                         if (cell.HoldCells > 0)
-                        { var end = row.Notes.LastOrDefault(e => e.LyricIndex >= n.LyricIndex && e.LyricIndex <= n.LyricIndex + cell.HoldCells) ?? n; canvas.DrawLine(n.X + font.MeasureText(lines[^1]) / 2 + 5, lyricY + 7, end.X + 12, lyricY + 7, stroke); }
-                        if (cell.Head.Length > 0) DrawLyricHead(canvas, cell, lines[0], n.X, lyricY, font, paint, metrics, config?.CompactNoteLayout == true);
+                        { var end = row.Notes.LastOrDefault(e => e.LyricIndex >= n.LyricIndex && e.LyricIndex <= n.LyricIndex + cell.HoldCells) ?? n; float start=n.X+font.MeasureText(lines[^1])/2+5; ScoreCanvasRecording.Draw(target, parts, "line", "歌词延长线", new(start,lyricY+5,end.X+12,lyricY+9), row.Baseline, child=>child.DrawLine(start,lyricY+7,end.X+12,lyricY+7,stroke)); }
+                        if (cell.Head.Length > 0) DrawLyricHead(target, cell, lines[0], n.X, lyricY, font, paint, metrics, config?.CompactNoteLayout == true, parts, row.Baseline);
+                        });
                     }
                     if (compact)
                         verseLabels.Add(new(layout.Bands.FindIndex(b => row.Baseline >= b.Top && row.Baseline < b.Bottom), verse.Label, lyricY, verse.LabelGap, words.Size, row.LabelRight));
-                    else Text(canvas, verse.Label, 22, lyricY, words, paint, -1);
+                    else CaptureText(verse.Label, 22, lyricY, words, -1);
                     lyricY += maxLines * lyricStep + (compact ? 0 : 8);
                 }
                 if (row.Segment != null && row.Segment.Bracket != '\0')
                 {
                     float y1 = row.Baseline - 42 * noteFactor, y2 = row.Baseline + 18 * noteFactor;
                     foreach (float x in row.Segment.Bracket == '<' ? new[] { row.Notes[0].X - 30 } : row.Segment.Bracket == '>' ? new[] { row.Notes[^1].X + 30 } : new[] { row.Notes[0].X - 30, row.Notes[^1].X + 30 })
-                    { using var bracket = new SKPath(); bracket.MoveTo(x + 10, y1); bracket.CubicTo(x - 12, y1, x + 10, (y1 + y2) / 2, x - 10, (y1 + y2) / 2); bracket.CubicTo(x + 10, (y1 + y2) / 2, x - 12, y2, x + 10, y2); canvas.DrawPath(bracket, stroke); }
+                    { using var bracket = new SKPath(); bracket.MoveTo(x + 10, y1); bracket.CubicTo(x - 12, y1, x + 10, (y1 + y2) / 2, x - 10, (y1 + y2) / 2); bracket.CubicTo(x + 10, (y1 + y2) / 2, x - 12, y2, x + 10, y2); ScoreCanvasRecording.Draw(canvas, elements, "bracket", "临时声部括号", new SKRect(x - 15, y1, x + 15, y2), row.Baseline, target => target.DrawPath(bracket, stroke)); }
                 }
             }
             foreach (var arc in score.Arcs)
@@ -821,9 +863,12 @@ namespace ImageColorChanger.Services.OnlineScores
                         x2 = row.Notes.Contains(arc.End) ? arc.End.X : config?.UniformNoteSpacing == true ? row.Notes[^1].X : Width - Right;
                     float clearance = row.ArcClearance > 0 ? row.ArcClearance : TopSpace(row.Notes, row.Section);
                     float y = row.Baseline - clearance - 8 - arc.Depth * 17;
-                    using var curve = new SKPath(); curve.MoveTo(x1, y); curve.CubicTo(x1 + (x2 - x1) / 3, y - 25, x2 - (x2 - x1) / 3, y - 25, x2, y); canvas.DrawPath(curve, stroke);
+                    ScoreCanvasRecording.Draw(canvas, elements, "arc", "连音线 / 连音组", new SKRect(x1 - 4, y - 65, x2 + 4, y + 4), row.Baseline, target =>
+                    {
+                    using var curve = new SKPath(); curve.MoveTo(x1, y); curve.CubicTo(x1 + (x2 - x1) / 3, y - 25, x2 - (x2 - x1) / 3, y - 25, x2, y); target.DrawPath(curve, stroke);
                     if (arc.Tuplet > 0 && row.Notes.Contains(arc.Start))
-                    { int count = arc.Tuplet == 1 ? lines.SelectMany(l => l.Notes).Count(n => !n.Bar && !n.Invisible && n.Symbol != "-" && n.RowIndex >= arc.Start.RowIndex && n.RowIndex <= arc.End.RowIndex && (n.RowIndex != arc.Start.RowIndex || n.X >= arc.Start.X) && (n.RowIndex != arc.End.RowIndex || n.X <= arc.End.X)) : arc.Tuplet; Text(canvas, count.ToString(), (x1 + x2) / 2, y - 29, annotations, paint, 0); }
+                    { int count = arc.Tuplet == 1 ? lines.SelectMany(l => l.Notes).Count(n => !n.Bar && !n.Invisible && n.Symbol != "-" && n.RowIndex >= arc.Start.RowIndex && n.RowIndex <= arc.End.RowIndex && (n.RowIndex != arc.Start.RowIndex || n.X >= arc.Start.X) && (n.RowIndex != arc.End.RowIndex || n.X <= arc.End.X)) : arc.Tuplet; Text(target, count.ToString(), (x1 + x2) / 2, y - 29, annotations, paint, 0); }
+                    });
                 }
             }
             foreach (var end in score.Endings)
@@ -833,9 +878,20 @@ namespace ImageColorChanger.Services.OnlineScores
                 {
                     words.Size = (compact ? ProjectionBodySize : LyricSize) * row.Section.Ratio("c", 1.1f);
                     float x1 = row.Notes.Contains(end.Start) ? end.Start.X : config?.UniformNoteSpacing == true ? row.Notes[0].X : Left,
-                        x2 = end.End != null && row.Notes.Contains(end.End) ? end.End.X : config?.UniformNoteSpacing == true ? row.Notes[^1].X : Width - Right, y = row.Baseline - TopSpace(row.Notes, row.Section) - 65 - end.Height * 12;
-                    canvas.DrawLine(x1, y, x2, y, stroke); if (row.Notes.Contains(end.Start)) { canvas.DrawLine(x1, y, x1, y + 24, stroke); Text(canvas, end.Label, x1 + 10, y + 33, words, paint, -1); }
-                    if (end.Closed && end.End != null && row.Notes.Contains(end.End)) canvas.DrawLine(x2, y, x2, y + 24, stroke);
+                        x2 = end.End != null && row.Notes.Contains(end.End) ? end.End.X : config?.UniformNoteSpacing == true ? row.Notes[^1].X : Width - Right,
+                        y = row.Baseline - TopSpace(row.Notes, row.Section) - Math.Max(65 + end.Height * 12, row.EndingLabelClearance);
+                    var label = MeasureEndingLabel(end.Label, words);
+                    ScoreCanvasRecording.Split(canvas, elements, "ending", "反复框 " + end.Label, new SKRect(x1 - 4, y - 4, x2 + 4, y + (legacyEndingLayout ? 45 : Math.Max(45, label.Bottom + 4))), row.Baseline, (target, parts) =>
+                    {
+                    ScoreCanvasRecording.Draw(target, parts, "line", "反复框横线", new(x1 - 3, y - 3, x2 + 3, y + 3), row.Baseline, child => child.DrawLine(x1, y, x2, y, stroke), inheritTransform: true);
+                    if (row.Notes.Contains(end.Start))
+                    {
+                        ScoreCanvasRecording.Draw(target, parts, "line", "反复框左竖线", new(x1 - 3, y - 3, x1 + 3, y + 27), row.Baseline, child => child.DrawLine(x1, y, x1, y + 24, stroke), inheritTransform: true);
+                        CanvasText(target, parts, end.Label, x1 + 10, y + (legacyEndingLayout ? 33 : label.Baseline), words, paint, -1, row.Baseline, "text");
+                    }
+                    if (end.Closed && end.End != null && row.Notes.Contains(end.End))
+                        ScoreCanvasRecording.Draw(target, parts, "line", "反复框右竖线", new(x2 - 3, y - 3, x2 + 3, y + 27), row.Baseline, child => child.DrawLine(x2, y, x2, y + 24, stroke), inheritTransform: true);
+                    });
                 }
             }
             // 每个真正的多声部系统只绘一次括号；各声部已按相同小节时间坐标定位。
@@ -850,9 +906,14 @@ namespace ImageColorChanger.Services.OnlineScores
                             x = Math.Min(x, row.LabelRight - words.MeasureText(verse.Label) - verse.LabelGap * words.Size - 14);
                     }
                     x = Math.Max(8, x);
-                    canvas.DrawLine(x, first.Baseline - 40, x, last.Baseline + 18, stroke); canvas.DrawLine(x, first.Baseline - 40, x + 13, first.Baseline - 40, stroke); canvas.DrawLine(x, last.Baseline + 18, x + 13, last.Baseline + 18, stroke);
+                    ScoreCanvasRecording.Draw(canvas, elements, "bracket", "多声部括号", new SKRect(x - 4, first.Baseline - 44, x + 17, last.Baseline + 22), first.Baseline, target =>
+                    { target.DrawLine(x, first.Baseline - 40, x, last.Baseline + 18, stroke); target.DrawLine(x, first.Baseline - 40, x + 13, first.Baseline - 40, stroke); target.DrawLine(x, last.Baseline + 18, x + 13, last.Baseline + 18, stroke); });
                 }
-            return CompleteRecording(layout, recorder.EndRecording(), verseLabels, ct, lyricRole);
+            var result = CompleteRecording(layout, recorder.EndRecording(), verseLabels, ct, lyricRole);
+            result.Elements = elements; result.CanvasPrefix = "v" + (verseIndex?.ToString(CultureInfo.InvariantCulture) ?? "combined") + ":";
+            return result;
+            }
+            catch { if (elements != null) foreach (var element in elements) element.Dispose(); throw; }
         }
 
         private static RecordedScore CompleteRecording(Layout layout, SKPicture picture, List<RecordedScore.VerseLabel> verseLabels, CancellationToken ct, StructuredScoreFontRole labelFontRole = null)
@@ -1050,9 +1111,11 @@ namespace ImageColorChanger.Services.OnlineScores
             float start = cell.LeftAligned ? size / 2 : metrics.Measure(LyricCore(firstLine), size) / 2;
             return -start - 2 - cell.HeadGap * size;
         }
-        private static void DrawLyricHead(SKCanvas canvas, Cell cell, string firstLine, float x, float y, SKFont font, SKPaint ink, TextMetrics metrics, bool compact)
+        private static void DrawLyricHead(SKCanvas canvas, Cell cell, string firstLine, float x, float y, SKFont font, SKPaint ink, TextMetrics metrics, bool compact, List<ScoreCanvasRecording> parts=null,float anchor=0)
         {
             using var head = new SKFont(font.Typeface, font.Size * LyricHeadScale(cell, compact));
+            void DrawHead(string value,float hx,float hy,int align)
+            {float width=head.MeasureText(value,out var b);b.Offset(hx-(align==1?width:align==0?width/2:0),hy);b.Inflate(2,2);ScoreCanvasRecording.Split(canvas,parts,"label",value,b,anchor,(child, children)=>CanvasText(child,children,value,hx,hy,head,ink,align,anchor,"label"),inheritTransform:true);}
             if (compact && OpeningLyricPunctuation(cell.Head))
             {
                 string text = LyricHeadText(cell, true), core = LyricCore(firstLine);
@@ -1063,10 +1126,10 @@ namespace ImageColorChanger.Services.OnlineScores
                 float right = coreLeft - LyricOpeningPunctuationGap(cell, font.Size) - cell.HeadGap * font.Size;
                 float widthScale = LyricHeadWidthScale(cell, true);
                 canvas.Save(); canvas.Translate(right - headBounds.Right * widthScale, y); canvas.Scale(widthScale, 1);
-                Text(canvas, text, 0, 0, head, ink, -1); canvas.Restore();
+                DrawHead(text, 0, 0, -1); canvas.Restore();
                 return;
             }
-            Text(canvas, LyricHeadText(cell, compact), x + LyricHeadRight(cell, firstLine, font.Size, metrics, compact), y - (compact && OpeningLyricPunctuation(cell.Head) ? 0 : 3), head, ink, 1);
+            DrawHead(LyricHeadText(cell, compact), x + LyricHeadRight(cell, firstLine, font.Size, metrics, compact), y - (compact && OpeningLyricPunctuation(cell.Head) ? 0 : 3), 1);
         }
         private static float LyricPunctuationScale(string punctuation, bool compact) => compact ? .95f : 1;
         private static float LyricPunctuationWidthScale(bool compact) => compact ? .28f : 1;
@@ -1116,12 +1179,12 @@ namespace ImageColorChanger.Services.OnlineScores
             float advance = metrics.Font(size * LyricHeadScale(cell, compact)).MeasureText(LyricHeadText(cell, compact), out var bounds);
             return Math.Max(0, -LyricHeadRight(cell, text, size, metrics, compact) + advance - bounds.Left);
         }
-        private static void DrawProjectionLyric(SKCanvas canvas, string text, float x, float y, SKFont font, SKPaint ink, bool compactPunctuation)
+        private static void DrawProjectionLyric(SKCanvas canvas, string text, float x, float y, SKFont font, SKPaint ink, bool compactPunctuation, List<ScoreCanvasRecording> parts = null, float anchorY = 0)
         {
             string core = LyricCore(text);
-            if (core.Length == 0) { Text(canvas, text, x, y, font, ink, 0); return; }
+            if (core.Length == 0) { CanvasText(canvas, parts, text, x, y, font, ink, 0, anchorY); return; }
             // 字对音符居中，尾随标点挂在字右侧，不让“哉，”的整组宽度把“哉”挤偏。
-            Text(canvas, core, x, y, font, ink, 0);
+            CanvasText(canvas, parts, core, x, y, font, ink, 0, anchorY);
             string punctuation = LyricPunctuation(text, core);
             if (punctuation.Length > 0)
             {
@@ -1137,7 +1200,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 }
                 canvas.Save(); canvas.Translate(originX, y);
                 canvas.Scale(LyricPunctuationWidthScale(compactPunctuation), 1);
-                Text(canvas, punctuation, 0, 0, punctuationFont, ink, -1); canvas.Restore();
+                CanvasText(canvas, parts, punctuation, 0, 0, punctuationFont, ink, -1, anchorY); canvas.Restore();
             }
         }
         private static List<string> WrapCell(Cell cell, SKFont font, float maxWidth, TextMetrics metrics = null)
@@ -1311,7 +1374,7 @@ namespace ImageColorChanger.Services.OnlineScores
             }
             return (left, right);
         }
-        private static Layout PositionCore(Score score, SKFont words, CancellationToken ct, bool compact, TextMetrics metrics, StructuredScoreRenderSnapshot config = null, SKFont noteFont = null,SKTypeface titleFace=null)
+        private static Layout PositionCore(Score score, SKFont words, CancellationToken ct, bool compact, TextMetrics metrics, StructuredScoreRenderSnapshot config = null, SKFont noteFont = null,SKTypeface titleFace=null, bool legacyEndingLayout = false, bool legacyLowDotLayout = false)
         {
             const float outputScale=1920f/1800f;
             float ProjectionBodySize=config?.LyricSizePx/outputScale ?? ExtendedScoreNotationRenderer.ProjectionBodySize;
@@ -1567,8 +1630,21 @@ namespace ImageColorChanger.Services.OnlineScores
                                     note.ChorusLabelClearance = labelClearance;
                             }
                             var rowEndings = compact ? score.Endings.Where(e => e.Start.Voice == voice.Id && noteOrder[e.Start] <= lastNote && (e.End == null || noteOrder[e.End] >= firstNote)).ToList() : score.Endings;
-                            if (rowEndings.Count > 0) arcSpace = Math.Max(arcSpace, 65 + rowEndings.Max(e => e.Height) * 12);
-                            y += TopSpace(notes, section) + (compact ? arcSpace + 8 : 95) + above;
+                            float endingLabelClearance = 0;
+                            if (rowEndings.Count > 0 && !legacyEndingLayout)
+                            {
+                                // The same measured glyph placement is used by rendering. Keep label ink below
+                                // the bracket and above slurs/tuplet numbers, without shrinking the selected font.
+                                using var tupletFont = new SKFont(words.Typeface, (compact ? 43.2f : LyricSize) * section.Ratio("zs"));
+                                tupletFont.MeasureText("0123456789", out var tupletBounds);
+                                float decoration = rowArcs.Select(a => 8 + a.Depth * 17 + Math.Max(22, a.Tuplet > 0 ? 29 - tupletBounds.Top : 0)).DefaultIfEmpty(0).Max();
+                                var startingEndings = rowEndings.Where(e => notes.Contains(e.Start)).ToArray();
+                                if (startingEndings.Length > 0)
+                                    endingLabelClearance = startingEndings.Max(e => MeasureEndingLabel(e.Label, words).Bottom) + decoration + 8;
+                                arcSpace = Math.Max(arcSpace, Math.Max(65 + rowEndings.Max(e => e.Height) * 12, endingLabelClearance));
+                            }
+                            else if (rowEndings.Count > 0) arcSpace = Math.Max(arcSpace, 65 + rowEndings.Max(e => e.Height) * 12);
+                            y += TopSpace(notes, section) + (compact ? arcSpace + 8 : legacyEndingLayout ? 95 : Math.Max(95, arcSpace + 8)) + above;
                             float x = origin; int rowIndex = layout.Lines.Count;
                             for (int m = from; m < to; m++)
                             { foreach (var n in notes.Where(n => n.Measure == m)) { int order = SlotOrder(n); var slot = slots[m].First(s => s.Start == n.Start && s.Order == order); n.X = x + slot.X * expand; n.Y = y; n.RowIndex = rowIndex; } x += widths[m] * expand; }
@@ -1587,7 +1663,7 @@ namespace ImageColorChanger.Services.OnlineScores
                                 }
                             }
                             int rowBeamDepth = notes.Max(n => n.Beams);
-                            float lyricReserve = LyricReserve(notes, rowBeamDepth, ProjectionNoteSize / Size * section.Ratio("q", 1.1f), config?.CompactNoteLayout == true, voice.Lyrics.Count > 0);
+                            float lyricReserve = LyricReserve(notes, rowBeamDepth, ProjectionNoteSize / Size * section.Ratio("q", 1.1f), config?.CompactNoteLayout == true, voice.Lyrics.Count > 0, legacyLowDotLayout);
                             float bottom = y + (compact ? ProjectionLyricOffset - ProjectionLyricStep + lyricDescent : 86) + lyricReserve + lyricHeight + below;
                             if (compact && config != null)
                             {
@@ -1595,11 +1671,11 @@ namespace ImageColorChanger.Services.OnlineScores
                                 // 不能用“歌词高度=0”把band底边拉回音符基线，造成分页裁掉音乐内容。
                                 float factor = ProjectionNoteSize / Size * section.Ratio("q", 1.1f);
                                 float noteBottom = notes.Max(n => n.Bar ? 20 * factor + 2 :
-                                    Math.Max(20 * factor, NoteBelowExtent(n, rowBeamDepth, config.CompactNoteLayout) * factor) + 2);
+                                    Math.Max(20 * factor, NoteBelowExtent(n, rowBeamDepth, config.CompactNoteLayout, legacyLowDotLayout) * factor) + 2);
                                 if (notes.Any(n => n.Repeat.Length > 0)) noteBottom = Math.Max(noteBottom, 68 + 43.2f * section.Ratio("zs"));
                                 bottom = Math.Max(bottom, y + noteBottom + below);
                             }
-                            layout.Lines.Add(new() { Voice = voice, Section = section, Notes = notes, Baseline = y, ArcClearance = arcClearance, Bottom = bottom, From = from, To = to, ExtraBelow = below, LabelRight = left - 7 });
+                            layout.Lines.Add(new() { Voice = voice, Section = section, Notes = notes, Baseline = y, ArcClearance = arcClearance, EndingLabelClearance = endingLabelClearance, Bottom = bottom, From = from, To = to, ExtraBelow = below, LabelRight = left - 7 });
                             float upperY = y - TopSpace(notes, section) - 35, lowerY = y + 115;
                             foreach (var segment in segments)
                             {
@@ -1837,6 +1913,28 @@ namespace ImageColorChanger.Services.OnlineScores
         }
         private static void Text(SKCanvas c, string value, float x, float y, SKFont font, SKPaint ink, int align)
         { float w = font.MeasureText(value); c.DrawText(value, x - (align == 0 ? w / 2 : align == 1 ? w : 0), y, font, ink); }
+        private static (float Baseline, float Bottom) MeasureEndingLabel(string value, SKFont font)
+        {
+            font.MeasureText(value, out var ink);
+            const float gap = 10;
+            return (gap - ink.Top, gap + ink.Height);
+        }
+        internal static void CanvasText(SKCanvas canvas, List<ScoreCanvasRecording> parts, string value, float x, float y, SKFont font, SKPaint ink, int align, float anchor, string kind = "lyric")
+        {
+            if (parts == null || value.Length == 0) { Text(canvas,value,x,y,font,ink,align); return; }
+            float advance=font.MeasureText(value,out var inkBounds), left=x-(align==0?advance/2:align==1?advance:0);
+            var starts=StringInfo.ParseCombiningCharacters(value);
+            for(int i=0;i<starts.Length;i++)
+            {
+                int end=i+1<starts.Length?starts[i+1]:value.Length;
+                float a=i==0?Math.Min(0,inkBounds.Left):font.MeasureText(value[..starts[i]]);
+                float b=i+1==starts.Length?Math.Max(advance,inkBounds.Right):font.MeasureText(value[..end]);
+                var clip=new SKRect(left+a,y+inkBounds.Top-2,left+b,y+inkBounds.Bottom+2);
+                if(clip.Width<=0||clip.Height<=0)continue;
+                // Partition the unchanged full glyph run. Kerning and punctuation geometry stay exact.
+                ScoreCanvasRecording.Draw(canvas,parts,kind,value[starts[i]..end],clip,anchor,child=>{child.ClipRect(clip,SKClipOperation.Intersect,false);Text(child,value,x,y,font,ink,align);},inheritTransform:true);
+            }
+        }
         private static int SlotOrder(Note n) => n.Bar ? n.Ordinal == 0 ? -10000 : 10000 : n.Invisible ? n.Ordinal + 1 : 0;
         private static IEnumerable<(string Text, string Tag)> AnnotationTexts(Note n, Section section)
         {
@@ -1884,7 +1982,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 return height;
             });
         }
-        private static void DrawNote(SKCanvas c, Note n, SKFont font, SKFont text, SKPaint ink, SKPaint line, bool compactLayout = false, int rowBeamDepth = -1)
+        private static void DrawNote(SKCanvas c, Note n, SKFont font, SKFont text, SKPaint ink, SKPaint line, bool compactLayout = false, int rowBeamDepth = -1, List<ScoreCanvasRecording> parts = null, bool legacyLowDotLayout = false)
         {
             if (n.Bar)
             {
@@ -1897,42 +1995,51 @@ namespace ImageColorChanger.Services.OnlineScores
                 return;
             }
             if (n.Invisible) return;
+            void Part(string kind,string label,SKRect bounds,Action<SKCanvas> draw)=>ScoreCanvasRecording.Draw(c,parts,kind,label,bounds,n.Y,draw,inheritTransform:true);
             // &zkh/&ykh是音符两侧的括弧，不是音符上方的装饰音。
             foreach (bool left in new[] { true, false })
                 if (n.Marks.Contains(left ? "zkh" : "ykh"))
                 {
                     float x = n.X + (left ? -31 : 31), sign = left ? -1 : 1;
-                    using var bracket = new SKPath(); bracket.MoveTo(x, n.Y - 45); bracket.CubicTo(x + sign * 12, n.Y - 32, x + sign * 12, n.Y + 2, x, n.Y + 12); c.DrawPath(bracket, line);
+                    using var bracket = new SKPath(); bracket.MoveTo(x, n.Y - 45); bracket.CubicTo(x + sign * 12, n.Y - 32, x + sign * 12, n.Y + 2, x, n.Y + 12); Part("bracket","音符括弧",new(x-15,n.Y-47,x+15,n.Y+14),child=>child.DrawPath(bracket,line));
                 }
-            if (n.Symbol == "-") c.DrawLine(n.X - 12, n.Y - 16, n.X + 12, n.Y - 16, line); else Text(c, n.Symbol, n.X, n.Y, font, ink, 0);
+            if (n.Symbol == "-") Part("note","延音线",new(n.X-14,n.Y-18,n.X+14,n.Y-14),child=>child.DrawLine(n.X-12,n.Y-16,n.X+12,n.Y-16,line));
+            else {float w=font.MeasureText(n.Symbol,out var b);b.Offset(n.X-w/2,n.Y);b.Inflate(3,3);Part("note",n.Symbol,b,child=>Text(child,n.Symbol,n.X,n.Y,font,ink,0));}
             if (n.Accidental.Length > 0)
             {
-                if (compactLayout)
+                Part("accidental",n.Accidental,new(n.X-font.Size,n.Y-49,n.X-5,n.Y+7),child=> { if (compactLayout)
                 {
                     // 升降号是附属符号，不占一个大字列；位置和量宽共用18.4的左边界。
-                    c.Save(); c.Translate(n.X - font.MeasureText(n.Symbol) / 2 - 10, n.Y - 20);
-                    c.Scale(.6f); Accidental(c, n.Accidental, 0, 0, ink, line); c.Restore();
+                    child.Save(); child.Translate(n.X - font.MeasureText(n.Symbol) / 2 - 10, n.Y - 20);
+                    child.Scale(.6f); Accidental(child, n.Accidental, 0, 0, ink, line); child.Restore();
                 }
-                else Accidental(c, n.Accidental, n.X - 30, n.Y - 20, ink, line);
+                else Accidental(child, n.Accidental, n.X - 30, n.Y - 20, ink, line); });
             }
-            for (int i = 0; i < n.Dots; i++) c.DrawCircle(n.X + 23 + i * 10, n.Y - 15, 3, ink);
-            float lowOctaveStart = LowDotOffset(n, rowBeamDepth, compactLayout);
-            for (int i = 0; i < Math.Abs(n.Octave); i++) c.DrawCircle(n.X, n.Octave > 0 ? n.Y - 52 - i * 10 : n.Y + lowOctaveStart + i * 10, 3, ink);
+            for (int i = 0; i < n.Dots; i++) {float x=n.X+23+i*10;Part("dot","附点",new(x-4,n.Y-19,x+4,n.Y-11),child=>child.DrawCircle(x,n.Y-15,3,ink));}
+            float lowOctaveStart = LowDotOffset(n, rowBeamDepth, compactLayout, legacyLowDotLayout);
+            for (int i = 0; i < Math.Abs(n.Octave); i++) {float y=n.Octave>0?n.Y-52-i*10:n.Y+lowOctaveStart+i*10;Part("octave",n.Octave>0?"高八度点":"低八度点",new(n.X-4,y-4,n.X+4,y+4),child=>child.DrawCircle(n.X,y,3,ink));}
         }
 
-        private static float LowDotOffset(Note note, int rowBeamDepth, bool compactLayout) =>
-            compactLayout ? (rowBeamDepth + 1) * 8 : 16 + note.Beams * 8;
-
-        private static float NoteBelowExtent(Note note, int rowBeamDepth, bool compactLayout) =>
-            note.Octave < 0 ? LowDotOffset(note, rowBeamDepth, compactLayout) + (-note.Octave - 1) * 10 + 3 : note.Beams * 8;
-
-        private static float LyricReserve(List<Note> notes, int rowBeamDepth, float factor, bool compactLayout, bool hasLyrics)
+        private static float LowDotOffset(Note note, int rowBeamDepth, bool compactLayout, bool legacyLowDotLayout = false)
         {
-            if (!compactLayout)
-                return notes.Max(n => n.Beams * 8 + Math.Max(0, -n.Octave) * 10) * Math.Max(1, factor);
-            float bottom = notes.Max(n => NoteBelowExtent(n, rowBeamDepth, true)) * Math.Max(1, factor);
+            int depth = rowBeamDepth < 0 ? note.Beams : rowBeamDepth;
+            // One baseline per rendered voice row, below its deepest duration line. Never lift a dot
+            // into a beam to match a shallower note; further octave dots keep their existing 10px levels.
+            return compactLayout ? (depth + 1) * 8 : 16 + (legacyLowDotLayout ? note.Beams : depth) * 8;
+        }
+
+        private static float NoteBelowExtent(Note note, int rowBeamDepth, bool compactLayout, bool legacyLowDotLayout = false) =>
+            note.Octave < 0 ? LowDotOffset(note, rowBeamDepth, compactLayout, legacyLowDotLayout) + (-note.Octave - 1) * 10 + 3 : note.Beams * 8;
+
+        private static float LyricReserve(List<Note> notes, int rowBeamDepth, float factor, bool compactLayout, bool hasLyrics, bool legacyLowDotLayout = false)
+        {
+            float original = notes.Max(n => n.Beams * 8 + Math.Max(0, -n.Octave) * 10) * Math.Max(1, factor);
+            bool lowDots = notes.Any(n => n.Octave < 0);
+            if (!compactLayout && (legacyLowDotLayout || !lowDots)) return original;
+            float bottom = notes.Max(n => NoteBelowExtent(n, rowBeamDepth, compactLayout, legacyLowDotLayout)) * Math.Max(1, factor);
             // 在实际点底与歌词之间预留空白；与正文测量使用同一逻辑画布坐标。
-            return hasLyrics && notes.Any(n => n.Octave < 0) ? bottom + 10 / (1920f / 1800f) : bottom;
+            float reserve = hasLyrics && lowDots ? bottom + 10 / (1920f / 1800f) : bottom;
+            return compactLayout ? reserve : Math.Max(original, reserve);
         }
         private static void Accidental(SKCanvas c, string value, float x, float y, SKPaint ink, SKPaint line)
         {
@@ -1943,22 +2050,26 @@ namespace ImageColorChanger.Services.OnlineScores
             else if (value.Contains('♮')) { c.DrawLine(x - 5, y - 23, x - 5, y + 6, line); c.DrawLine(x + 5, y - 9, x + 5, y + 22, line); c.DrawLine(x - 5, y - 7, x + 5, y - 11, line); c.DrawLine(x - 5, y + 8, x + 5, y + 4, line); }
             else { c.DrawLine(x - 6, y - 23, x - 8, y + 15, line); c.DrawLine(x + 6, y - 25, x + 4, y + 13, line); c.DrawLine(x - 13, y - 8, x + 13, y - 13, line); c.DrawLine(x - 13, y + 7, x + 13, y + 2, line); }
         }
-        private static void DrawAnnotations(SKCanvas c, Note n, Section section, SKFont font, SKPaint ink, SKPaint line)
+        private static void DrawAnnotations(SKCanvas c, Note n, Section section, SKFont font, SKPaint ink, SKPaint line, List<ScoreCanvasRecording> parts = null, float anchor = 0)
         {
             float y = n.Y - 72 - Math.Max(0, n.Octave) * 10 - n.Height * 8;
             foreach (var mark in n.Marks)
             {
                 if (mark is "zkh" or "ykh") continue;
-                if (mark == "yc") { c.DrawArc(new SKRect(n.X - 20, y - 18, n.X + 20, y + 17), 180, 180, false, line); c.DrawCircle(n.X, y + 4, 3, ink); }
-                else if (mark == "bc") c.DrawLine(n.X - 16, y, n.X + 16, y, line);
-                else if (mark == "zy") { c.DrawLine(n.X - 16, y - 8, n.X + 16, y, line); c.DrawLine(n.X - 16, y + 8, n.X + 16, y, line); }
-                else if (mark == "dy") { using var p = new SKPath(); p.MoveTo(n.X - 5, y - 10); p.LineTo(n.X + 5, y - 10); p.LineTo(n.X, y + 8); p.Close(); c.DrawPath(p, ink); }
-                else if (mark is "shy" or "xhy") c.DrawLine(n.X - 18, mark == "shy" ? y + 10 : y - 10, n.X + 18, mark == "shy" ? y - 10 : y + 10, line);
+                float halfWidth = Math.Max(36, font.MeasureText("Fine") / 2 + 3);
+                ScoreCanvasRecording.Draw(c, parts, "annotation", mark, new(n.X - halfWidth, y - Math.Max(28, font.Size * 1.3f), n.X + halfWidth, y + Math.Max(36, font.Size * .4f)), anchor, target =>
+                {
+                if (mark == "yc") { target.DrawArc(new SKRect(n.X - 20, y - 18, n.X + 20, y + 17), 180, 180, false, line); target.DrawCircle(n.X, y + 4, 3, ink); }
+                else if (mark == "bc") target.DrawLine(n.X - 16, y, n.X + 16, y, line);
+                else if (mark == "zy") { target.DrawLine(n.X - 16, y - 8, n.X + 16, y, line); target.DrawLine(n.X - 16, y + 8, n.X + 16, y, line); }
+                else if (mark == "dy") { using var p = new SKPath(); p.MoveTo(n.X - 5, y - 10); p.LineTo(n.X + 5, y - 10); p.LineTo(n.X, y + 8); p.Close(); target.DrawPath(p, ink); }
+                else if (mark is "shy" or "xhy") target.DrawLine(n.X - 18, mark == "shy" ? y + 10 : y - 10, n.X + 18, mark == "shy" ? y - 10 : y + 10, line);
                 else if (mark is "sby" or "sby+" or "xby" or "xby+")
-                { using var wave = new SKPath(); wave.MoveTo(n.X - 24, y); for (int i = 0; i < 4; i++) wave.LineTo(n.X - 16 + i * 12, y + (i % 2 == 0 ? -8 : 8)); c.DrawPath(wave, line); if (mark.StartsWith("x") || mark.EndsWith('+')) c.DrawLine(n.X, y - 17, n.X, y + 17, line); }
-                else if (mark == "ty") { c.DrawCircle(n.X, y, 14, line); c.DrawLine(n.X - 22, y, n.X + 22, y, line); c.DrawLine(n.X, y - 22, n.X, y + 22, line); }
-                else if (mark == "hs") { using var s = new SKPath(); s.MoveTo(n.X + 11, y - 14); s.CubicTo(n.X - 17, y - 24, n.X - 18, y - 2, n.X, y); s.CubicTo(n.X + 18, y + 2, n.X + 17, y + 24, n.X - 11, y + 14); c.DrawPath(s, line); c.DrawLine(n.X - 18, y + 19, n.X + 18, y - 19, line); c.DrawCircle(n.X - 17, y - 8, 2.5f, ink); c.DrawCircle(n.X + 17, y + 8, 2.5f, ink); }
+                { using var wave = new SKPath(); wave.MoveTo(n.X - 24, y); for (int i = 0; i < 4; i++) wave.LineTo(n.X - 16 + i * 12, y + (i % 2 == 0 ? -8 : 8)); target.DrawPath(wave, line); if (mark.StartsWith("x") || mark.EndsWith('+')) target.DrawLine(n.X, y - 17, n.X, y + 17, line); }
+                else if (mark == "ty") { target.DrawCircle(n.X, y, 14, line); target.DrawLine(n.X - 22, y, n.X + 22, y, line); target.DrawLine(n.X, y - 22, n.X, y + 22, line); }
+                else if (mark == "hs") { using var s = new SKPath(); s.MoveTo(n.X + 11, y - 14); s.CubicTo(n.X - 17, y - 24, n.X - 18, y - 2, n.X, y); s.CubicTo(n.X + 18, y + 2, n.X + 17, y + 24, n.X - 11, y + 14); target.DrawPath(s, line); target.DrawLine(n.X - 18, y + 19, n.X + 18, y - 19, line); target.DrawCircle(n.X - 17, y - 8, 2.5f, ink); target.DrawCircle(n.X + 17, y + 8, 2.5f, ink); }
                 else Text(c, mark switch { "hx" => "’", "cy" or "cy+" => "tr" + (mark.EndsWith('+') ? "+" : ""), "ds" => "D.S.", "dc" => "D.C.", "fine" => "Fine", "zkh" => "(", "ykh" => ")", _ => mark }, n.X, y + 6, font, ink, 0);
+                }, inheritTransform: true);
                 y -= 40;
             }
             float baseSize = font.Size / section.Ratio("zs");
@@ -1975,16 +2086,19 @@ namespace ImageColorChanger.Services.OnlineScores
                     float half = AnnotationMeasure(lines[i], annotationFont, chord) / 2;
                     float x = Math.Clamp(n.X, section.LeftMargin + half, Width - section.RightMargin - half);
                     float baseline = y - (lines.Count - 1 - i) * step;
-                    if (chord) DrawChord(c, lines[i], x, baseline, annotationFont, ink, line);
-                    else Text(c, lines[i], x, baseline, annotationFont, ink, 0);
+                    if (chord) ScoreCanvasRecording.Draw(c, parts, "annotation", lines[i], new(x - half - 3, baseline - annotationFont.Size * 1.5f, x + half + 3, baseline + annotationFont.Size * .5f), anchor,
+                        target => DrawChord(target, lines[i], x, baseline, annotationFont, ink, line), inheritTransform: true);
+                    else CanvasText(c, parts, lines[i], x, baseline, annotationFont, ink, 0, anchor, "annotation");
                 }
                 y -= lines.Count * step;
             }
-            if (n.Repeat.Length > 0) Text(c, n.Repeat, n.X, n.Y + 68, font, ink, 0);
+            if (n.Repeat.Length > 0) CanvasText(c, parts, n.Repeat, n.X, n.Y + 68, font, ink, 0, anchor, "annotation");
             if (n.Grace.Count > 0)
             {
                 using var small = new SKFont(font.Typeface, 25); float x = n.GraceAfter ? n.X + 32 : n.X - n.Grace.Count * 32;
-                foreach (var grace in n.Grace) { grace.X = x; grace.Y = n.Y - 68; DrawNote(c, grace, small, small, ink, line); for (int i = 0; i < Math.Max(1, grace.Beams); i++) c.DrawLine(x - 9, grace.Y + 6 + i * 6, x + 9, grace.Y + 6 + i * 6, line); x += 30; }
+                foreach (var grace in n.Grace) { grace.X = x; grace.Y = n.Y - 68; float gx = x;
+                    ScoreCanvasRecording.Draw(c, parts, "annotation", "倚音 " + grace.Symbol, new(gx - 30, grace.Y - 60, gx + 30, grace.Y + 70), anchor,
+                        target => { DrawNote(target, grace, small, small, ink, line); for (int i = 0; i < Math.Max(1, grace.Beams); i++) target.DrawLine(gx - 9, grace.Y + 6 + i * 6, gx + 9, grace.Y + 6 + i * 6, line); }, inheritTransform: true); x += 30; }
             }
         }
         private static void Beams(SKCanvas c, Line row, SKPaint line)

@@ -52,12 +52,13 @@ namespace ImageColorChanger.UI
         }
 
 
-        private void OpenColorPicker()
+        private void OpenColorPicker(bool structuredScore = false)
         {
+            bool useStructuredColor = structuredScore || _structuredScore != null && !_structuredShowingImage;
             using (var colorDialog = new System.Windows.Forms.ColorDialog())
             {
                 // 设置当前颜色
-                var initial = _structuredScore == null || _structuredShowingImage ? _currentTargetColor : ResolveStructuredTextColor(_structuredScore);
+                var initial = useStructuredColor ? ResolveStructuredTextColor(_structuredScore) : _currentTargetColor;
                 colorDialog.Color = System.Drawing.Color.FromArgb(initial.Red, initial.Green, initial.Blue);
                 
                 colorDialog.AllowFullOpen = true;
@@ -66,7 +67,7 @@ namespace ImageColorChanger.UI
                 if (colorDialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
                 {
                     var selectedColor = colorDialog.Color;
-                    if (_structuredScore != null && !_structuredShowingImage)
+                    if (useStructuredColor)
                     {
                         _ = SetStructuredScoreTextColorAsync($"#{selectedColor.R:X2}{selectedColor.G:X2}{selectedColor.B:X2}");
                         return;

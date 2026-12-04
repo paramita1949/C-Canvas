@@ -640,6 +640,8 @@ namespace ImageColorChanger.UI
         /// </summary>
         private void Window_Closing(object sender, CancelEventArgs e)
         {
+            if (!_scoreCanvasClosingWindow && (_scoreCanvas != null || _scoreCanvasPreparing != null))
+            { e.Cancel = true; _ = FinishScoreCanvasForWindowAsync(); return; }
             try
             {
                 // System.Diagnostics.Debug.WriteLine("主窗口正在关闭,清理资源...");

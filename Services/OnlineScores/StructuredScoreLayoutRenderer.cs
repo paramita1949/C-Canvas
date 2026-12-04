@@ -246,29 +246,58 @@ namespace ImageColorChanger.Services.OnlineScores
         }
 
         public static IReadOnlyList<string> Render(string source, StructuredScoreLayout layout, string outputDirectory, CancellationToken ct, int[][] pageLines = null,
-            SKColor? textColor = null, SKColor? backgroundColor = null, bool ignoreSourcePageBreaks = false, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool transparentSurface = false)
-            => RenderCore(source, layout, outputDirectory, ct, pageLines, textColor, backgroundColor, ignoreSourcePageBreaks, null, renderChords: renderChords, renderStyle: renderStyle, transparentSurface:transparentSurface);
+            SKColor? textColor = null, SKColor? backgroundColor = null, bool ignoreSourcePageBreaks = false, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool transparentSurface = false, StructuredScoreCanvasEdits canvasEdits = null, string canvasProfile = null)
+            => RenderCore(source, layout, outputDirectory, ct, pageLines, textColor, backgroundColor, ignoreSourcePageBreaks, null, renderChords: renderChords, renderStyle: renderStyle, transparentSurface:transparentSurface, canvasEdits:canvasEdits, canvasProfile:canvasProfile);
 
         internal static IReadOnlyList<string> RenderProgressively(string source, StructuredScoreLayout layout, string outputDirectory, CancellationToken ct,
             int[][] pageLines, SKColor textColor, SKColor backgroundColor, bool ignoreSourcePageBreaks, Action<IReadOnlyList<string>, int> pageReady,
-            Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady = null, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool transparentSurface = false, int preferredPage = 0)
-            => RenderCore(source, layout, outputDirectory, ct, pageLines, textColor, backgroundColor, ignoreSourcePageBreaks, pageReady, firstBitmapReady, renderChords, renderStyle, transparentSurface, preferredPage);
+            Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady = null, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool transparentSurface = false, int preferredPage = 0, StructuredScoreCanvasEdits canvasEdits = null, string canvasProfile = null)
+            => RenderCore(source, layout, outputDirectory, ct, pageLines, textColor, backgroundColor, ignoreSourcePageBreaks, pageReady, firstBitmapReady, renderChords, renderStyle, transparentSurface, preferredPage, canvasEdits:canvasEdits, canvasProfile:canvasProfile);
+
+        internal static IReadOnlyList<StructuredScoreCanvasPage> CreateCanvas(StructuredScoreDocument document, SKColor color, CancellationToken ct)
+        {
+            var pages = new List<StructuredScoreCanvasPage>();
+            var style = document.EffectiveRenderStyle;
+            bool renderChords = document.EffectiveRenderChords;
+            document.PreparePageLinesCore(ct, style, renderChords);
+            var plan = document.Layout == StructuredScoreLayout.Paginated ? document.PageLines : document.Layout == StructuredScoreLayout.Combined ? new[] { document.CombinedPageLines } : null;
+            bool manual = document.Layout == StructuredScoreLayout.Paginated ? document.PageLinesManual == true : document.CombinedPageLinesManual == true;
+            try
+            {
+                RenderCore(document.Notation, document.Layout, "canvas-scene", ct, plan, color, SKColors.Transparent, manual, null,
+                    renderChords:renderChords, renderStyle:style, transparentSurface:true, sceneReady:pages.Add,
+                    canvasEdits:document.CanvasEdits, canvasProfile:StructuredScoreCanvasEdits.Key(document, style, renderChords));
+                return pages.OrderBy(p => p.PageIndex).ToArray();
+            }
+            catch { foreach (var page in pages) page.Dispose(); throw; }
+        }
 
         private static IReadOnlyList<string> RenderCore(string source, StructuredScoreLayout layout, string outputDirectory, CancellationToken ct, int[][] pageLines,
             SKColor? textColor, SKColor? backgroundColor, bool ignoreSourcePageBreaks, Action<IReadOnlyList<string>, int> pageReady,
-            Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady = null, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool transparentSurface = false, int preferredPage = 0)
+            Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady = null, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool transparentSurface = false, int preferredPage = 0, Action<StructuredScoreCanvasPage> sceneReady = null, StructuredScoreCanvasEdits canvasEdits = null, string canvasProfile = null)
         {
             renderStyle=StructuredScoreRenderStyle.ForCurrentEngine(renderStyle);renderStyle?.Validate();
             float Scale=OutputScale(renderStyle);
             int PageHeight=renderStyle?.Snapshot.PageHeight ?? StructuredScoreLayoutRenderer.PageHeight;
             float BottomMargin=renderStyle?.Snapshot.MarginBottomPx/Scale ?? StructuredScoreLayoutRenderer.BottomMargin;
-            SKBitmap NewBitmap(int height)=>StructuredScoreLayoutRenderer.NewBitmap(height,renderStyle,transparentSurface);
+            bool capture = sceneReady != null || canvasProfile != null && canvasEdits?.HasEdits(canvasProfile) == true;
+            object manualPlan = !ignoreSourcePageBreaks || layout == StructuredScoreLayout.LongPage ? null :
+                layout == StructuredScoreLayout.Combined ? pageLines?.FirstOrDefault() : pageLines;
+            bool legacyEndingLayout = canvasEdits?.UsesLegacyEndingGeometry(source, renderStyle, renderChords, layout, manualPlan, canvasProfile) == true;
+            bool legacyLowDotLayout = canvasEdits?.UsesLegacyLowDotGeometry(source, renderStyle, renderChords, layout, manualPlan, canvasProfile) == true;
+            StructuredScoreCanvasPage currentScene = null;
+            SKBitmap NewBitmap(int height)
+            {
+                currentScene?.Dispose();
+                currentScene = capture ? new StructuredScoreCanvasPage(renderStyle?.Snapshot.PageWidth ?? Width, height) : null;
+                return StructuredScoreLayoutRenderer.NewBitmap(height,renderStyle,transparentSurface);
+            }
             if (!Enum.IsDefined(layout)) throw new ScoreIntegrationException("未知歌谱版式。");
-            ct.ThrowIfCancellationRequested(); Directory.CreateDirectory(outputDirectory);
+            ct.ThrowIfCancellationRequested(); if (sceneReady == null) Directory.CreateDirectory(outputDirectory);
             int count = layout == StructuredScoreLayout.Combined ? 1 : ExtendedScoreNotationRenderer.VerseCount(source, ct);
             // 普通逐节分页只先量全部节的边界；后续节到实际输出时才绘制，不阻塞首页。
             // 跨节手动分页和长页需要联合绘制，仍保留完整记录路径。
-            bool lazyVerses = pageReady != null && layout == StructuredScoreLayout.Paginated && count > 1 && (pageLines == null || pageLines.Length == count);
+            bool lazyVerses = !capture && pageReady != null && layout == StructuredScoreLayout.Paginated && count > 1 && (pageLines == null || pageLines.Length == count);
             var recordings = new List<ExtendedScoreNotationRenderer.RecordedScore>();
             var output = new List<string>();
             IReadOnlyList<string> CanceledOutput()
@@ -289,7 +318,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 for (int verse = 0; verse < count; verse++)
                 {
                     if (StopRequested()) return CanceledOutput();
-                    recordings.Add(ExtendedScoreNotationRenderer.Record(source, layout == StructuredScoreLayout.Combined ? null : verse, ct, textColor: textColor, measureOnly: lazyVerses, renderChords: renderChords, renderStyle: renderStyle));
+                    recordings.Add(ExtendedScoreNotationRenderer.RecordCore(source, layout == StructuredScoreLayout.Combined ? null : verse, ct, textColor: textColor, measureOnly: lazyVerses, renderChords: renderChords, renderStyle: renderStyle, captureElements:capture, legacyEndingLayout:legacyEndingLayout, legacyLowDotLayout:legacyLowDotLayout));
                 }
                 if (layout != StructuredScoreLayout.LongPage && !ignoreSourcePageBreaks)
                 {
@@ -328,6 +357,18 @@ namespace ImageColorChanger.Services.OnlineScores
                 bool SavePage(SKBitmap bitmap, string path)
                 {
                     if (StopRequested()) return false;
+                    if (currentScene != null)
+                    {
+                        int index = int.Parse(Path.GetFileNameWithoutExtension(path).AsSpan(5), System.Globalization.CultureInfo.InvariantCulture) - 1;
+                        currentScene.Bind(index, canvasProfile != null && canvasEdits?.Profiles.TryGetValue(canvasProfile, out var profile) == true ? profile : null);
+                        if (sceneReady != null)
+                        {
+                            sceneReady(currentScene); currentScene = null; output.Add(path); return true;
+                        }
+                        using var edited = new SKCanvas(bitmap);
+                        edited.Clear(renderStyle==null&&!transparentSurface ? backgroundColor ?? SKColors.White : SKColors.Transparent);
+                        currentScene.Draw(edited);
+                    }
                     if (output.Count == 0) firstBitmapReady?.Invoke(expected, int.Parse(Path.GetFileNameWithoutExtension(path).AsSpan(5))-1, bitmap);
                     if (!Save(bitmap, path, ct, output)) { StopRequested(); return false; }
                     if (StopRequested()) return false;
@@ -341,12 +382,12 @@ namespace ImageColorChanger.Services.OnlineScores
                     height += (count - 1) * 40 + BottomMargin;
                     using var bitmap = NewBitmap(checked((int)Math.Ceiling(height * Scale)));
                     using var canvas = new SKCanvas(bitmap); canvas.Clear(renderStyle==null&&!transparentSurface ? backgroundColor ?? SKColors.White : SKColors.Transparent); canvas.Scale(Scale);
-                    DrawBand(canvas, recordings[0], 0, recordings[0].HeaderHeight, 0);
+                    DrawBand(canvas, recordings[0], 0, recordings[0].HeaderHeight, 0, scene:currentScene, outputScale:Scale);
                     float y = recordings[0].HeaderHeight;
                     foreach (var score in recordings)
                     {
-                        DrawBand(canvas, score, score.HeaderHeight, score.Height, y);
-                        DrawVerseLabels(canvas, score, 0, score.HeaderHeight, y, textColor);
+                        DrawBand(canvas, score, score.HeaderHeight, score.Height, y, scene:currentScene, outputScale:Scale);
+                        DrawVerseLabels(canvas, score, 0, score.HeaderHeight, y, textColor, scene:currentScene, outputScale:Scale);
                         y += score.Height - score.HeaderHeight + 40;
                     }
                     if (!SavePage(bitmap, Path.Combine(outputDirectory, "page-0001.png"))) return CanceledOutput();
@@ -361,7 +402,7 @@ namespace ImageColorChanger.Services.OnlineScores
                             for (int verse = 0; verse < recordings.Count; verse++)
                             {
                                 var measured = recordings[verse];
-                                recordings[verse] = ExtendedScoreNotationRenderer.Record(source, verse, ct, textColor: textColor, renderChords: renderChords, renderStyle: renderStyle);
+                                recordings[verse] = ExtendedScoreNotationRenderer.RecordCore(source, verse, ct, textColor: textColor, renderChords: renderChords, renderStyle: renderStyle, captureElements:capture, legacyEndingLayout:legacyEndingLayout, legacyLowDotLayout:legacyLowDotLayout);
                                 measured.Dispose();
                             }
                         var rows = recordings.SelectMany((score, verse) => score.Bands.Select((band, index) => (Score: score, Band: band, Verse: verse, Index: index))).ToArray();
@@ -375,16 +416,16 @@ namespace ImageColorChanger.Services.OnlineScores
                             for (int i = page.Start; i < page.End; i++) height += heights[i];
                             using var bitmap = NewBitmap(Math.Max(PageHeight, checked((int)Math.Ceiling(height * Scale))));
                             using var canvas = new SKCanvas(bitmap); canvas.Clear(renderStyle==null&&!transparentSurface ? backgroundColor ?? SKColors.White : SKColors.Transparent); canvas.Scale(Scale);
-                            DrawBand(canvas, header, 0, header.HeaderHeight, 0);
+                            DrawBand(canvas, header, 0, header.HeaderHeight, 0, scene:currentScene, outputScale:Scale);
                             float y = header.HeaderHeight;
                             float extraGap = SparsePageGap(renderStyle, page.End - page.Start, height, Scale);
                             float horizontal = PageBodyOffset(rows.Skip(page.Start).Take(page.End - page.Start).Select(r => (r.Score, r.Index)));
                             for (int i = page.Start; i < page.End; i++)
                             {
-                                var row = rows[i]; DrawBand(canvas, row.Score, row.Band.Top, row.Band.Bottom, y, horizontal);
+                                var row = rows[i]; DrawBand(canvas, row.Score, row.Band.Top, row.Band.Bottom, y, horizontal, currentScene, Scale);
                                 if (i == page.Start || rows[i - 1].Verse != row.Verse)
                                     DrawVerseLabels(canvas, row.Score, row.Index, row.Band.Top, y, textColor,
-                                        i == page.Start && pages.Count > 1 ? (output.Count + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + "." : null, horizontal);
+                                        i == page.Start && pages.Count > 1 ? (output.Count + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + "." : null, horizontal, currentScene, Scale);
                                 y += heights[i] + extraGap;
                             }
                             if (!SavePage(bitmap, Path.Combine(outputDirectory, $"page-{output.Count + 1:0000}.png"))) return CanceledOutput();
@@ -403,7 +444,7 @@ namespace ImageColorChanger.Services.OnlineScores
                         if (lazyVerses)
                         {
                             var measured = recordings[verse];
-                            recordings[verse] = ExtendedScoreNotationRenderer.Record(source, verse, ct, textColor: textColor, renderChords: renderChords, renderStyle: renderStyle);
+                            recordings[verse] = ExtendedScoreNotationRenderer.RecordCore(source, verse, ct, textColor: textColor, renderChords: renderChords, renderStyle: renderStyle, captureElements:capture, legacyEndingLayout:legacyEndingLayout, legacyLowDotLayout:legacyLowDotLayout);
                             measured.Dispose();
                         }
                         var score = recordings[verse];
@@ -422,16 +463,16 @@ namespace ImageColorChanger.Services.OnlineScores
                             using var bitmap = NewBitmap(layout == StructuredScoreLayout.Combined ? PageHeight :
                                 Math.Max(PageHeight, checked((int)Math.Ceiling(contentHeight * Scale))));
                             using var canvas = new SKCanvas(bitmap); canvas.Clear(renderStyle==null&&!transparentSurface ? backgroundColor ?? SKColors.White : SKColors.Transparent); canvas.Scale(Scale);
-                            DrawBand(canvas, score, 0, score.HeaderHeight, 0);
+                            DrawBand(canvas, score, 0, score.HeaderHeight, 0, scene:currentScene, outputScale:Scale);
                             float y = score.HeaderHeight;
                             float extraGap = SparsePageGap(renderStyle, page.End - page.Start, contentHeight, Scale);
                             float horizontal = PageBodyOffset(Enumerable.Range(page.Start, page.End - page.Start).Select(i => (score, i)));
                             for (int i = page.Start; i < page.End; i++)
                             {
-                                var band = score.Bands[i]; DrawBand(canvas, score, band.Top, band.Bottom, y, horizontal);
+                                var band = score.Bands[i]; DrawBand(canvas, score, band.Top, band.Bottom, y, horizontal, currentScene, Scale);
                                 if (i == page.Start) DrawVerseLabels(canvas, score, i, band.Top, y, textColor,
                                     layout == StructuredScoreLayout.Paginated && (pages.Count > 1 || recordings.Count > 1) ?
-                                        (pageIndex + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + "." : null, horizontal);
+                                        (pageIndex + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + "." : null, horizontal, currentScene, Scale);
                                 y += band.Bottom - band.Top + extraGap;
                             }
                             if (!SavePage(bitmap, Path.Combine(outputDirectory, $"page-{pageIndex + 1:0000}.png"))) return CanceledOutput();
@@ -445,7 +486,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 foreach (string path in output) if (File.Exists(path)) File.Delete(path);
                 throw;
             }
-            finally { foreach (var score in recordings) score.Dispose(); }
+            finally { currentScene?.Dispose(); foreach (var score in recordings) score.Dispose(); }
         }
 
         // 仅分配固定页的净余量；contentHeight 已含页头、原行距和底边距。
@@ -494,12 +535,16 @@ namespace ImageColorChanger.Services.OnlineScores
             }
             return Math.Clamp(items[0].Score.BodyCenter.Value - (left + right) / 2, minimum, maximum);
         }
-        private static void DrawBand(SKCanvas canvas, ExtendedScoreNotationRenderer.RecordedScore score, float top, float bottom, float y, float horizontal = 0)
+        private static void DrawBand(SKCanvas canvas, ExtendedScoreNotationRenderer.RecordedScore score, float top, float bottom, float y, float horizontal = 0, StructuredScoreCanvasPage scene = null, float outputScale = 1)
         {
+            if (scene != null && score.Elements != null)
+                foreach (var element in score.Elements.Where(e => e.AnchorY >= top && e.AnchorY < bottom))
+                    scene.Add(element, score.CanvasPrefix, horizontal * outputScale, (y - top) * outputScale, outputScale,
+                        new SKRect(0, y * outputScale, 1800 * outputScale, (y + bottom - top) * outputScale));
             canvas.Save(); canvas.ClipRect(new SKRect(0, y, 1800, y + bottom - top));
             canvas.Translate(horizontal, y - top); canvas.DrawPicture(score.Picture); canvas.Restore();
         }
-        private static void DrawVerseLabels(SKCanvas canvas, ExtendedScoreNotationRenderer.RecordedScore score, int band, float top, float y, SKColor? textColor = null, string fallbackLabel = null, float horizontal = 0)
+        private static void DrawVerseLabels(SKCanvas canvas, ExtendedScoreNotationRenderer.RecordedScore score, int band, float top, float y, SKColor? textColor = null, string fallbackLabel = null, float horizontal = 0, StructuredScoreCanvasPage scene = null, float outputScale = 1)
         {
             using var lease=StructuredScoreRenderFontResolver.Acquire(score.LabelFontRole);
             using var font = new SKFont(lease.Face, ExtendedScoreNotationRenderer.ProjectionBodySize);
@@ -508,12 +553,26 @@ namespace ImageColorChanger.Services.OnlineScores
             var labels = score.VerseLabels.Where(l => l.Band == band).ToArray();
             // 大字版不把页码冒充歌词节号；页码由已有分页导航显示，不在未预留的左侧临时画字。
             bool fallback = !score.BodyCenter.HasValue && fallbackLabel != null && !score.VerseLabels.Any(l => l.Text.Length > 0);
+            int labelIndex = 0;
             foreach (var label in labels)
             {
                 string text = label.Text;
                 if (text.Length == 0 && fallback) { text = fallbackLabel; fallback = false; }
                 if (text.Length == 0) continue;
-                font.Size = label.Size; canvas.DrawText(text, horizontal + label.Right - font.MeasureText(text) - label.Gap * font.Size, y + label.Y - top, font, ink);
+                font.Size = label.Size;
+                float x = horizontal + label.Right - font.MeasureText(text) - label.Gap * font.Size, baseline = y + label.Y - top;
+                if (scene == null) canvas.DrawText(text, x, baseline, font, ink);
+                else
+                {
+                    var records = new List<ScoreCanvasRecording>();
+                    try
+                    {
+                        font.MeasureText(text, out var bounds); bounds.Offset(x, baseline); bounds.Inflate(3, 3);
+                        ScoreCanvasRecording.Split(canvas, records, "label", text, bounds, baseline, (target, parts) => ExtendedScoreNotationRenderer.CanvasText(target, parts, text, x, baseline, font, ink, -1, baseline, "label"));
+                        scene.Add(records[0], score.CanvasPrefix + "band" + band + ":label" + labelIndex++ + ":", 0, 0, outputScale, new SKRect(0, 0, scene.Width, scene.Height));
+                    }
+                    finally { foreach (var record in records) record.Dispose(); }
+                }
             }
         }
         private static bool Save(SKBitmap bitmap, string path, CancellationToken ct, List<string> output)

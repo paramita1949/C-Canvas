@@ -59,6 +59,20 @@ namespace ImageColorChanger.UI.Controls
             SetCurrentColorHex("#000000", updateInputs: true);
         }
 
+        /// <summary>Reuse the slide solid-color board/custom HSV editor without a slide target.
+        /// Canvas stores RGB only; do not expose unsupported gradient/opacity controls.</summary>
+        public void BindSolidColor(string colorHex)
+        {
+            _targetTextBox = null; _applyMode = ApplyMode.FontColor; _opacity = 0; _isTransparentHighlightSelected = false;
+            if (_recentColors.Count == 0) LoadRecentColors();
+            SetFillMode(FillMode.Solid, rebuildPalette: true);
+            SetCurrentColorHex(colorHex, updateInputs: true);
+            BtnGradientTab.Visibility = Visibility.Collapsed;
+            ((FrameworkElement)OpacitySlider.Parent).Visibility = Visibility.Collapsed;
+            UpdateColorChipSelectionVisual(); UpdateTransparentButtonVisibility();
+            PaletteView.Visibility = Visibility.Visible; CustomEditorView.Visibility = Visibility.Collapsed;
+        }
+
         public void SetApplyMode(ApplyMode mode)
         {
             _applyMode = mode;
@@ -68,6 +82,8 @@ namespace ImageColorChanger.UI.Controls
         public void BindTarget(DraggableTextBox textBox)
         {
             _targetTextBox = textBox;
+            BtnGradientTab.Visibility = Visibility.Visible;
+            ((FrameworkElement)OpacitySlider.Parent).Visibility = Visibility.Visible;
 
             if (_recentColors.Count == 0)
             {

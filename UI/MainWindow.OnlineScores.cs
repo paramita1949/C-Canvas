@@ -33,6 +33,8 @@ namespace ImageColorChanger.UI
         private readonly HashSet<OnlineScoreResult> _onlineScoreKindProbes = new();
         private readonly HashSet<string> _onlineScoreKindFailures = new(StringComparer.Ordinal);
         private long _onlineScoreKindEnrichmentVersion = -1;
+        private bool _onlineScoreKindEnriching;
+        private int _onlineScoreKindPending;
         private OnlineScoreKindFilter _onlineScoreKind = OnlineScoreKindFilter.All;
         private ICollectionView _onlineScoreResultView;
         private IReadOnlyList<OnlineScoreResult> _onlineScoreResults = Array.Empty<OnlineScoreResult>();
@@ -90,6 +92,8 @@ namespace ImageColorChanger.UI
             _pressedOnlineScore = null;
             _onlineScoreKindProbes.Clear();
             _onlineScoreKindFailures.Clear();
+            _onlineScoreKindEnriching = false;
+            _onlineScoreKindPending = 0;
             _onlineScoreResults = Array.Empty<OnlineScoreResult>();
             _onlineScoreLocalPaths = new();
             _onlineScoreResultView = null;
@@ -190,9 +194,11 @@ namespace ImageColorChanger.UI
             if (kind == OnlineScoreKindFilter.All || _onlineScoreSearchCts == null || _onlineScoreResults.Count == 0 ||
                 _onlineScoreKindEnrichmentVersion == _onlineScoreSearchVersion) return;
             _onlineScoreKindEnrichmentVersion = _onlineScoreSearchVersion;
-            var results = _onlineScoreResults;
+            var results = _onlineScoreResults.GroupBy(OnlineScoreBookKey).Select(group => group.First()).ToArray();
             var ct = _onlineScoreSearchCts.Token;
             long version = _onlineScoreSearchVersion;
+            _onlineScoreKindEnriching = true;
+            UpdateOnlineScoreResultCount();
             try
             {
                 foreach (var score in results)
@@ -200,10 +206,17 @@ namespace ImageColorChanger.UI
                     ct.ThrowIfCancellationRequested();
                     if (!IsCurrentOnlineScoreSearch(version)) return;
                     await UpdateOnlineScoreKindHintAsync(score);
-                    await Task.Delay(75, ct);
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            finally
+            {
+                if (IsCurrentOnlineScoreSearch(version))
+                {
+                    _onlineScoreKindEnriching = false;
+                    UpdateOnlineScoreResultCount();
+                }
+            }
         }
         private void UpdateOnlineScoreKindVisual()
         {
@@ -215,28 +228,49 @@ namespace ImageColorChanger.UI
         {
             // 元数据识别不能覆盖用户点击后的保存进度、错误或成功消息。
             if (_onlineScoreSelectionCts == null && !string.IsNullOrWhiteSpace(SearchBox.Text))
-                OnlineScoreStatus.Text = $"找到 {_onlineScoreResults.Count(score => score.MatchesKind(_onlineScoreKind))} 首";
+                OnlineScoreStatus.Text = $"找到 {_onlineScoreResults.Count(score => score.MatchesKind(_onlineScoreKind))} 首" +
+                    (_onlineScoreKindEnriching || _onlineScoreKindPending > 0 ? "（类型识别中…）" : "");
         }
+        private static string OnlineScoreBookKey(OnlineScoreResult score) =>
+            score.BookId.HasValue ? "id:" + score.BookId.Value : "name:" + score.BookName;
         private async Task UpdateOnlineScoreKindHintAsync(OnlineScoreResult score)
         {
             if (!IsOnlineScoreMode || _onlineScoreClosed || _onlineScoreSearchCts == null ||
                 score == null || !_onlineScoreKindProbes.Add(score)) return;
             var ct = _onlineScoreSearchCts.Token;
             long version = _onlineScoreSearchVersion;
-            string book = score.BookId.HasValue ? "id:" + score.BookId.Value : "name:" + score.BookName;
+            string book = OnlineScoreBookKey(score);
             if (_onlineScoreKindFailures.Contains(book)) return;
+            // 一行触发即合并本次结果中的同歌本行，防止虚拟行重复排队。
+            var peers = _onlineScoreResults.Where(item => OnlineScoreBookKey(item) == book).ToArray();
+            foreach (var item in peers) _onlineScoreKindProbes.Add(item);
+            ++_onlineScoreKindPending;
+            UpdateOnlineScoreResultCount();
             try
             {
-                var capabilities = await GetOnlineScoreClient().GetCapabilitiesAsync(score, ct);
+                var capabilities = await GetOnlineScoreClient().GetBookCapabilitiesAsync(score, ct);
                 if (ct.IsCancellationRequested || !IsCurrentOnlineScoreSearch(version)) return;
-                bool wasVisible = score.MatchesKind(_onlineScoreKind);
-                score.SetCapabilities(capabilities);
+                bool refresh = false;
+                foreach (var item in peers)
+                {
+                    bool wasVisible = item.MatchesKind(_onlineScoreKind);
+                    item.SetCapabilities(capabilities.TryGetValue(item.Id, out var value) ? value : new ScoreCapabilities(null, null));
+                    refresh |= wasVisible != item.MatchesKind(_onlineScoreKind);
+                }
                 // “全部”及仍可见的选中行不刷新，避免元数据提示取消正在下载的歌曲。
-                if (wasVisible != score.MatchesKind(_onlineScoreKind)) _onlineScoreResultView?.Refresh();
+                if (refresh) _onlineScoreResultView?.Refresh();
                 UpdateOnlineScoreResultCount();
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
             catch (Exception) { if (IsCurrentOnlineScoreSearch(version)) _onlineScoreKindFailures.Add(book); }
+            finally
+            {
+                if (IsCurrentOnlineScoreSearch(version))
+                {
+                    --_onlineScoreKindPending;
+                    UpdateOnlineScoreResultCount();
+                }
+            }
         }
 
         private async void OnlineScoreResult_Loaded(object sender, RoutedEventArgs e)

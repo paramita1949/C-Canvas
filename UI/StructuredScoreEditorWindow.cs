@@ -60,6 +60,7 @@ namespace ImageColorChanger.UI
         private readonly Border _previewPane;
         private readonly Image _preview;
         private readonly StructuredScoreDocument _original;
+        private StructuredScoreCanvasEdits _canvasEdits;
         private readonly Func<StructuredScoreDocument, Task> _applyCuts;
         private readonly DispatcherTimer _editTimer;
         private readonly SemaphoreSlim _writeGate = new(1, 1);
@@ -79,12 +80,13 @@ namespace ImageColorChanger.UI
         public StructuredScoreDocument Result { get; private set; }
 
         public StructuredScoreEditorWindow(StructuredScoreDocument document) : this(document, null) { }
-        public StructuredScoreEditorWindow(StructuredScoreDocument document, Func<StructuredScoreDocument, Task> applyCuts) : this(document, applyCuts, "#DAA520") { }
+        public StructuredScoreEditorWindow(StructuredScoreDocument document, Func<StructuredScoreDocument, Task> applyCuts) : this(document, applyCuts, Core.ConfigManager.Instance.StructuredScoreTextColor) { }
         public StructuredScoreEditorWindow(StructuredScoreDocument document, Func<StructuredScoreDocument, Task> applyCuts, string defaultTextColor)
         {
             StructuredScorePaginationProfiles.Collect(document);
             _configModel=new(document.RenderStyle);
-            _original = document; _applyCuts = applyCuts; _textColorHex = document.TextColor; _defaultTextColor = defaultTextColor;
+            _original = document; _applyCuts = applyCuts; _textColorHex = defaultTextColor; _defaultTextColor = defaultTextColor;
+            _canvasEdits = document.CanvasEdits?.Clone();
             _pageLines = document.PageLines?.Select(p => p.ToArray()).ToArray();
             _combinedPageLines = document.CombinedPageLines?.ToArray();
             _pageLinesManual = document.PageLinesManual; _combinedPageLinesManual = document.CombinedPageLinesManual;
@@ -119,12 +121,12 @@ namespace ImageColorChanger.UI
             _layout.Items.Add(new ComboBoxItem { Content = "长页" });
             _layout.SelectedIndex = (int)document.Layout;
             System.Windows.Automation.AutomationProperties.SetName(_layout, "显示版式");
-            var choices = new List<ColorChoice> { new("跟随显示", null), new("黄色", "#FFFF00"), new("秋麒麟", "#DAA520"), new("白色", "#FFFFFF"), new("黑色", "#000000") };
+            var choices = new List<ColorChoice> { new("黄色", "#FFFF00"), new("秋麒麟", "#DAA520"), new("白色", "#FFFFFF"), new("黑色", "#000000") };
             if (_textColorHex != null && !choices.Any(c => c.Hex == _textColorHex)) choices.Add(new("自定义", _textColorHex));
             choices.Add(new("更多色盘…", "custom"));
             _textColor = new ComboBox { Width = 132, ItemsSource = choices, SelectedItem = choices.First(c => c.Hex == _textColorHex),
                 ItemTemplate = (DataTemplate)Resources["ScoreEditorColorChoice"],
-                ToolTip = "直接绘制谱字、歌词及符号；颜色随歌谱保存。" };
+                ToolTip = "全局码谱字色，选择立即保存，对全部代码歌谱生效。" };
             System.Windows.Automation.AutomationProperties.SetName(_textColor, "歌谱字色");
             var numberRow = new StackPanel { Orientation = Orientation.Horizontal }; tools.Children.Add(numberRow);
             numberRow.Children.Add(new TextBlock { Text = "分页脚本", Foreground = EditorBrush("#5C6474"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
@@ -155,9 +157,9 @@ namespace ImageColorChanger.UI
             _codeLineCount = new TextBlock { Foreground = EditorBrush("#64748B"), Margin = new Thickness(6, 0, 0, 0) };
             codeHeading.Children.Add(_codeLineCount); codeLabel.Children.Add(codeHeading); labels.Children.Add(codeLabel);
             var previewHeading = new DockPanel(); Grid.SetColumn(previewHeading, 2); labels.Children.Add(previewHeading);
-            _renderChords = new CheckBox { Content = "和弦标记", IsChecked = document.RenderChords,
+            _renderChords = new CheckBox { Content = "和弦标记", IsChecked = Core.ConfigManager.Instance.StructuredScoreRenderChords,
                 Style = (Style)Resources["ScoreEditorCheckBox"], VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = "勾选后显示Eb、Cm等和弦；默认关闭，随歌谱保存，不影响调号。谱码中的Off:hx仍优先隐藏。" };
+                ToolTip = "勾选后显示Eb、Cm等和弦；全局默认关闭，修改立即保存，切歌和重启后保持。谱码中的Off:hx仍优先隐藏。" };
             System.Windows.Automation.AutomationProperties.SetName(_renderChords, "和弦标记");
             var configButton=MakeButton("谱面配置");configButton.Content=new MaterialDesignThemes.Wpf.PackIcon{Kind=MaterialDesignThemes.Wpf.PackIconKind.Tune};configButton.ToolTip="谱面配置 / 返回预览";configButton.MinHeight=24;configButton.Padding=new Thickness(4);
             configButton.Click+=(_,_)=>{_configOpen=!_configOpen;UpdateConfigLayout();};DockPanel.SetDock(configButton,Dock.Right);previewHeading.Children.Add(configButton);
@@ -219,8 +221,9 @@ namespace ImageColorChanger.UI
             _pageMarks.GotKeyboardFocus += (_, _) => UpdatePageHintVisibility();
             _pageMarks.LostKeyboardFocus += (_, _) => UpdatePageHintVisibility();
             _layout.SelectionChanged += (_, _) => ScheduleEdit(true);
-            _renderChords.Checked += (_, _) => { _configDirty=true;ScheduleEdit(true); };
-            _renderChords.Unchecked += (_, _) => { _configDirty=true;ScheduleEdit(true); };
+            _renderChords.Checked += OnRenderChordsToggled;
+            _renderChords.Unchecked += OnRenderChordsToggled;
+            Core.ConfigManager.Instance.StructuredScoreRenderChordsChanged += OnGlobalRenderChordsChanged;
             auto.Click += async (_, _) =>
             {
                 _suppressChanges = true; _pageMarks.Clear(); _suppressChanges = false;
@@ -230,6 +233,7 @@ namespace ImageColorChanger.UI
             _textColor.SelectionChanged += (_, _) =>
             {
                 if (_suppressChanges) return;
+                string previousColor = _textColorHex;
                 var selected = (ColorChoice)_textColor.SelectedItem;
                 if (selected?.Hex == "custom")
                 {
@@ -245,7 +249,21 @@ namespace ImageColorChanger.UI
                     else { _suppressChanges = true; _textColor.SelectedItem = choices.First(c => c.Hex == _textColorHex); _suppressChanges = false; return; }
                 }
                 else _textColorHex = selected?.Hex;
-                _configDirty=true;ScheduleEdit(false);
+                try { Core.ConfigManager.Instance.StructuredScoreTextColor = _textColorHex; }
+                catch (Exception ex)
+                {
+                    _textColorHex = previousColor;
+                    _suppressChanges = true; _textColor.SelectedItem = choices.First(c => c.Hex == previousColor); _suppressChanges = false;
+                    _status.Text = "全局码谱字色未保存：" + ex.Message;
+                    return;
+                }
+                CancelPreviewWork();
+                _status.Text = "全局码谱字色已保存";
+                if (!_busy && !_needsAnalysis && _configModel.IsValid && _previewPane.Visibility == Visibility.Visible)
+                {
+                    try { _ = RefreshPreviewAsync(ReadEditor()); }
+                    catch (Exception ex) { _status.Text = "字色已保存，预览未刷新：" + ex.Message; }
+                }
             };
             WriteMarks();
             Loaded += async (_, _) => await AnalyzeAsync(false);
@@ -260,7 +278,32 @@ namespace ImageColorChanger.UI
                     if (_save.IsEnabled) _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(Close));
                 }
             };
-            Closed += (_, _) => { Core.ConfigManager.Instance.ImageBackgroundColorChanged-=OnPreviewBackgroundChanged;_closed = true; ++_editVersion; _editTimer.Stop(); _analysisCts?.Cancel(); CancelPreviewWork(); _previewBitmaps.Clear(); };
+            Closed += (_, _) => { Core.ConfigManager.Instance.StructuredScoreRenderChordsChanged-=OnGlobalRenderChordsChanged;Core.ConfigManager.Instance.ImageBackgroundColorChanged-=OnPreviewBackgroundChanged;_closed = true; ++_editVersion; _editTimer.Stop(); _analysisCts?.Cancel(); CancelPreviewWork(); _previewBitmaps.Clear(); };
+        }
+
+        private void OnRenderChordsToggled(object sender, RoutedEventArgs e)
+        {
+            if (_suppressChanges || _closed) return;
+            try { Core.ConfigManager.Instance.StructuredScoreRenderChords = _renderChords.IsChecked == true; }
+            catch (Exception ex)
+            {
+                _suppressChanges = true;
+                _renderChords.IsChecked = Core.ConfigManager.Instance.StructuredScoreRenderChords;
+                _suppressChanges = false;
+                _status.Text = "全局和弦设置未保存：" + ex.Message;
+            }
+        }
+
+        private void OnGlobalRenderChordsChanged()
+        {
+            if (_closed) return;
+            if (!Dispatcher.CheckAccess()) { _ = Dispatcher.BeginInvoke((Action)OnGlobalRenderChordsChanged); return; }
+            _suppressChanges = true;
+            _renderChords.IsChecked = Core.ConfigManager.Instance.StructuredScoreRenderChords;
+            _suppressChanges = false;
+            CancelPreviewWork();
+            _status.Text = "全局和弦设置已保存";
+            ScheduleEdit(true);
         }
 
         private void OnPreviewBackgroundChanged(string hex)
@@ -552,10 +595,11 @@ namespace ImageColorChanger.UI
                 notation = heading.Replace(notation, _ => "T:" + title, 1);
             var layout = (StructuredScoreLayout)_layout.SelectedIndex;
             var document = new StructuredScoreDocument { Id = _original.Id, Title = title, Notation = notation, ShigebenId = _original.ShigebenId,
+                CanvasEdits = _canvasEdits?.Clone(),
                 Lyrics = _original.Lyrics, LyricsFromNotation = _original.LyricsFromNotation,
                 ManualPaginationProfiles = notation == _original.Notation ? _original.ManualPaginationProfiles : null,
                 RenderStyle=_configModel.DisplayStyle, RenderStyleOverride=_configModel.DisplayStyle, OriginPath=_original.OriginPath, ExpectedNotation=_original.ExpectedNotation??_original.Notation, ExtensionData=_original.ExtensionData==null?null:new(_original.ExtensionData), PageLinesGeometryKey=_pageLinesGeometryKey, CombinedPageLinesGeometryKey=_combinedPageLinesGeometryKey,
-                NotationType = _original.NotationType, TextColor = _textColorHex, RenderChords = _renderChords.IsChecked == true, Layout = layout, Page = _previewPage, RenderRevision = _original.RenderRevision, PreferredOpeningLayout = _original.PreferredOpeningLayout,
+                NotationType = _original.NotationType, TextColor = _original.TextColor, RenderChords = _original.RenderChords, RenderChordsOverride = Core.ConfigManager.Instance.StructuredScoreRenderChords, Layout = layout, Page = _previewPage, RenderRevision = _original.RenderRevision, PreferredOpeningLayout = _original.PreferredOpeningLayout,
                 PageLinesManual = _pageLinesManual, CombinedPageLinesManual = _combinedPageLinesManual,
                 PageLines = _pageLines?.Select(p => p.ToArray()).ToArray(), CombinedPageLines = _combinedPageLines?.ToArray() };
             if (readNumbers && layout != StructuredScoreLayout.LongPage)
@@ -592,7 +636,7 @@ namespace ImageColorChanger.UI
             {
                 var draft = new StructuredScoreDocument
                 {
-                    ManualPaginationProfiles = _original.ManualPaginationProfiles, RenderChords = _renderChords.IsChecked == true,
+                    ManualPaginationProfiles = _original.ManualPaginationProfiles, RenderChordsOverride = Core.ConfigManager.Instance.StructuredScoreRenderChords,
                     PageLines = _pageLines, PageLinesManual = _pageLinesManual, PageLinesGeometryKey = _pageLinesGeometryKey,
                     CombinedPageLines = _combinedPageLines, CombinedPageLinesManual = _combinedPageLinesManual,
                     CombinedPageLinesGeometryKey = _combinedPageLinesGeometryKey
@@ -605,7 +649,7 @@ namespace ImageColorChanger.UI
             var combinedPlan = sourceChanged && reset ? null : _combinedPageLines?.ToArray();
             bool? combinedManual = sourceChanged && reset ? false : _combinedPageLinesManual;
             string renderRevision = _original.RenderRevision;
-            bool renderChords = _renderChords.IsChecked == true;
+            bool renderChords = Core.ConfigManager.Instance.StructuredScoreRenderChords;
             string pageGeometry = _pageLinesGeometryKey, combinedGeometry = _combinedPageLinesGeometryKey;
             bool manualPage = _pageLinesManual != false && _pageLines != null;
             bool manualCombined = _combinedPageLinesManual != false && _combinedPageLines != null;
@@ -627,7 +671,7 @@ namespace ImageColorChanger.UI
                         ManualPageLinesNeedReflow(pageGeometry, source, StructuredScoreLayout.Paginated, renderChords, renderStyle, cts.Token);
                     bool reflowCombined = layoutOnly && !reconfirmedCuts && manualCombined &&
                         ManualPageLinesNeedReflow(combinedGeometry, source, StructuredScoreLayout.Combined, renderChords, renderStyle, cts.Token);
-                    var availability = new StructuredScoreDocument { Notation = source, RenderRevision = renderRevision, RenderChords = renderChords, RenderStyle=renderStyle, RenderStyleOverride=renderStyle,
+                    var availability = new StructuredScoreDocument { Notation = source, RenderRevision = renderRevision, RenderChordsOverride = renderChords, RenderStyle=renderStyle, RenderStyleOverride=renderStyle,
                         CombinedPageLines = reflowCombined ? null : combinedPlan, CombinedPageLinesManual = reflowCombined ? false : combinedManual };
                     bool canCombine = availability.PrepareSinglePageCombinedAvailability(cts.Token);
                     var selected = layout == StructuredScoreLayout.Combined && !canCombine ? StructuredScoreLayout.Paginated : layout;
@@ -711,13 +755,14 @@ namespace ImageColorChanger.UI
                     {
                         _writing = true; _status.Text = "正在自动保存分页脚本…";
                         var cuts=new StructuredScoreDocument{Id=document.Id,Title=document.Title,Notation=document.Notation,ShigebenId=document.ShigebenId,NotationType=document.NotationType,Layout=document.Layout,Page=document.Page,
+                            CanvasEdits=_original.CanvasEdits?.Clone(),
                             ExpectedNotation=_original.ExpectedNotation??_original.Notation,ExtensionData=_original.ExtensionData,
                             ManualPaginationProfiles = document.ManualPaginationProfiles,
-                            TextColor=_original.TextColor,RenderChords=_original.RenderChords,RenderStyle=document.EffectiveRenderStyle?.Clone(),Lyrics=_original.Lyrics,LyricsFromNotation=_original.LyricsFromNotation,RenderRevision=document.RenderRevision,PreferredOpeningLayout=_original.PreferredOpeningLayout,
+                            TextColor=_original.TextColor,RenderChords=_original.RenderChords,RenderChordsOverride=document.EffectiveRenderChords,RenderStyle=document.EffectiveRenderStyle?.Clone(),RenderStyleOverride=document.EffectiveRenderStyle,Lyrics=_original.Lyrics,LyricsFromNotation=_original.LyricsFromNotation,RenderRevision=document.RenderRevision,PreferredOpeningLayout=_original.PreferredOpeningLayout,
                             PageLines=document.PageLines,CombinedPageLines=document.CombinedPageLines,PageLinesManual=document.PageLinesManual,CombinedPageLinesManual=document.CombinedPageLinesManual,
                             PageLinesGeometryKey=document.PageLinesGeometryKey,CombinedPageLinesGeometryKey=document.CombinedPageLinesGeometryKey};
-                        var oldBands=await Task.Run(()=>StructuredScoreLayoutRenderer.BandIdentity(cuts.Notation,cuts.Layout,CancellationToken.None,cuts.RenderChords,cuts.EffectiveRenderStyle));
-                        var newBands=await Task.Run(()=>StructuredScoreLayoutRenderer.BandIdentity(document.Notation,document.Layout,CancellationToken.None,document.RenderChords,document.EffectiveRenderStyle));
+                        var oldBands=await Task.Run(()=>StructuredScoreLayoutRenderer.BandIdentity(cuts.Notation,cuts.Layout,CancellationToken.None,cuts.EffectiveRenderChords,cuts.EffectiveRenderStyle));
+                        var newBands=await Task.Run(()=>StructuredScoreLayoutRenderer.BandIdentity(document.Notation,document.Layout,CancellationToken.None,document.EffectiveRenderChords,document.EffectiveRenderStyle));
                         if(oldBands!=newBands)throw new ScoreIntegrationException("新配置改变了谱行，分页数字须随配置一起保存，未覆盖当前投影。");
                         await _applyCuts(cuts);
                         StructuredScorePaginationProfiles.Collect(cuts);
@@ -747,6 +792,7 @@ namespace ImageColorChanger.UI
             catch (Exception ex) { if (version == _editVersion && !_closed) _status.Text = "未保存，原方案保留：" + ex.Message; }
             finally { if (version == _editVersion) _busy = false; }
         }
+
         private async Task SaveScoreAsync()
         {
             if (_busy || _writing) return;
@@ -804,7 +850,7 @@ namespace ImageColorChanger.UI
             long version = _editVersion;
             try
             {
-                var previewColor = StructuredScoreDocument.ParseTextColor(document.TextColor ?? _defaultTextColor);
+                var previewColor = StructuredScoreDocument.ParseTextColor(_textColorHex ?? _defaultTextColor);
                 var pages = await RenderPreviewAsync(document, previewColor, cts.Token, (ready,index)=>
                 {
                     if(index!=Math.Min(document.Page,ready.Count-1))return;
