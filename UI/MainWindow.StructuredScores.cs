@@ -437,7 +437,7 @@ namespace ImageColorChanger.UI
 
         private MenuItem BuildStructuredScoreTextColorMenu()
         {
-            var menu = new MenuItem { Header = "代码歌谱", ToolTip = "字色对全部代码歌谱生效，并在重启后保留" };
+            var menu = new MenuItem { Header = "码谱颜色", ToolTip = "字色对全部代码歌谱生效，并在重启后保留" };
             string anchor = _structuredScoreAnchor;
             var color = ResolveStructuredTextColor(_structuredScore);
             foreach (var choice in new[] { ("黄色", "#FFFF00"), ("秋麒麟", "#DAA520"), ("白色", "#FFFFFF"), ("黑色", "#000000") })
@@ -452,7 +452,7 @@ namespace ImageColorChanger.UI
                 menu.Items.Add(item);
             }
             menu.Items.Add(new Separator());
-            var more = new MenuItem { Header = "更多色盘…" };
+            var more = new MenuItem { Header = "自定义颜色" };
             more.Click += (_, _) => { if (_structuredScoreAnchor == anchor) OpenColorPicker(structuredScore: true); };
             menu.Items.Add(more);
             return menu;
