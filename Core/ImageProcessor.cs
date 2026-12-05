@@ -199,6 +199,7 @@ namespace ImageColorChanger.Core
         public SKColor GetTargetColor() => GetYellowColorSettings();
         internal void SetPreparedOriginalMode(bool value) => originalMode = value;
         internal void SetPreparedOriginalDisplayMode(OriginalDisplayMode value) => originalDisplayMode = value;
+        internal void SetPreparedOriginalTopScalePercent(int value) => originalTopScalePercent = NormalizeOriginalTopScalePercent(value);
         internal void SetPreparedColorMode(bool value) => isInverted = value;
         
         /// <summary>
@@ -715,8 +716,7 @@ namespace ImageColorChanger.Core
                 scaleRatio = Math.Min(scaleRatio, maxScale);
             }
 
-            if (originalDisplayMode == OriginalDisplayMode.FitTop &&
-                CurrentStructuredScore?.Layout is not (StructuredScoreLayout.Paginated or StructuredScoreLayout.Combined))
+            if (originalDisplayMode == OriginalDisplayMode.FitTop)
             {
                 double topScale = Math.Max(0.1, Math.Min(1.0, originalTopScalePercent / 100.0));
                 scaleRatio *= topScale;

@@ -12,7 +12,9 @@ namespace ImageColorChanger.UI
         private bool IsStructuredScoreActive => !_structuredShowingImage &&
             _structuredScore != null && _structuredScoreAnchor == _imagePath && !_isLyricsMode && !_isBibleMode;
         private bool IsStructuredScorePaged => IsStructuredScoreActive && UsesStructuredScoreOriginalMode(_structuredScore);
-        private int EffectiveOriginalTopScalePercent => IsStructuredScorePaged ? 100 : _originalTopScalePercent;
+        private int _structuredScoreOriginalTopScalePercent = 100;
+        private int EffectiveOriginalTopScalePercent => _structuredScoreForcedOriginal
+            ? _structuredScoreOriginalTopScalePercent : _originalTopScalePercent;
         private PlaybackMode CurrentImagePlaybackMode => IsStructuredScoreActive
             ? (IsStructuredScorePaged ? PlaybackMode.Original : PlaybackMode.Keyframe)
             : (_originalMode ? PlaybackMode.Original : PlaybackMode.Keyframe);

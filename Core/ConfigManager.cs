@@ -233,6 +233,21 @@ namespace ImageColorChanger.Core
             }
         }
 
+        /// <summary>码谱置顶比例独立保存；旧配置默认100%，不继承普通图片的80%。</summary>
+        public int StructuredScoreOriginalTopScalePercent
+        {
+            get => NormalizeOriginalTopScalePercent(_config.StructuredScoreOriginalTopScalePercent);
+            set
+            {
+                int normalized = NormalizeOriginalTopScalePercent(value);
+                if (_config.StructuredScoreOriginalTopScalePercent != normalized)
+                {
+                    _config.StructuredScoreOriginalTopScalePercent = normalized;
+                    SaveConfig();
+                }
+            }
+        }
+
         public bool StructuredScoreToolbarPinned
         {
             get => _config.StructuredScoreToolbarPinned;
@@ -1552,6 +1567,8 @@ namespace ImageColorChanger.Core
 
         /// <summary>结构化逐页原图子模式（默认：置顶；普通图片偏好不变）。</summary>
         public OriginalDisplayMode StructuredScoreOriginalDisplayMode { get; set; } = OriginalDisplayMode.FitTop;
+
+        public int StructuredScoreOriginalTopScalePercent { get; set; } = 100;
 
         public bool StructuredScoreToolbarPinned { get; set; } = true;
 

@@ -389,7 +389,7 @@ namespace ImageColorChanger.UI
                     {
                         Header = $"{percent}%",
                         IsCheckable = true,
-                        IsChecked = _originalDisplayMode == OriginalDisplayMode.FitTop && _originalTopScalePercent == percent
+                        IsChecked = _originalDisplayMode == OriginalDisplayMode.FitTop && EffectiveOriginalTopScalePercent == percent
                     };
                     percentItem.Click += (s, args) =>
                     {

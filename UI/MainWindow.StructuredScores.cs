@@ -818,6 +818,7 @@ namespace ImageColorChanger.UI
                     if (ImageScaleTransform != null) ImageScaleTransform.ScaleX = ImageScaleTransform.ScaleY = 1.0;
                 }
                 // 每页都执行：未标记文件夹的选择判断不能把结构谱原图显示关掉。
+                _imageProcessor.SetPreparedOriginalTopScalePercent(EffectiveOriginalTopScalePercent);
                 _imageProcessor.SetPreparedOriginalMode(true);
                 ApplyOriginalModeUiState(true);
             }
@@ -827,6 +828,7 @@ namespace ImageColorChanger.UI
                 _structuredScoreForcedOriginal = false; _structuredScoreOriginalPath = null;
                 _originalDisplayMode = _originalDisplayModeBeforeStructuredScore;
                 _imageProcessor.SetPreparedOriginalDisplayMode(_originalDisplayMode);
+                _imageProcessor.SetPreparedOriginalTopScalePercent(EffectiveOriginalTopScalePercent);
                 _currentZoom = _zoomBeforeStructuredScore;
                 if (ImageScaleTransform != null) ImageScaleTransform.ScaleX = ImageScaleTransform.ScaleY = _currentZoom;
                 _imageProcessor.SetPreparedOriginalMode(restoreOriginal);

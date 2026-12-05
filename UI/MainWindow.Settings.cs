@@ -21,6 +21,7 @@ namespace ImageColorChanger.UI
                 _originalDisplayMode = _configManager.OriginalDisplayMode;
                 int topScale = Math.Max(60, Math.Min(100, _configManager.OriginalTopScalePercent));
                 _originalTopScalePercent = 60 + (int)Math.Round((topScale - 60) / 5.0) * 5;
+                _structuredScoreOriginalTopScalePercent = _configManager.StructuredScoreOriginalTopScalePercent;
                 _imageProcessor.OriginalDisplayModeValue = _originalDisplayMode;
                 _imageProcessor.OriginalTopScalePercent = _originalTopScalePercent;
                 if (StructuredScorePinButton != null) StructuredScorePinButton.IsChecked = _configManager.StructuredScoreToolbarPinned;
@@ -120,6 +121,7 @@ namespace ImageColorChanger.UI
                 else
                     _configManager.OriginalDisplayMode = _originalDisplayMode;
                 _configManager.OriginalTopScalePercent = _originalTopScalePercent;
+                _configManager.StructuredScoreOriginalTopScalePercent = _structuredScoreOriginalTopScalePercent;
 
                 // 保存分割图片显示模式偏好到 ConfigManager
                 _configManager.SplitImageDisplayMode = _splitImageDisplayModePreference;

@@ -314,7 +314,7 @@ namespace ImageColorChanger.UI
             _originalDisplayMode = mode;
             if (_structuredScoreForcedOriginal) _structuredScoreOriginalDisplayMode = mode;
             _imageProcessor.OriginalDisplayModeValue = _originalDisplayMode;
-            _imageProcessor.OriginalTopScalePercent = _originalTopScalePercent;
+            _imageProcessor.OriginalTopScalePercent = EffectiveOriginalTopScalePercent;
 
             _imageProcessor.UpdateImage();
             ApplyOriginalZoomTopCenterLayout();
@@ -327,7 +327,7 @@ namespace ImageColorChanger.UI
 
             if (_originalDisplayMode == OriginalDisplayMode.FitTop)
             {
-                ShowStatus($"原图模式: 置顶显示 ({_originalTopScalePercent}%)");
+                ShowStatus($"原图模式: 置顶显示 ({EffectiveOriginalTopScalePercent}%)");
             }
             else if (_originalDisplayMode == OriginalDisplayMode.Stretch)
             {
@@ -342,7 +342,7 @@ namespace ImageColorChanger.UI
         private void SetOriginalTopScalePercent(int percent, bool persist)
         {
             int normalized = NormalizeOriginalTopScalePercent(percent);
-            if (_originalTopScalePercent == normalized)
+            if (EffectiveOriginalTopScalePercent == normalized)
             {
                 if (_originalDisplayMode == OriginalDisplayMode.FitTop)
                 {
@@ -351,8 +351,11 @@ namespace ImageColorChanger.UI
                 return;
             }
 
-            _originalTopScalePercent = normalized;
-            _imageProcessor.OriginalTopScalePercent = _originalTopScalePercent;
+            if (_structuredScoreForcedOriginal)
+                _structuredScoreOriginalTopScalePercent = normalized;
+            else
+                _originalTopScalePercent = normalized;
+            _imageProcessor.OriginalTopScalePercent = EffectiveOriginalTopScalePercent;
 
             if (_originalMode && _originalDisplayMode == OriginalDisplayMode.FitTop)
             {
@@ -366,7 +369,7 @@ namespace ImageColorChanger.UI
                 SaveSettings();
             }
 
-            ShowStatus($"原图置顶缩放: {_originalTopScalePercent}%");
+            ShowStatus($"原图置顶缩放: {EffectiveOriginalTopScalePercent}%");
         }
 
         private static int NormalizeOriginalTopScalePercent(int percent)
