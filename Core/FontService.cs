@@ -452,6 +452,7 @@ namespace ImageColorChanger.Core
         public void ClearCache()
         {
             _fontCache.Clear();
+            Services.OnlineScores.StructuredScoreRenderFontResolver.ClearCache();
 #if DEBUG
             System.Diagnostics.Debug.WriteLine($" [FontService] 字体缓存已清除");
 #endif
@@ -465,7 +466,10 @@ namespace ImageColorChanger.Core
             _isInitialized = false;
             _fontCache.Clear();
             _fontConfig = null;
-            return Initialize();
+            bool initialized = Initialize();
+            // 新目录就绪后撤销旧缓存，避免后台作业在重载期间登记的旧资源留给后续打开。
+            Services.OnlineScores.StructuredScoreRenderFontResolver.ClearCache();
+            return initialized;
         }
 
         #region 私有辅助方法

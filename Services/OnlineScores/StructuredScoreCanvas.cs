@@ -18,6 +18,7 @@ namespace ImageColorChanger.Services.OnlineScores
         internal const string GeometryRevision = "native-score-v2.44-canvas-elements";
         private const string EndingGeometryRevision = "native-score-v2.49-ending-clearance";
         private const string LowDotGeometryRevision = "native-score-v2.50-low-dot-alignment";
+        private const string LyricPunctuationGeometryRevision = "native-score-v2.51-lyric-punctuation-origin";
         public int SchemaVersion { get; set; } = 1;
         public Dictionary<string, Dictionary<string, StructuredScoreCanvasEdit>> Profiles { get; set; } = new(StringComparer.Ordinal);
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -61,8 +62,11 @@ namespace ImageColorChanger.Services.OnlineScores
             bool endings = ExtendedScoreNotationRenderer.HasEndings(document.Notation);
             string previous = endings ? GeometryKey(EndingGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, plan) : original;
             if (document.CanvasEdits?.HasEdits(previous) == true) return previous;
-            return style?.Snapshot.CompactNoteLayout != true && ExtendedScoreNotationRenderer.HasLowDots(document.Notation)
+            string last = style?.Snapshot.CompactNoteLayout != true && ExtendedScoreNotationRenderer.HasLowDots(document.Notation)
                 ? GeometryKey(LowDotGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, plan) : previous;
+            if (document.CanvasEdits?.HasEdits(last) == true) return last;
+            return ExtendedScoreNotationRenderer.HasTrailingLyricPunctuation(document.Notation)
+                ? GeometryKey(LyricPunctuationGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, plan) : last;
         }
         private static string GeometryKey(string revision, string source, StructuredScoreRenderStyle style, bool chords, StructuredScoreLayout layout, object plan)
         {
@@ -73,6 +77,11 @@ namespace ImageColorChanger.Services.OnlineScores
         internal bool UsesLegacyEndingGeometry(string source, StructuredScoreRenderStyle style, bool chords, StructuredScoreLayout layout, object manualPlan, string key)
             => key != null && HasEdits(key) && ExtendedScoreNotationRenderer.HasEndings(source) &&
                 key == GeometryKey(GeometryRevision, source, style, chords, layout, manualPlan);
+        internal bool UsesLegacyLyricPunctuationGeometry(string source, StructuredScoreRenderStyle style, bool chords, StructuredScoreLayout layout, object manualPlan, string key)
+            => key != null && HasEdits(key) && ExtendedScoreNotationRenderer.HasTrailingLyricPunctuation(source) &&
+                (key == GeometryKey(GeometryRevision, source, style, chords, layout, manualPlan) ||
+                 key == GeometryKey(EndingGeometryRevision, source, style, chords, layout, manualPlan) ||
+                 key == GeometryKey(LowDotGeometryRevision, source, style, chords, layout, manualPlan));
         internal bool UsesLegacyLowDotGeometry(string source, StructuredScoreRenderStyle style, bool chords, StructuredScoreLayout layout, object manualPlan, string key)
             => key != null && HasEdits(key) && style?.Snapshot.CompactNoteLayout != true && ExtendedScoreNotationRenderer.HasLowDots(source) &&
                 (key == GeometryKey(GeometryRevision, source, style, chords, layout, manualPlan) ||

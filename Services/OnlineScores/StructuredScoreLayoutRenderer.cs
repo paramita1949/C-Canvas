@@ -285,6 +285,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 layout == StructuredScoreLayout.Combined ? pageLines?.FirstOrDefault() : pageLines;
             bool legacyEndingLayout = canvasEdits?.UsesLegacyEndingGeometry(source, renderStyle, renderChords, layout, manualPlan, canvasProfile) == true;
             bool legacyLowDotLayout = canvasEdits?.UsesLegacyLowDotGeometry(source, renderStyle, renderChords, layout, manualPlan, canvasProfile) == true;
+            bool legacyLyricPunctuation = canvasEdits?.UsesLegacyLyricPunctuationGeometry(source, renderStyle, renderChords, layout, manualPlan, canvasProfile) == true;
             StructuredScoreCanvasPage currentScene = null;
             SKBitmap NewBitmap(int height)
             {
@@ -318,7 +319,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 for (int verse = 0; verse < count; verse++)
                 {
                     if (StopRequested()) return CanceledOutput();
-                    recordings.Add(ExtendedScoreNotationRenderer.RecordCore(source, layout == StructuredScoreLayout.Combined ? null : verse, ct, textColor: textColor, measureOnly: lazyVerses, renderChords: renderChords, renderStyle: renderStyle, captureElements:capture, legacyEndingLayout:legacyEndingLayout, legacyLowDotLayout:legacyLowDotLayout));
+                    recordings.Add(ExtendedScoreNotationRenderer.RecordCore(source, layout == StructuredScoreLayout.Combined ? null : verse, ct, textColor: textColor, measureOnly: lazyVerses, renderChords: renderChords, renderStyle: renderStyle, captureElements:capture, legacyEndingLayout:legacyEndingLayout, legacyLowDotLayout:legacyLowDotLayout, legacyLyricPunctuation:legacyLyricPunctuation));
                 }
                 if (layout != StructuredScoreLayout.LongPage && !ignoreSourcePageBreaks)
                 {
