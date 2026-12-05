@@ -252,14 +252,14 @@ namespace ImageColorChanger.UI
 
         private void StructuredScorePreset_Loaded(object sender, RoutedEventArgs e)
         {
-            Core.ConfigManager.Instance.DefaultScoreRenderStyleChanged += RefreshStructuredScorePreset;
+            Core.ConfigManager.Instance.StructuredScoreFolderRenderStyleChanged += RefreshStructuredScoreFolderPreset;
             Core.ConfigManager.Instance.StructuredScoreTextColorChanged += RefreshStructuredScoreTextColor;
             Core.ConfigManager.Instance.StructuredScoreRenderChordsChanged += RefreshStructuredScoreRenderChords;
         }
 
         private void StructuredScorePreset_Unloaded(object sender, RoutedEventArgs e)
         {
-            Core.ConfigManager.Instance.DefaultScoreRenderStyleChanged -= RefreshStructuredScorePreset;
+            Core.ConfigManager.Instance.StructuredScoreFolderRenderStyleChanged -= RefreshStructuredScoreFolderPreset;
             Core.ConfigManager.Instance.StructuredScoreTextColorChanged -= RefreshStructuredScoreTextColor;
             Core.ConfigManager.Instance.StructuredScoreRenderChordsChanged -= RefreshStructuredScoreRenderChords;
         }
@@ -268,8 +268,8 @@ namespace ImageColorChanger.UI
         {
             if (_structuredScore == null || sender is not System.Windows.Controls.Button button) return;
             var config = Core.ConfigManager.Instance;
-            var global = config.DefaultScoreRenderStyle;
-            string selected = StructuredScoreRenderStyle.ForCurrentEngine(global ?? _structuredScore.RenderStyle)?.BasePresetId ?? "standard-4x3-v1";
+            var current = config.GetStructuredScoreFolderRenderStyle(_structuredScore.OriginPath);
+            string selected = current.BasePresetId;
             var menu = button.ContextMenu;
             menu.PlacementTarget = button;
             menu.Items.Clear();
@@ -280,9 +280,9 @@ namespace ImageColorChanger.UI
                 {
                     try
                     {
-                        // 重选当前方案不覆盖已调整的字号；尚无全局配置时仍须保存。
-                        if (config.DefaultScoreRenderStyle?.BasePresetId != preset.Id)
-                            config.DefaultScoreRenderStyle = StructuredScoreRenderStyle.CreatePreset(preset.Id);
+                        // 重选当前方案不覆盖当前文件夹已调整的字号。
+                        if (config.GetStructuredScoreFolderRenderStyle(_structuredScore.OriginPath).BasePresetId != preset.Id)
+                            config.SetStructuredScoreFolderRenderStyle(_structuredScore.OriginPath, StructuredScoreRenderStyle.CreatePreset(preset.Id));
                         else if (!StructuredViewMatchesRenderStyle(_structuredCurrentView)) RefreshStructuredScorePreset();
                     }
                     catch (Exception ex) { ShowStatus("布局未保存：" + ex.Message); }
@@ -290,6 +290,12 @@ namespace ImageColorChanger.UI
                 menu.Items.Add(item);
             }
             menu.IsOpen = true;
+        }
+
+        private void RefreshStructuredScoreFolderPreset(string folder)
+        {
+            if (!Dispatcher.CheckAccess()) { _ = Dispatcher.BeginInvoke((Action)(() => RefreshStructuredScoreFolderPreset(folder))); return; }
+            if (_structuredScore != null && !StructuredViewMatchesRenderStyle(_structuredCurrentView)) RefreshStructuredScorePreset();
         }
 
         private void RefreshStructuredScoreRenderChords()
@@ -1253,7 +1259,7 @@ namespace ImageColorChanger.UI
             if (folder == null || folder.IsOnlineScoreLibraryRoot || !Directory.Exists(folder.Path) || ResolveRootFolderId(folder) <= 0)
             { ShowStatus("请在本地文件夹内新建歌谱。"); return; }
             var editor = new StructuredScoreEditorWindow(new StructuredScoreDocument
-            { Notation = "T:新歌谱\n1=C 4/4\nQ:1 2 3 4 |5 - - - ||\nC1:<1.>新 歌 谱 文 演\nC2:<2.>第 二 节 歌 词" }, null, StructuredEditorDefaultTextColor()) { Owner = this };
+            { OriginPath = folder.Path, Notation = "T:新歌谱\n1=C 4/4\nQ:1 2 3 4 |5 - - - ||\nC1:<1.>新 歌 谱 文 演\nC2:<2.>第 二 节 歌 词" }, null, StructuredEditorDefaultTextColor()) { Owner = this };
             if (editor.ShowDialog() != true) return;
             string savedPath = null;
             try

@@ -10,17 +10,24 @@ namespace ImageColorChanger.UI
     public sealed class StructuredScoreRenderConfigViewModel
     {
         private readonly StructuredScoreRenderStyle original;
+        private readonly string scorePath;
         private StructuredScoreRenderStyle draft;
         private readonly Dictionary<string,string> errors=new();
         public StructuredScoreRenderStyle Draft => draft?.Clone();
-        public StructuredScoreRenderStyle DisplayStyle => StructuredScoreRenderStyle.ForCurrentEngine(Draft ?? Core.ConfigManager.Instance.DefaultScoreRenderStyle) ?? StructuredScoreRenderStyle.CreatePreset("standard-4x3-v1");
+        public StructuredScoreRenderStyle DisplayStyle => Draft ?? Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(scorePath);
+        public bool IsFolderScoped => !string.IsNullOrWhiteSpace(scorePath);
         public string Error { get; private set; }
         public bool IsValid => Error==null;
         public bool IsDirty => JsonSerializer.Serialize(original)!=JsonSerializer.Serialize(draft);
-        public bool IsLegacy => draft==null && Core.ConfigManager.Instance.DefaultScoreRenderStyle==null;
         public event Action Changed;
         public event Action ValidationChanged;
-        public StructuredScoreRenderConfigViewModel(StructuredScoreRenderStyle value){original=StructuredScoreRenderStyle.ForCurrentEngine(Core.ConfigManager.Instance.DefaultScoreRenderStyle ?? value);draft=original?.Clone();}
+        public StructuredScoreRenderConfigViewModel(StructuredScoreRenderStyle value, string scorePath = null)
+        {
+            this.scorePath = scorePath;
+            original = IsFolderScoped ? Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(scorePath)
+                : StructuredScoreRenderStyle.ForCurrentEngine(value) ?? StructuredScoreRenderStyle.CreatePreset("standard-4x3-v1");
+            draft = original.Clone();
+        }
         public bool Edit(Action<StructuredScoreRenderSnapshot> update,string field="general")
         {
             try { var next=DisplayStyle;update(next.Snapshot);next.Validate();draft=next;errors.Remove(field);Error=errors.Count==0?null:string.Join("\n",errors.Values);ValidationChanged?.Invoke();if(IsValid)Changed?.Invoke();return true; }
@@ -30,12 +37,17 @@ namespace ImageColorChanger.UI
         {style?.Validate();draft=StructuredScoreRenderStyle.ForCurrentEngine(style);errors.Clear();Error=null;ValidationChanged?.Invoke();Changed?.Invoke();}
         public void SelectPreset(StructuredScoreRenderStyle style)
         {
-            // 方案选择立即全局持久化；下一首的旧快照不能覆盖当前选择。
-            style.Validate();Core.ConfigManager.Instance.DefaultScoreRenderStyle=style;Select(style);
+            // 已有文件夹立即持久化；尚无保存位置的歌谱只修改当前草稿。
+            style.Validate();
+            if (IsFolderScoped) Core.ConfigManager.Instance.SetStructuredScoreFolderRenderStyle(scorePath, style);
+            Select(style);
         }
         public void RestorePreset()=>Select(StructuredScoreRenderStyle.CreatePreset(StructuredScoreRenderStyle.Presets.Any(p=>p.Id==DisplayStyle.BasePresetId)?DisplayStyle.BasePresetId:"standard-4x3-v1"));
-        public void ClearSong()=>Select(Core.ConfigManager.Instance.DefaultScoreRenderStyle);
-        public void SaveGlobal()=>Core.ConfigManager.Instance.DefaultScoreRenderStyle=DisplayStyle;
+        public void ReloadFolder()=>Select(Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(scorePath));
+        public void SaveFolder()
+        {
+            if (IsFolderScoped) Core.ConfigManager.Instance.SetStructuredScoreFolderRenderStyle(scorePath, DisplayStyle);
+        }
         public void SetError(string error,string field="general"){errors[field]=error;Error=string.Join("\n",errors.Values);ValidationChanged?.Invoke();}
     }
 }

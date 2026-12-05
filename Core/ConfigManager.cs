@@ -2170,6 +2170,35 @@ namespace ImageColorChanger.Core
         /// 普通图片显示区域背景色（默认：黑色）
         /// </summary>
         public event Action<string> ImageBackgroundColorChanged;
+        public event Action<string> StructuredScoreFolderRenderStyleChanged;
+
+        /// <summary>只读取歌谱所在直接文件夹的版式；未设置时统一使用标准版。</summary>
+        public Services.OnlineScores.StructuredScoreRenderStyle GetStructuredScoreFolderRenderStyle(string scorePath)
+        {
+            string key = StructuredScoreFolderKey(scorePath);
+            var style = key == null ? null : _config.StructuredScoreFolderRenderStyles?.FirstOrDefault(
+                pair => string.Equals(pair.Key, key, StringComparison.OrdinalIgnoreCase)).Value;
+            return Services.OnlineScores.StructuredScoreRenderStyle.ForCurrentEngine(style)
+                ?? Services.OnlineScores.StructuredScoreRenderStyle.CreatePreset("standard-4x3-v1");
+        }
+
+        public void SetStructuredScoreFolderRenderStyle(string scorePath, Services.OnlineScores.StructuredScoreRenderStyle style)
+        {
+            string key = StructuredScoreFolderKey(scorePath);
+            if (key == null) throw new ArgumentException("歌谱文件夹路径无效。", nameof(scorePath));
+            ArgumentNullException.ThrowIfNull(style);
+            style.Validate();
+            var next = new Dictionary<string, Services.OnlineScores.StructuredScoreRenderStyle>(StringComparer.OrdinalIgnoreCase);
+            foreach (var pair in _config.StructuredScoreFolderRenderStyles ?? new()) next[pair.Key] = pair.Value;
+            next[key] = style.Clone();
+            var previous = _config.StructuredScoreFolderRenderStyles;
+            _config.StructuredScoreFolderRenderStyles = next;
+            try { SaveScoreRenderConfig(); }
+            catch { _config.StructuredScoreFolderRenderStyles = previous; throw; }
+            StructuredScoreFolderRenderStyleChanged?.Invoke(key);
+        }
+
+        // 旧全局快照仅保留往返兼容，不再决定当前文件夹的版式。
         public event Action DefaultScoreRenderStyleChanged;
         public Services.OnlineScores.StructuredScoreRenderStyle DefaultScoreRenderStyle
         {
@@ -2715,6 +2744,7 @@ namespace ImageColorChanger.Core
         /// </summary>
         public string ImageBackgroundColor { get; set; } = ImageBackgroundColorCatalog.DefaultColor;
         public Services.OnlineScores.StructuredScoreRenderStyle DefaultScoreRenderStyle { get; set; }
+        public Dictionary<string, Services.OnlineScores.StructuredScoreRenderStyle> StructuredScoreFolderRenderStyles { get; set; } = new();
         public Dictionary<string, Services.OnlineScores.StructuredScoreRenderStyle> ScoreRenderPresets { get; set; } = new();
 
         /// <summary>

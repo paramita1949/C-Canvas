@@ -44,11 +44,14 @@ namespace ImageColorChanger.UI
             DockPanel.SetDock(common,Dock.Top);root.Children.Add(common);
             DockPanel.SetDock(error,Dock.Bottom);root.Children.Add(error);
             root.Children.Add(new ScrollViewer{Content=fields,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
-            model.ValidationChanged+=()=>{error.Foreground=model.IsValid?Brushes.SlateGray:Brushes.Firebrick;error.Text=model.Error ?? (model.IsDirty?"配置草稿，保存后全局生效。":model.IsLegacy?"选择方案后全局生效。":"全局排版");};
+            model.ValidationChanged+=()=>{error.Foreground=model.IsValid?Brushes.SlateGray:Brushes.Firebrick;error.Text=model.Error ?? ScopeHint;};
             model.Changed+=()=>{if(dimensions!=null){var s=model.DisplayStyle.Snapshot;dimensions.Text=$"{s.PageWidth} × {s.PageHeight} px · 上限 {s.MaximumBandsPerPage} 行"+(model.IsDirty?" · 已调整":"");}};
             Rebuild();
         }
         private void Label(string text)=>fields.Children.Add(new TextBlock{Text=text,FontWeight=FontWeights.Medium,Margin=new Thickness(0,10,0,5)});
+        private string ScopeHint => model.IsFolderScoped
+            ? "方案选择立即对当前文件夹生效；字号、间距草稿保存后生效。"
+            : "当前歌谱配置草稿。";
         private sealed record PresetChoice(string Name,string Id){public override string ToString()=>Name;}
         private sealed record Option(string Name,string Value){public override string ToString()=>Name;}
         public void Rebuild()
@@ -58,7 +61,7 @@ namespace ImageColorChanger.UI
             if(color.Parent is Panel cp)cp.Children.Remove(color);
             if(chords.Parent is Panel hp)hp.Children.Remove(chords);
             fields.Children.Clear();common.Children.Clear();var style=model.DisplayStyle;
-            common.Children.Add(new TextBlock{Text="排版方案（全局）",FontWeight=FontWeights.Medium,Margin=new Thickness(0,0,0,5)});preset=new ComboBox{MinHeight=34,MaxDropDownHeight=300,Foreground=Foreground};
+            common.Children.Add(new TextBlock{Text=model.IsFolderScoped?"排版方案（当前文件夹）":"排版方案（当前歌谱）",FontWeight=FontWeights.Medium,Margin=new Thickness(0,0,0,5)});preset=new ComboBox{MinHeight=34,MaxDropDownHeight=300,Foreground=Foreground};
             foreach(var p in StructuredScoreRenderStyle.Presets)preset.Items.Add(new PresetChoice(p.Name,p.Id));
             preset.SelectedItem=preset.Items.Cast<PresetChoice>().FirstOrDefault(c=>c.Id==(selectedPresetId??style.BasePresetId));common.Children.Add(preset);
             preset.SelectionChanged+=(_,_)=>{if(loading)return;var c=(PresetChoice)preset.SelectedItem;try{model.SelectPreset(StructuredScoreRenderStyle.CreatePreset(c.Id));selectedPresetId=c.Id;Rebuild();}catch(Exception ex){model.SetError("选择未保存："+ex.Message);}};
@@ -90,9 +93,9 @@ namespace ImageColorChanger.UI
             fields.Children.Add(MakeExpander("间距与页头",advanced));
             fields.Children.Add(new TextBlock{Text="八度点、线条与连线跟随简谱字号；源谱 Off:hx 仍隐藏和弦。",FontSize=12,TextWrapping=TextWrapping.Wrap,Foreground=Brushes.SlateGray,Margin=new Thickness(0,12,0,0)});
             var actions=new WrapPanel{Margin=new Thickness(0,10,0,0)};
-            AddAction(actions,"恢复方案",()=>{model.RestorePreset();selectedPresetId=model.DisplayStyle.BasePresetId;Rebuild();});AddAction(actions,"恢复全局配置",()=>{model.ClearSong();selectedPresetId=model.DisplayStyle.BasePresetId;Rebuild();});fields.Children.Add(actions);
+            AddAction(actions,"恢复方案",()=>{model.RestorePreset();selectedPresetId=model.DisplayStyle.BasePresetId;Rebuild();});AddAction(actions,"恢复文件夹配置",()=>{model.ReloadFolder();selectedPresetId=model.DisplayStyle.BasePresetId;Rebuild();});fields.Children.Add(actions);
             // 暂时只提供两种方案；保留旧自定义存储，不在界面新增或删除用户方案。
-            loading=false;error.Foreground=model.IsValid?Brushes.SlateGray:Brushes.Firebrick;error.Text=model.Error??(model.IsDirty?"配置草稿，保存后全局生效。":model.IsLegacy?"选择方案后全局生效。":"全局排版");
+            loading=false;error.Foreground=model.IsValid?Brushes.SlateGray:Brushes.Firebrick;error.Text=model.Error??ScopeHint;
         }
         private Expander MakeExpander(string heading,object content)
         {

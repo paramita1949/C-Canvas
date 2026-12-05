@@ -84,7 +84,7 @@ namespace ImageColorChanger.UI
         public StructuredScoreEditorWindow(StructuredScoreDocument document, Func<StructuredScoreDocument, Task> applyCuts, string defaultTextColor)
         {
             StructuredScorePaginationProfiles.Collect(document);
-            _configModel=new(document.RenderStyle);
+            _configModel=new(document.EffectiveRenderStyle, document.OriginPath);
             _original = document; _applyCuts = applyCuts; _textColorHex = defaultTextColor; _defaultTextColor = defaultTextColor;
             _canvasEdits = document.CanvasEdits?.Clone();
             _pageLines = document.PageLines?.Select(p => p.ToArray()).ToArray();
@@ -813,7 +813,7 @@ namespace ImageColorChanger.UI
                             throw new ScoreIntegrationException("合页须在正常字号下完整放入一页且不超过5个谱行，请改用分页。");
                         document.Render(CancellationToken.None);
                     });
-                    if (_configModel.IsDirty) _configModel.SaveGlobal();
+                    if (_configModel.IsDirty) _configModel.SaveFolder();
                     document.RenderStyleOverride = null;
                     Result = document; _numbersDirty = false; _needsAnalysis = false;
                 }
