@@ -19,6 +19,7 @@ namespace ImageColorChanger.Services.OnlineScores
         private const string EndingGeometryRevision = "native-score-v2.49-ending-clearance";
         private const string LowDotGeometryRevision = "native-score-v2.50-low-dot-alignment";
         private const string LyricPunctuationGeometryRevision = "native-score-v2.51-lyric-punctuation-origin";
+        private const string ArcGeometryRevision = "native-score-v2.52-compact-slur-clearance";
         public int SchemaVersion { get; set; } = 1;
         public Dictionary<string, Dictionary<string, StructuredScoreCanvasEdit>> Profiles { get; set; } = new(StringComparer.Ordinal);
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -65,8 +66,11 @@ namespace ImageColorChanger.Services.OnlineScores
             string last = style?.Snapshot.CompactNoteLayout != true && ExtendedScoreNotationRenderer.HasLowDots(document.Notation)
                 ? GeometryKey(LowDotGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, plan) : previous;
             if (document.CanvasEdits?.HasEdits(last) == true) return last;
-            return ExtendedScoreNotationRenderer.HasTrailingLyricPunctuation(document.Notation)
+            string punctuation = ExtendedScoreNotationRenderer.HasTrailingLyricPunctuation(document.Notation)
                 ? GeometryKey(LyricPunctuationGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, plan) : last;
+            if (document.CanvasEdits?.HasEdits(punctuation) == true) return punctuation;
+            return ExtendedScoreNotationRenderer.HasArcs(document.Notation)
+                ? GeometryKey(ArcGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, plan) : punctuation;
         }
         private static string GeometryKey(string revision, string source, StructuredScoreRenderStyle style, bool chords, StructuredScoreLayout layout, object plan)
         {
@@ -86,6 +90,10 @@ namespace ImageColorChanger.Services.OnlineScores
             => key != null && HasEdits(key) && style?.Snapshot.CompactNoteLayout != true && ExtendedScoreNotationRenderer.HasLowDots(source) &&
                 (key == GeometryKey(GeometryRevision, source, style, chords, layout, manualPlan) ||
                  key == GeometryKey(EndingGeometryRevision, source, style, chords, layout, manualPlan));
+        internal bool UsesLegacyArcGeometry(string source, StructuredScoreRenderStyle style, bool chords, StructuredScoreLayout layout, object manualPlan, string key)
+            => key != null && HasEdits(key) && ExtendedScoreNotationRenderer.HasArcs(source) &&
+                new[] { GeometryRevision, EndingGeometryRevision, LowDotGeometryRevision, LyricPunctuationGeometryRevision }
+                    .Any(revision => key == GeometryKey(revision, source, style, chords, layout, manualPlan));
         public void CapturePortable(StructuredScoreDocument document, IReadOnlyList<StructuredScoreCanvasPage> pages, SKColor background, CancellationToken ct)
         {
             var profileKey = document.CanvasProfileKey();
@@ -108,7 +116,7 @@ namespace ImageColorChanger.Services.OnlineScores
                     using var image = SKImage.FromBitmap(bitmap); using var data = image.Encode(SKEncodedImageFormat.Png, 100);
                     stored.Elements.Add(new() { Id = element.Id, Kind = element.Kind, Label = element.Label,
                         Left = left, Top = top, Width = width, Height = height,
-                        Bounds = new[] { b.Left, b.Top, b.Right, b.Bottom }, Png = data.ToArray() });
+                        Bounds = new[] { b.Left, b.Top, b.Right, b.Bottom }, Png = data.ToArray(), ChorusLink = element.ChorusLink });
                 }
                 portable.Pages.Add(stored);
             }
@@ -116,6 +124,13 @@ namespace ImageColorChanger.Services.OnlineScores
             // Build and validate the complete replacement first; failure leaves the live draft untouched.
             var candidate = Clone(); candidate.SchemaVersion = 2; candidate.Portable = portable; candidate.Validate();
             SchemaVersion = 2; Portable = portable;
+        }
+        internal void UpdateChorusLinks(IReadOnlyList<StructuredScoreCanvasPage> pages)
+        {
+            if (Portable == null) return;
+            var links = pages.SelectMany(p => p.Elements).ToDictionary(e => e.Id, e => e.ChorusLink, StringComparer.Ordinal);
+            foreach (var element in Portable.Pages.SelectMany(p => p.Elements))
+                if (links.TryGetValue(element.Id, out var link)) element.ChorusLink = link;
         }
     }
 
@@ -149,6 +164,7 @@ namespace ImageColorChanger.Services.OnlineScores
                         Math.Abs((long)e.Left) > 100000 || Math.Abs((long)e.Top) > 100000 || e.Bounds?.Length != 4 || e.Bounds.Any(v => !float.IsFinite(v) || Math.Abs(v) > 100000) ||
                         e.Bounds[2] <= e.Bounds[0] || e.Bounds[3] <= e.Bounds[1] || e.Png == null || e.Png.Length < 24 || (bytes += e.Png.Length) > MaxBytes * 3L / 4)
                         throw new ScoreIntegrationException("便携画布元素或图片数据无效。");
+                    e.ChorusLink?.Validate();
                     // Read the header, not the decompressed image, while validating untrusted files.
                     using var data = SKData.CreateCopy(e.Png); using var codec = SKCodec.Create(data);
                     if (codec == null || codec.Info.Width != e.Width || codec.Info.Height != e.Height || codec.EncodedFormat != SKEncodedImageFormat.Png)
@@ -240,7 +256,7 @@ namespace ImageColorChanger.Services.OnlineScores
                             using var recorder = new SKPictureRecorder(); var canvas = recorder.BeginRecording(new SKRect(e.Left, e.Top, e.Left + e.Width, e.Top + e.Height));
                             canvas.DrawBitmap(bitmap, e.Left, e.Top);
                             page.Elements.Add(new() { Id = e.Id, Kind = e.Kind, Label = e.Label, Picture = recorder.EndRecording(),
-                                OriginalBounds = new(e.Bounds[0], e.Bounds[1], e.Bounds[2], e.Bounds[3]), OutputScale = 1, Clip = new(0, 0, p.Width, p.Height) });
+                                OriginalBounds = new(e.Bounds[0], e.Bounds[1], e.Bounds[2], e.Bounds[3]), OutputScale = 1, Clip = new(0, 0, p.Width, p.Height), ChorusLink = e.ChorusLink });
                         }
                     }
                     page.BindExisting(result.Count - 1, profile);
@@ -289,6 +305,58 @@ namespace ImageColorChanger.Services.OnlineScores
         public int Height { get; set; }
         public float[] Bounds { get; set; }
         public byte[] Png { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public StructuredScoreChorusLink ChorusLink { get; set; }
+    }
+
+    /// <summary>Correspondence only within an exactly matching parsed chorus. No absolute page coordinates or edits.</summary>
+    public sealed class StructuredScoreChorusLink
+    {
+        public string Group { get; init; }
+        public string Occurrence { get; init; }
+        public int Index { get; init; }
+        internal void Validate()
+        {
+            if (Group?.Length != 64 || Group.Any(c => !Uri.IsHexDigit(c)) || string.IsNullOrEmpty(Occurrence) || Occurrence.Length > 100 || Index is < 0 or >= 12000)
+                throw new ScoreIntegrationException("副歌元素对应身份无效。");
+        }
+        internal static string Fingerprint(IEnumerable<(string Kind, string Label, SKRect Bounds)> source, string scope)
+        {
+            var items = source.ToArray();
+            float left = items.Min(e => e.Bounds.Left), top = items.Min(e => e.Bounds.Top);
+            string Pixel(float v) => Math.Round(v, 1).ToString("F1", CultureInfo.InvariantCulture);
+            string identity = scope + "|" + JsonSerializer.Serialize(items.Select(e => new[] { e.Kind, e.Label,
+                Pixel(e.Bounds.Left - left), Pixel(e.Bounds.Top - top), Pixel(e.Bounds.Width), Pixel(e.Bounds.Height) }));
+            return StructuredScorePortableCanvas.Hash(identity);
+        }
+        internal static void AttachLegacy(StructuredScoreDocument document, IReadOnlyList<StructuredScoreCanvasPage> pages, CancellationToken ct)
+        {
+            if (pages.Count < 2 || pages.SelectMany(p => p.Elements).Any(e => e.ChorusLink != null)) return;
+            IReadOnlyList<StructuredScoreCanvasPage> native = null;
+            try
+            {
+                // Generate correspondence, never replacement pixels. Require every saved source id,
+                // kind and label to match before attaching anything to a frozen old canvas.
+                var snapshot = document.RenderSnapshot(); snapshot.CanvasEdits = document.CanvasEdits.Clone();
+                native = StructuredScoreLayoutRenderer.CreateCanvas(snapshot, SKColors.Yellow, ct);
+                string SourceId(string id) => id[(id.IndexOf(':') + 1)..];
+                var actual = pages.SelectMany(p => p.Elements).ToArray();
+                var expected = native.SelectMany(p => p.Elements).ToArray();
+                if (actual.Length != expected.Length || actual.Select(e => SourceId(e.Id)).Distinct().Count() != actual.Length) return;
+                var byId = expected.GroupBy(e => SourceId(e.Id)).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.Single());
+                if (actual.Any(e => !byId.TryGetValue(SourceId(e.Id), out var other) || other.Kind != e.Kind || other.Label != e.Label)) return;
+                foreach (var occurrence in actual.Where(e => byId[SourceId(e.Id)].ChorusLink != null)
+                    .GroupBy(e => byId[SourceId(e.Id)].ChorusLink.Occurrence))
+                {
+                    var items = occurrence.OrderBy(e => byId[SourceId(e.Id)].ChorusLink.Index).ToArray();
+                    string group = Fingerprint(items.Select(e => (e.Kind, e.Label, e.OriginalBounds)), byId[SourceId(items[0].Id)].ChorusLink.Group);
+                    foreach (var item in items)
+                    { var link = byId[SourceId(item.Id)].ChorusLink; item.ChorusLink = new() { Group = group, Occurrence = link.Occurrence, Index = link.Index }; }
+                }
+            }
+            catch (ScoreIntegrationException) { /* Ambiguous legacy geometry remains page-local, never guessed. */ }
+            finally { if (native != null) foreach (var page in native) page.Dispose(); }
+        }
     }
 
     public sealed class StructuredScoreCanvasEdit
@@ -316,6 +384,7 @@ namespace ImageColorChanger.Services.OnlineScores
         internal float AnchorY;
         internal SKPicture Picture;
         internal List<ScoreCanvasRecording> Children;
+        internal StructuredScoreChorusLink ChorusLink;
         public void Dispose() { Picture?.Dispose(); if (Children != null) foreach (var child in Children) child.Dispose(); }
 
         internal static void Draw(SKCanvas canvas, List<ScoreCanvasRecording> elements, string kind, string label, SKRect bounds, float anchorY, Action<SKCanvas> draw, bool inheritTransform = false)
@@ -346,6 +415,7 @@ namespace ImageColorChanger.Services.OnlineScores
         public string Id { get; internal set; }
         public string Kind { get; internal set; }
         public string Label { get; internal set; }
+        public StructuredScoreChorusLink ChorusLink { get; internal set; }
         public SKRect OriginalBounds { get; internal set; }
         internal SKRect Clip;
         internal SKPicture Picture;
@@ -433,30 +503,59 @@ namespace ImageColorChanger.Services.OnlineScores
         private sealed class VerticalBand
         {
             internal float Top, Bottom;
+            // A conservative slur selection box must not bridge a caption into the notes below.
+            internal float ContentBottom = float.NegativeInfinity;
             internal readonly List<StructuredScoreCanvasElement> Items = new();
         }
         /// <summary>Collapse cleared bands, including a complete caption beside retained slurs.
         /// Use current geometry and retain all shifts as ordinary portable edit offsets.</summary>
         internal Dictionary<string, StructuredScoreCanvasEdit> PlanDeletion(IEnumerable<string> ids)
+            => PlanLayoutChange(ids.Where(ContainsElement).Distinct(StringComparer.Ordinal).ToDictionary(id => id, id =>
+            { var value = GetEdit(id); value.Deleted = true; return value; }, StringComparer.Ordinal), false);
+        internal Dictionary<string, StructuredScoreCanvasEdit> PlanRelocation(Dictionary<string, StructuredScoreCanvasEdit> values)
+            => PlanLayoutChange(values, true);
+        private Dictionary<string, StructuredScoreCanvasEdit> PlanLayoutChange(Dictionary<string, StructuredScoreCanvasEdit> values, bool relocation)
         {
-            var wanted = ids.ToHashSet(StringComparer.Ordinal);
             var visible = Elements.Where(e => !GetEdit(e.Id).Deleted)
                 .Select(e => (Element: e, Bounds: e.Bounds(GetEdit(e.Id)))).OrderBy(e => e.Bounds.Top).ToArray();
-            var result = new Dictionary<string, StructuredScoreCanvasEdit>(StringComparer.Ordinal);
+            var result = values.Where(p => ContainsElement(p.Key) && !GetEdit(p.Key).Deleted)
+                .ToDictionary(p => p.Key, p => p.Value.Clone(), StringComparer.Ordinal);
             var bands = new List<VerticalBand>();
             foreach (var item in visible)
             {
                 var band = bands.LastOrDefault();
-                if (band == null || item.Bounds.Top > band.Bottom + 2)
+                if (band == null || item.Bounds.Top > (float.IsFinite(band.ContentBottom) ? band.ContentBottom : band.Bottom) + 2)
                 { band = new VerticalBand { Top = item.Bounds.Top, Bottom = item.Bounds.Bottom }; bands.Add(band); }
                 band.Bottom = Math.Max(band.Bottom, item.Bounds.Bottom); band.Items.Add(item.Element);
-                if (wanted.Contains(item.Element.Id))
-                { var value = GetEdit(item.Element.Id); value.Deleted = true; result[item.Element.Id] = value; }
+                if (item.Element.Kind != "arc") band.ContentBottom = Math.Max(band.ContentBottom, item.Bounds.Bottom);
             }
             float removed = 0, precedingBottom = 0;
             for (int i = 0; i < bands.Count; i++)
             {
                 var band = bands[i];
+                var captionsInBand = band.Items.Where(e => e.Kind is "annotation" or "label" or "text").ToArray();
+                bool vacatedSide = false;
+                if (relocation && captionsInBand.Length > 0 && band.Items.All(e => e.Kind is "arc" or "annotation" or "label" or "text") &&
+                    captionsInBand.All(e => values.TryGetValue(e.Id, out var value) && !value.Deleted))
+                {
+                    var music = visible.Where(e => !values.ContainsKey(e.Element.Id) && e.Bounds.Bottom > band.Top &&
+                        e.Element.Kind is "note" or "bar" or "dot" or "octave" or "beams" or "lyric" or "arc").ToArray();
+                    if (music.Length > 0)
+                    {
+                        float bodyLeft = music.Min(e => e.Bounds.Left), bodyRight = music.Max(e => e.Bounds.Right);
+                        float beforeLeft = captionsInBand.Min(e => e.Bounds(GetEdit(e.Id)).Left), beforeRight = captionsInBand.Max(e => e.Bounds(GetEdit(e.Id)).Right);
+                        float afterLeft = captionsInBand.Min(e => e.Bounds(values[e.Id]).Left), afterRight = captionsInBand.Max(e => e.Bounds(values[e.Id]).Right);
+                        // Moving the complete caption beside the score clears its former row even
+                        // while the vertical ranges overlap. Require a transition out of the music
+                        // footprint, so subsequent sideways micro-adjustments cannot collapse twice.
+                        vacatedSide = beforeRight > bodyLeft && beforeLeft < bodyRight &&
+                            (afterRight <= bodyLeft - 2 || afterLeft >= bodyRight + 2);
+                    }
+                }
+                var wanted = band.Items.Where(e => result.TryGetValue(e.Id, out var value) &&
+                    (value.Deleted || relocation && e.Kind is "annotation" or "label" or "text" &&
+                        (vacatedSide || e.Bounds(value).Bottom < band.Top - 2 || e.Bounds(value).Top > band.ContentBottom + 2)))
+                    .Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
                 if (band.Items.All(e => wanted.Contains(e.Id)))
                 { if (i + 1 < bands.Count) removed += bands[i + 1].Top - band.Top; continue; }
                 var retained = band.Items.Where(e => !wanted.Contains(e.Id)).ToArray();
@@ -473,9 +572,31 @@ namespace ImageColorChanger.Services.OnlineScores
                 }
                 if (removed > 0)
                     foreach (var element in retained)
-                    { var value = GetEdit(element.Id); value.OffsetY -= removed; result[element.Id] = value; }
+                    {
+                        if (values.ContainsKey(element.Id)) continue; // Keep the user's exact destination.
+                        var value = GetEdit(element.Id); value.OffsetY -= removed; result[element.Id] = value;
+                    }
                 precedingBottom = retained.Max(e => e.Bounds(GetEdit(e.Id)).Bottom) - removed;
             }
+            // A relocated caption is a fixed obstacle. Do not pull the music through its new
+            // location; cap the whole shift, not individual notes, so their relative layout survives.
+            float shiftRatio = 1;
+            var obstacles = visible.Where(e => values.TryGetValue(e.Element.Id, out var v) && !v.Deleted)
+                .Select(e => e.Element.Bounds(values[e.Element.Id])).ToArray();
+            foreach (var item in visible.Where(e => !values.ContainsKey(e.Element.Id) && result.ContainsKey(e.Element.Id)))
+            {
+                float delta = GetEdit(item.Element.Id).OffsetY - result[item.Element.Id].OffsetY;
+                if (delta <= 0) continue;
+                foreach (var obstacle in obstacles)
+                {
+                    if (item.Bounds.Right <= obstacle.Left || item.Bounds.Left >= obstacle.Right || item.Bounds.Bottom <= obstacle.Top) continue;
+                    float safe = Math.Max(0, item.Bounds.Top - obstacle.Bottom - 2);
+                    shiftRatio = Math.Min(shiftRatio, safe / delta);
+                }
+            }
+            if (shiftRatio < 1)
+                foreach (var id in result.Keys.Where(id => !values.ContainsKey(id)).ToArray())
+                { var before = GetEdit(id); result[id].OffsetY = before.OffsetY + (result[id].OffsetY - before.OffsetY) * shiftRatio; }
             return result;
         }
         public StructuredScoreCanvasElement HitTest(float x, float y) => Elements.LastOrDefault(e =>
@@ -511,6 +632,7 @@ namespace ImageColorChanger.Services.OnlineScores
             recorder.BeginRecording(source.Picture.CullRect).DrawPicture(source.Picture);
             var bounds = source.Bounds;
             Elements.Add(new StructuredScoreCanvasElement { Id = prefix + source.Id, Kind = source.Kind, Label = source.Label,
+                ChorusLink = source.ChorusLink,
                 OriginalBounds = new(bounds.Left * scale + x, bounds.Top * scale + y, bounds.Right * scale + x, bounds.Bottom * scale + y),
                 Picture = recorder.EndRecording(), X = x, Y = y, OutputScale = scale,
                 // Caption ink can extend above its anchor band (ending text crosses the header).

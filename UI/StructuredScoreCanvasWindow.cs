@@ -78,6 +78,10 @@ namespace ImageColorChanger.UI
         private StructuredScoreCanvasElement hovered;
         private readonly record struct ElementChange(string Id, StructuredScoreCanvasEdit Before, StructuredScoreCanvasEdit After);
         private readonly record struct Change(int Page, ElementChange[] Elements, string[] BeforeSelection, string[] AfterSelection);
+        private readonly record struct ChorusMember(StructuredScoreCanvasPage Page, StructuredScoreCanvasElement Element);
+        private readonly Dictionary<string, ChorusMember> canvasMembers;
+        private readonly Dictionary<string, ChorusMember[][]> repeatedChoruses;
+        private string chorusSyncNotice = "";
         private StructuredScoreCanvasPage Page => pages[pageIndex];
         private StructuredScoreCanvasElement[] Selection => selectedElements;
         public FrameworkElement Surface => surface;
@@ -118,6 +122,7 @@ namespace ImageColorChanger.UI
             var copy = draft.Clone(); document.CanvasEdits = copy;
             if (copy.Portable == null || !copy.Portable.Matches(document))
                 copy.CapturePortable(document, pages, background, CancellationToken.None);
+            copy.UpdateChorusLinks(pages);
             return copy;
         }
 
@@ -130,6 +135,7 @@ namespace ImageColorChanger.UI
                 var copy = draft.Clone(); document.CanvasEdits = copy;
                 if (copy.Portable == null || !copy.Portable.Matches(document))
                     copy.CapturePortable(document, pages, background, CancellationToken.None);
+                copy.UpdateChorusLinks(pages);
                 return copy;
             });
         }
@@ -141,6 +147,20 @@ namespace ImageColorChanger.UI
             draft = edits?.Clone() ?? new(); draft.Validate();
             var profile = draft.Profile(profileKey);
             foreach (var page in pages) page.Rebind(profile);
+            canvasMembers = pages.SelectMany(p => p.Elements.Select(e => new ChorusMember(p, e))).ToDictionary(m => m.Element.Id, StringComparer.Ordinal);
+            repeatedChoruses = new(StringComparer.Ordinal);
+            foreach (var group in canvasMembers.Values.Where(m => m.Element.ChorusLink != null).GroupBy(m => m.Element.ChorusLink.Group))
+            {
+                var occurrences = group.GroupBy(m => m.Element.ChorusLink.Occurrence)
+                    .Select(g => g.OrderBy(m => m.Element.ChorusLink.Index).ToArray()).ToArray();
+                if (occurrences.Length < 2 || occurrences.Any(g => g.Select(m => m.Element.ChorusLink.Index).Distinct().Count() != g.Length)) continue;
+                if (occurrences.Skip(1).Any(g => !g.Select(m => m.Element.ChorusLink.Index).SequenceEqual(occurrences[0].Select(m => m.Element.ChorusLink.Index)))) continue;
+                // Frozen split pages or malformed/ambiguous correspondence must not be guessed.
+                string Shape(ChorusMember[] members) => StructuredScoreChorusLink.Fingerprint(
+                    members.Select(m => (m.Element.Kind, m.Element.Label, m.Element.OriginalBounds)), "canvas-chorus");
+                if (occurrences.Select(Shape).Distinct().Count() != 1) continue;
+                repeatedChoruses[group.Key] = occurrences;
+            }
             pageIndex = Math.Clamp(initialPage, 0, pages.Count - 1);
             wheelTimer.Tick += (_, _) => EndWheel();
             var tools = new WrapPanel { Orientation = Orientation.Horizontal };
@@ -219,6 +239,7 @@ namespace ImageColorChanger.UI
             surface.LostMouseCapture += (_, _) => { if (dragging || marqueeSelecting) CancelDrag(); };
             UpdatePage();
             MarkSaved();
+            SynchronizeExistingChoruses();
         }
 
         private static Border Chrome(UIElement child)
@@ -370,17 +391,76 @@ namespace ImageColorChanger.UI
         {
             foreach (var pair in values)
             {
-                if (!Page.ContainsElement(pair.Key)) throw new ScoreIntegrationException("画布元素已变化，请重新打开。");
+                if (!canvasMembers.ContainsKey(pair.Key)) throw new ScoreIntegrationException("画布元素已变化，请重新打开。");
                 pair.Value.Validate();
             }
-            var changes = values.Select(pair => new ElementChange(pair.Key, Page.GetEdit(pair.Key), pair.Value.Clone()))
+            values = LinkChorusChanges(values);
+            var changes = values.Select(pair => new ElementChange(pair.Key, canvasMembers[pair.Key].Page.GetEdit(pair.Key), pair.Value.Clone()))
                 .Where(change => !Same(change.Before, change.After)).ToArray();
             if (changes.Length == 0) { RefreshSelection(); return; }
             var beforeSelection = selectedIds.ToArray();
-            foreach (var change in changes) Page.SetEdit(change.Id, change.After);
+            foreach (var change in changes) canvasMembers[change.Id].Page.SetEdit(change.Id, change.After);
             if (clearSelection) selectedIds.Clear();
             AddHistory(new(pageIndex, changes, beforeSelection, selectedIds.ToArray()));
-            RefreshSelection(); ShowBoundsNotice();
+            RefreshSelection(); ShowBoundsNotice(); status.Text += chorusSyncNotice;
+        }
+        private Dictionary<string, StructuredScoreCanvasEdit> LinkChorusChanges(Dictionary<string, StructuredScoreCanvasEdit> values)
+        {
+            var result = values.ToDictionary(p => p.Key, p => p.Value.Clone(), StringComparer.Ordinal);
+            var targets = new HashSet<int>(); int skipped = 0, synchronized = 0;
+            foreach (var group in values.Keys.Select(id => canvasMembers[id]).Where(m => m.Element.ChorusLink != null)
+                .GroupBy(m => m.Element.ChorusLink.Group))
+            {
+                if (!repeatedChoruses.TryGetValue(group.Key, out var occurrences)) continue;
+                string sourceOccurrence = group.First().Element.ChorusLink.Occurrence;
+                var source = occurrences.First(g => g[0].Element.ChorusLink.Occurrence == sourceOccurrence);
+                var template = source.ToDictionary(m => m.Element.ChorusLink.Index,
+                    m => values.TryGetValue(m.Element.Id, out var edit) ? edit : m.Page.GetEdit(m.Element.Id));
+                foreach (var occurrence in occurrences.Where(g => g[0].Element.ChorusLink.Occurrence != sourceOccurrence))
+                {
+                    if (occurrence.Length != template.Count || occurrence.Any(m => !template.ContainsKey(m.Element.ChorusLink.Index))) continue;
+                    var changes = occurrence.ToDictionary(m => m.Element.Id, m => template[m.Element.ChorusLink.Index].Clone(), StringComparer.Ordinal);
+                    if (changes.All(p => Same(p.Value, canvasMembers[p.Key].Page.GetEdit(p.Key)))) continue;
+                    if (!CanPlaceLinkedChorus(occurrence, changes)) { skipped++; continue; }
+                    foreach (var pair in changes) result[pair.Key] = pair.Value;
+                    synchronized++;
+                    foreach (var m in occurrence) targets.Add(m.Page.PageIndex);
+                }
+            }
+            chorusSyncNotice = (synchronized > 0 ? $" 已同步另外 {synchronized} 处相同副歌（涉及 {targets.Count} 页），可一次撤销。" : "") +
+                (skipped > 0 ? $" {skipped} 处副歌空间不足，未覆盖该处布局。" : "");
+            return result;
+        }
+        private static bool Overlaps(SKRect a, SKRect b) => a.Left < b.Right - .5f && a.Right > b.Left + .5f && a.Top < b.Bottom - .5f && a.Bottom > b.Top + .5f;
+        private bool CanPlaceLinkedChorus(ChorusMember[] occurrence, Dictionary<string, StructuredScoreCanvasEdit> values)
+        {
+            foreach (var member in occurrence)
+            {
+                var element = member.Element; var page = member.Page;
+                var before = page.GetEdit(element.Id); var after = values[element.Id]; after.Validate();
+                if (after.Deleted || Same(before, after)) continue;
+                var b = element.Bounds(before); var a = element.Bounds(after);
+                if (a.Left < Math.Min(0, b.Left) - .5f || a.Top < Math.Min(0, b.Top) - .5f ||
+                    a.Right > Math.Max(page.Width, b.Right) + .5f || a.Bottom > Math.Max(page.Height, b.Bottom) + .5f) return false;
+                foreach (var other in page.Elements.Where(e => !values.ContainsKey(e.Id)))
+                {
+                    var edit = page.GetEdit(other.Id); if (edit.Deleted) continue;
+                    var obstacle = other.Bounds(edit);
+                    if (Overlaps(a, obstacle) && (before.Deleted || !Overlaps(b, obstacle))) return false;
+                }
+            }
+            return true;
+        }
+        private void SynchronizeExistingChoruses()
+        {
+            var values = new Dictionary<string, StructuredScoreCanvasEdit>(StringComparer.Ordinal);
+            foreach (var occurrences in repeatedChoruses.Values)
+            {
+                var source = occurrences.OrderBy(g => g.Min(m => m.Page.PageIndex))
+                    .FirstOrDefault(g => g.Any(m => !Same(m.Page.GetEdit(m.Element.Id), new())));
+                if (source != null) foreach (var m in source) values[m.Element.Id] = m.Page.GetEdit(m.Element.Id);
+            }
+            if (values.Count > 0) Commit(values);
         }
         private void SelectAll() { CancelDrag(); SelectSet(Page.Elements.Where(e => !Page.GetEdit(e.Id).Deleted)); }
         private void DeleteSelection()
@@ -391,12 +471,21 @@ namespace ImageColorChanger.UI
             Commit(values, clearSelection: true);
             if (values.Count > 0) status.Text = $"已删除 {values.Count(v => v.Value.Deleted)} 个元素" +
                 (moved > 0 ? $"；下方 {moved} 个元素已整体上移，可一次撤销。" : "，可撤销。") + "原始谱文不变。";
+            status.Text += chorusSyncNotice;
         }
         private void RestoreSelection() { CancelDrag(); Commit(Selection.ToDictionary(e => e.Id, _ => new StructuredScoreCanvasEdit())); }
         private void MoveSelection(float dx, float dy)
         {
-            Commit(Selection.Where(e => !Page.GetEdit(e.Id).Deleted).ToDictionary(e => e.Id, e =>
+            CommitRelocation(Selection.Where(e => !Page.GetEdit(e.Id).Deleted).ToDictionary(e => e.Id, e =>
             { var value = Page.GetEdit(e.Id); value.OffsetX += dx; value.OffsetY += dy; return value; }));
+        }
+        private void CommitRelocation(Dictionary<string, StructuredScoreCanvasEdit> values)
+        {
+            var plan = Page.PlanRelocation(values);
+            int moved = plan.Count(p => !values.ContainsKey(p.Key) && p.Value.OffsetY < Page.GetEdit(p.Key).OffsetY);
+            Commit(plan);
+            if (moved > 0) status.Text = $"已移动选中元素；下方 {moved} 个元素已整体上移，可一次撤销。原始谱文不变。";
+            if (moved > 0) status.Text += chorusSyncNotice;
         }
         private void AddHistory(Change change)
         {
@@ -581,8 +670,9 @@ namespace ImageColorChanger.UI
             ClearAlignment();
             if (wasDragging)
             {
-                var changes = dragBefore.Select(pair => new ElementChange(pair.Key, pair.Value, Page.GetEdit(pair.Key))).Where(change => !Same(change.Before, change.After)).ToArray();
-                if (changes.Length > 0) AddHistory(new(pageIndex, changes, selectedIds.ToArray(), selectedIds.ToArray()));
+                var values = dragBefore.ToDictionary(pair => pair.Key, pair => Page.GetEdit(pair.Key));
+                foreach (var pair in dragBefore) Page.SetEdit(pair.Key, pair.Value);
+                CommitRelocation(values);
             }
             surface.ReleaseMouseCapture(); RefreshSelection(); ShowBoundsNotice();
         }
@@ -631,9 +721,9 @@ namespace ImageColorChanger.UI
         {
             wheelTimer.Stop(); if (wheelBefore == null) return;
             var before = wheelBefore; wheelBefore = null;
-            var changes = before.Select(p => new ElementChange(p.Key, p.Value, Page.GetEdit(p.Key))).Where(c => !Same(c.Before, c.After)).ToArray();
-            if (changes.Length > 0) AddHistory(new(pageIndex, changes, selectedIds.ToArray(), selectedIds.ToArray()));
-            RefreshSelection(); ShowBoundsNotice();
+            var values = before.ToDictionary(p => p.Key, p => Page.GetEdit(p.Key));
+            foreach (var pair in before) Page.SetEdit(pair.Key, pair.Value);
+            Commit(values);
         }
         public void HandleKey(KeyEventArgs e)
         {

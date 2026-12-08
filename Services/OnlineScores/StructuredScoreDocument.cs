@@ -36,7 +36,7 @@ namespace ImageColorChanger.Services.OnlineScores
         public int NotationType { get; set; }
         // 旧PNG中没有此字段，导入时必须刷新像素，不能沿用旧解析器生成的预览。
         public string RenderRevision { get; set; }
-        internal const string CurrentRenderRevision = "native-score-v2.51-lyric-punctuation-origin-r2";
+        internal const string CurrentRenderRevision = "native-score-v2.52-compact-slur-clearance-chorus-link";
         /// <summary>按原谱与实际版式严格匹配的人工画布编辑；旧谱缺省保持自动排版。</summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public StructuredScoreCanvasEdits CanvasEdits { get; set; }
@@ -250,7 +250,12 @@ namespace ImageColorChanger.Services.OnlineScores
         public IReadOnlyList<StructuredScoreCanvasPage> CreateCanvas(SKColor color, CancellationToken ct)
         {
             Validate();
-            if (CanvasEdits?.Portable?.Matches(this) == true) return CanvasEdits.Portable.Open(CanvasEdits, ct);
+            if (CanvasEdits?.Portable?.Matches(this) == true)
+            {
+                var pages = CanvasEdits.Portable.Open(CanvasEdits, ct);
+                try { StructuredScoreChorusLink.AttachLegacy(this, pages, ct); return pages; }
+                catch { foreach (var page in pages) page.Dispose(); throw; }
+            }
             return StructuredScoreLayoutRenderer.CreateCanvas(this, color, ct);
         }
 
@@ -301,6 +306,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 Layout == StructuredScoreLayout.Combined && CombinedPageLinesManual == true ? CombinedPageLines : null;
             if (CanvasEdits?.UsesLegacyEndingGeometry(Notation, renderStyle, renderChords, Layout, canvasPlan, StructuredScoreCanvasEdits.Key(this, renderStyle, renderChords)) == true) return;
             if (CanvasEdits?.UsesLegacyLowDotGeometry(Notation, renderStyle, renderChords, Layout, canvasPlan, StructuredScoreCanvasEdits.Key(this, renderStyle, renderChords)) == true) return;
+            if (CanvasEdits?.UsesLegacyArcGeometry(Notation, renderStyle, renderChords, Layout, canvasPlan, StructuredScoreCanvasEdits.Key(this, renderStyle, renderChords)) == true) return;
             string geometry = StructuredScoreRenderStyleResolver.GeometryKey(renderStyle) + "|chords=" + renderChords;
             StructuredScorePaginationProfiles.Restore(this, geometry);
             // 只有几何签名明确等于自动签名时，旧的null来源才可安全迁移为自动；其余仍保守保护人工切点。
