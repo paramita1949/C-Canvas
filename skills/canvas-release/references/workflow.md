@@ -7,7 +7,7 @@
 - TARGET：`D:/img/Canvas`；技术项目 `ImageColorChanger.csproj`、输出 `CanvasCast.dll`。
 - 用 Git remote 实时确认仓库，目前 `paramita1949/C-Canvas`。不硬编码历史版本、build号、SHA 或日期。
 - 新版本按当前四段版本递增：末段加一至 9；到 9 后归零并向前一段进一，必要时连续进位（如 `6.1.3.9 → 6.1.4.0`、`6.9.9.9 → 7.0.0.0`），用户明确版本优先。元数据同步 `Version/FileVersion/AssemblyVersion`、`CHANGELOG.md`、`updata/latest.txt`（纯版本）和 `updata/read.txt`（唯一总日志：顶部新增本版条目，仅保留最近10次版本更新，超出时删除最旧条目）。日期来自本次 changelog。
-- `updata/versions.txt` 是网盘实际可下载包索引，不是 Git push 时臆造的发布历史。commit 使用明确 allowlist，不 `git add .`，不动无关 dirty 文件。
+- `updata/versions.txt` 是网盘实际可下载包索引，不是 Git push 时臆造的发布历史。发布时把主仓库全部已完成、可发布的源码、必要资源和维护文档汇总为一次提交，不只提交当前聊天改动，不按功能拆分。未提交不等于未完成；真正未完成的内容须明确说明，再决定延后或排除。明确 allowlist 用于排除凭据、临时产物和用户数据，不用于遗漏其他聊天已完成的业务改动；不盲目 `git add .`。
 - `updata/read.txt` 是唯一总更新日志；发布上传时更新网盘根路径 `/read.txt`。禁止新增/维护 `release-notes-versions.txt`，禁止把日志拆成逐版本文件清单供更新窗口遍历、筛选或拼接。`versions.txt` 仍只负责包库存与回退版本列表。
 - 版本回退说明仍按目标版本的版本目录读取（如 `/v{version}/read.txt`）；它不是更新窗口总日志来源。上传总日志时不得把整份总日志误当作该版本的独立回退说明；仅在发布包配置提供独立单版本说明时上传该文件。
 - 版本发布不做发布前本地主工程/Release build；推送后只用该 SHA 的 GitHub Actions CI 构建并产出发布包。CI 失败需要定位时，才按报错做最小本地诊断；CI 成功后不再重复本地构建。版本/文案-only 只做必要的元数据一致性核对。
@@ -40,6 +40,8 @@
 用 `gh auth status`、`gh run list/view --json headSha,status,conclusion` 找**本次提交**，等待该 run success。通过 `gh api repos/{owner}/{repo}/releases/tags/{tag}` 核对 assets；`gh release download {tag} --pattern Canvas-Update.zip --dir {run}/CI-original` 下载，核验 GitHub digest、size。若 digest 未提供，记录缺项，不能宣称已匹配官方 digest。
 
 从包 DLL 读取 File/AssemblyVersion 与 ProductVersion（含 Git SHA），不信桌面文件名。原始包归档后解到隔离 CI-input，保护输出独立目录。
+
+后续原始 `Canvas-Update.zip` 不得包含 `data/splash` 目录或其中的文件；CI 在压包后检查这一点，不再要求开屏图片数量或图片哈希匹配。保护重压只替换 DLL，不补入开屏图片。源目录、完整 `YongMu.zip` 的正式资源和用户已有图片保持不变；不自动修改已发布的旧更新包。
 
 ```powershell
 & 'C:/Program Files (x86)/Eziriz/.NET Reactor/dotNET_Reactor.Console.exe' `

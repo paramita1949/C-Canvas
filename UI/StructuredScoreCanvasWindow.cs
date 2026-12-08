@@ -387,8 +387,10 @@ namespace ImageColorChanger.UI
         {
             CancelDrag();
             var values = Page.PlanDeletion(selectedIds);
+            int moved = values.Count(v => !v.Value.Deleted && v.Value.OffsetY < Page.GetEdit(v.Key).OffsetY);
             Commit(values, clearSelection: true);
-            if (values.Count > 0) status.Text = $"已删除 {values.Count(v => v.Value.Deleted)} 个元素；清空的整行已补空白，可一次撤销。原始谱文不变。";
+            if (values.Count > 0) status.Text = $"已删除 {values.Count(v => v.Value.Deleted)} 个元素" +
+                (moved > 0 ? $"；下方 {moved} 个元素已整体上移，可一次撤销。" : "，可撤销。") + "原始谱文不变。";
         }
         private void RestoreSelection() { CancelDrag(); Commit(Selection.ToDictionary(e => e.Id, _ => new StructuredScoreCanvasEdit())); }
         private void MoveSelection(float dx, float dy)

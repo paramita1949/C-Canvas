@@ -18,12 +18,6 @@ namespace ImageColorChanger.UI
         private long _structuredScoreVersion;
         private long _structuredOpenVersion;
         private CancellationTokenSource _structuredOpenCancellation;
-        private bool _structuredScoreForcedOriginal;
-        private bool _originalModeBeforeStructuredScore;
-        private string _structuredScoreOriginalPath;
-        private Core.OriginalDisplayMode _originalDisplayModeBeforeStructuredScore;
-        private Core.OriginalDisplayMode? _structuredScoreOriginalDisplayMode;
-        private double _zoomBeforeStructuredScore;
         private sealed class StructuredScoreView
         {
             public StructuredScoreDocument Document { get; init; }
@@ -218,14 +212,11 @@ namespace ImageColorChanger.UI
         {
             if (frame == null || !CanShowStructuredScoreImage() || _isLyricsMode) return false;
             var restore = _imageProcessor.CaptureImageRestoreAction();
-            var state = (_structuredScoreForcedOriginal, _structuredScoreOriginalPath, _originalModeBeforeStructuredScore,
-                _originalDisplayModeBeforeStructuredScore, _zoomBeforeStructuredScore, _originalMode, _originalDisplayMode, _currentZoom);
+            var navigation = OriginalImageView.CaptureNavigation();
+            var state = (_originalMode, _currentZoom);
             try
             {
-                var originalView = CloneStructuredScore(_structuredScore); originalView.Layout = StructuredScoreLayout.Paginated;
-                ApplyStructuredScoreViewingMode(_structuredScoreAnchor, originalView, false);
-                _currentZoom = 1.0;
-                if (ImageScaleTransform != null) ImageScaleTransform.ScaleX = ImageScaleTransform.ScaleY = 1.0;
+                ApplyOriginalImageViewContent(Services.Images.OriginalImageContent.ScoreReferenceImage, _structuredScoreAnchor, false);
                 _imageProcessor.CurrentStructuredScore = null;
                 _imageProcessor.SetPreparedColorMode(_isColorEffectEnabled);
                 if (!_imageProcessor.LoadPreparedImage(_structuredScoreAnchor, frame)) throw new IOException("图片显示失败。");
@@ -233,8 +224,8 @@ namespace ImageColorChanger.UI
             catch
             {
                 restore();
-                (_structuredScoreForcedOriginal, _structuredScoreOriginalPath, _originalModeBeforeStructuredScore,
-                    _originalDisplayModeBeforeStructuredScore, _zoomBeforeStructuredScore, _originalMode, _originalDisplayMode, _currentZoom) = state;
+                OriginalImageView.RestoreNavigation(navigation);
+                (_originalMode, _currentZoom) = state;
                 if (ImageScaleTransform != null) ImageScaleTransform.ScaleX = ImageScaleTransform.ScaleY = _currentZoom;
                 ApplyOriginalModeUiState(_originalMode);
                 throw;
@@ -692,7 +683,7 @@ namespace ImageColorChanger.UI
         }
 
         private static bool UsesStructuredScoreOriginalMode(StructuredScoreDocument document) =>
-            document?.Layout is StructuredScoreLayout.Paginated or StructuredScoreLayout.Combined;
+            StructuredScorePresentationPolicy.UsesOriginalMode(document);
 
         private static bool PrepareSinglePageCombinedAvailability(StructuredScoreDocument document, CancellationToken ct,
             Utils.StructuredScorePerfTrace trace = null)
@@ -792,8 +783,6 @@ namespace ImageColorChanger.UI
             UpdateImageZoomControlsVisibility();
             if (layoutChanged)
             {
-                if (!_structuredScoreForcedOriginal) _currentZoom = _originalMode ? _originalModeZoomRatio : 1.0;
-                ImageScaleTransform.ScaleX = ImageScaleTransform.ScaleY = _currentZoom;
                 UpdateImageZoomControlsVisibility(); UpdateFloatingCompositePlayButton();
             }
             UpdateProjection();
@@ -802,50 +791,8 @@ namespace ImageColorChanger.UI
             return true;
         }
 
-        private void ApplyStructuredScoreViewingMode(string path, StructuredScoreDocument document, bool markedOriginal)
-        {
-            if (UsesStructuredScoreOriginalMode(document))
-            {
-                bool entering = !_structuredScoreForcedOriginal || path != _structuredScoreOriginalPath;
-                if (!_structuredScoreForcedOriginal)
-                {
-                    _originalModeBeforeStructuredScore = _originalMode;
-                    _originalDisplayModeBeforeStructuredScore = _originalDisplayMode;
-                    _zoomBeforeStructuredScore = _currentZoom;
-                }
-                _structuredScoreForcedOriginal = true; _structuredScoreOriginalPath = path;
-                if (entering)
-                {
-                    // 分页和合页都直接原图显示；新歌不继承旧缩放，同首翻页保留手动缩放。
-                    _originalDisplayMode = _configManager?.StructuredScoreOriginalDisplayMode ??
-                        _structuredScoreOriginalDisplayMode ?? Core.OriginalDisplayMode.FitTop;
-                    _imageProcessor.SetPreparedOriginalDisplayMode(_originalDisplayMode);
-                    _currentZoom = 1.0;
-                    if (ImageScaleTransform != null) ImageScaleTransform.ScaleX = ImageScaleTransform.ScaleY = 1.0;
-                }
-                // 每页都执行：未标记文件夹的选择判断不能把结构谱原图显示关掉。
-                _imageProcessor.SetPreparedOriginalTopScalePercent(EffectiveOriginalTopScalePercent);
-                _imageProcessor.SetPreparedOriginalMode(true);
-                ApplyOriginalModeUiState(true);
-            }
-            else if (_structuredScoreForcedOriginal)
-            {
-                bool restoreOriginal = markedOriginal || (path == _structuredScoreOriginalPath && _originalModeBeforeStructuredScore);
-                _structuredScoreForcedOriginal = false; _structuredScoreOriginalPath = null;
-                _originalDisplayMode = _originalDisplayModeBeforeStructuredScore;
-                _imageProcessor.SetPreparedOriginalDisplayMode(_originalDisplayMode);
-                _imageProcessor.SetPreparedOriginalTopScalePercent(EffectiveOriginalTopScalePercent);
-                _currentZoom = _zoomBeforeStructuredScore;
-                if (ImageScaleTransform != null) ImageScaleTransform.ScaleX = ImageScaleTransform.ScaleY = _currentZoom;
-                _imageProcessor.SetPreparedOriginalMode(restoreOriginal);
-                ApplyOriginalModeUiState(restoreOriginal);
-            }
-            if (document?.Layout == StructuredScoreLayout.LongPage)
-            {
-                _imageProcessor.SetPreparedOriginalMode(false);
-                ApplyOriginalModeUiState(false);
-            }
-        }
+        private void ApplyStructuredScoreViewingMode(string path, StructuredScoreDocument document, bool markedOriginal) =>
+            ApplyOriginalImageViewContent(StructuredScorePresentationPolicy.Content(document), path, markedOriginal);
 
         private async Task<bool> PrepareStructuredImageAsync(string path)
         {

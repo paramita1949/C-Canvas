@@ -299,14 +299,7 @@ namespace ImageColorChanger.UI
                     // 强制更新投影窗口
                     if (_projectionManager?.IsProjectionActive == true && _imageProcessor?.CurrentImage != null)
                     {
-                        _projectionManager.UpdateProjectionImage(
-                            _imageProcessor.CurrentImage,
-                            _isColorEffectEnabled,
-                            _currentZoom,
-                            true,  // 修复：脚本播放时也是原图模式，应该传true而不是false
-                            _originalDisplayMode,  // 使用当前的显示模式设置
-                            _originalTopScalePercent
-                        );
+                        SyncImageViewProjection();
                     }                }
                 catch (Exception)
                 {                }

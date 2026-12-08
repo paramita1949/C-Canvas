@@ -61,13 +61,7 @@ namespace ImageColorChanger.UI
 
                 if (_projectionManager?.IsProjecting == true)
                 {
-                    _projectionManager.UpdateProjectionImage(
-                        _imageProcessor.CurrentImage,
-                        _isColorEffectEnabled,
-                        newZoom,
-                        _originalMode,
-                        _originalDisplayMode,
-                        EffectiveOriginalTopScalePercent);
+                    SyncImageViewProjection();
                 }
             }
             else
@@ -116,14 +110,7 @@ namespace ImageColorChanger.UI
                 // 更新投影屏幕
                 if (_projectionManager?.IsProjecting == true)
                 {
-                    _projectionManager.UpdateProjectionImage(
-                        _imageProcessor.CurrentImage,
-                        _isColorEffectEnabled,
-                        1.0,
-                        _originalMode,
-                        _originalDisplayMode,
-                        EffectiveOriginalTopScalePercent
-                    );
+                    SyncImageViewProjection();
                 }
             }
             else
@@ -163,33 +150,18 @@ namespace ImageColorChanger.UI
 
         private void SetZoom(double zoom)
         {
-            _currentZoom = Math.Max(MinZoom, Math.Min(MaxZoom, zoom));
-            
-            ImageScaleTransform.ScaleX = _currentZoom;
-            ImageScaleTransform.ScaleY = _currentZoom;
-
+            _currentZoom = Services.Images.OriginalImageLayoutPolicy.NormalizeZoom(zoom);
+            if (_originalMode)
+            {
+                OriginalImageView.SetZoom(_currentZoom);
+                _currentZoom = OriginalImageView.ZoomRatio;
+                _imageProcessor?.SetPreparedOriginalView(OriginalImageView.Snapshot(true, _currentZoom));
+            }
+            ImageScaleTransform.ScaleX = ImageScaleTransform.ScaleY = _currentZoom;
             if (_originalMode)
             {
                 ApplyOriginalZoomTopCenterLayout();
-
-                // 原图模式下，滚轮缩放值实时持久化。
-                if (_configManager != null && !_structuredScoreForcedOriginal)
-                {
-                    _originalModeZoomRatio = _currentZoom;
-                    _configManager.OriginalModeZoomRatio = _currentZoom;
-                }
-
-                // 原图模式缩放也要实时同步到投影窗口。
-                if (!_isSwitchingImageLyrics && _projectionManager?.IsProjecting == true && _imageProcessor?.CurrentImage != null)
-                {
-                    _projectionManager.UpdateProjectionImage(
-                        _imageProcessor.CurrentImage,
-                        _isColorEffectEnabled,
-                        _currentZoom,
-                        _originalMode,
-                        _originalDisplayMode,
-                        EffectiveOriginalTopScalePercent);
-                }
+                SyncImageViewProjection();
             }
         }
 
@@ -221,9 +193,8 @@ namespace ImageColorChanger.UI
 
         private bool ShouldUseOriginalTopAlignedZoomLayout()
         {
-            return _originalMode &&
-                   (UsesStructuredScoreOriginalMode(_imageProcessor?.CurrentStructuredScore) ||
-                    (_originalDisplayMode == OriginalDisplayMode.FitTop && Math.Abs(_currentZoom - 1.0) > 0.001));
+            return Services.Images.OriginalImageLayoutPolicy.ShouldAlignTop(_originalMode,
+                UsesStructuredScoreOriginalMode(_imageProcessor?.CurrentStructuredScore), _originalDisplayMode);
         }
 
         /// <summary>
@@ -311,19 +282,8 @@ namespace ImageColorChanger.UI
 
         private void SetOriginalDisplayMode(OriginalDisplayMode mode, bool persist)
         {
-            _originalDisplayMode = mode;
-            if (_structuredScoreForcedOriginal) _structuredScoreOriginalDisplayMode = mode;
-            _imageProcessor.OriginalDisplayModeValue = _originalDisplayMode;
-            _imageProcessor.OriginalTopScalePercent = EffectiveOriginalTopScalePercent;
-
-            _imageProcessor.UpdateImage();
-            ApplyOriginalZoomTopCenterLayout();
-            UpdateProjection();
-
-            if (persist)
-            {
-                SaveSettings();
-            }
+            OriginalImageView.SetDisplayMode(mode, persist);
+            RefreshOriginalImageView();
 
             if (_originalDisplayMode == OriginalDisplayMode.FitTop)
             {
@@ -351,33 +311,18 @@ namespace ImageColorChanger.UI
                 return;
             }
 
-            if (_structuredScoreForcedOriginal)
-                _structuredScoreOriginalTopScalePercent = normalized;
-            else
-                _originalTopScalePercent = normalized;
-            _imageProcessor.OriginalTopScalePercent = EffectiveOriginalTopScalePercent;
+            OriginalImageView.SetTopPercent(normalized, persist);
 
             if (_originalMode && _originalDisplayMode == OriginalDisplayMode.FitTop)
             {
-                _imageProcessor.UpdateImage();
-                ApplyOriginalZoomTopCenterLayout();
-                UpdateProjection();
-            }
-
-            if (persist)
-            {
-                SaveSettings();
+                RefreshOriginalImageView();
             }
 
             ShowStatus($"原图置顶缩放: {EffectiveOriginalTopScalePercent}%");
         }
 
-        private static int NormalizeOriginalTopScalePercent(int percent)
-        {
-            int clamped = Math.Max(60, Math.Min(100, percent));
-            int step = (int)Math.Round((clamped - 60) / 5.0);
-            return 60 + step * 5;
-        }
+        private static int NormalizeOriginalTopScalePercent(int percent) =>
+            Services.Images.OriginalImageLayoutPolicy.NormalizeTopPercent(percent);
 
         private void ImageDisplay_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {

@@ -435,8 +435,8 @@ namespace ImageColorChanger.Services.OnlineScores
             internal float Top, Bottom;
             internal readonly List<StructuredScoreCanvasElement> Items = new();
         }
-        /// <summary>Collapse only a fully deleted horizontal content band. Use current geometry,
-        /// not original notation pagination; retain all shifts as ordinary portable edit offsets.</summary>
+        /// <summary>Collapse cleared bands, including a complete caption beside retained slurs.
+        /// Use current geometry and retain all shifts as ordinary portable edit offsets.</summary>
         internal Dictionary<string, StructuredScoreCanvasEdit> PlanDeletion(IEnumerable<string> ids)
         {
             var wanted = ids.ToHashSet(StringComparer.Ordinal);
@@ -453,15 +453,28 @@ namespace ImageColorChanger.Services.OnlineScores
                 if (wanted.Contains(item.Element.Id))
                 { var value = GetEdit(item.Element.Id); value.Deleted = true; result[item.Element.Id] = value; }
             }
-            float removed = 0;
+            float removed = 0, precedingBottom = 0;
             for (int i = 0; i < bands.Count; i++)
             {
                 var band = bands[i];
                 if (band.Items.All(e => wanted.Contains(e.Id)))
                 { if (i + 1 < bands.Count) removed += bands[i + 1].Top - band.Top; continue; }
-                if (removed == 0) continue;
-                foreach (var element in band.Items.Where(e => !wanted.Contains(e.Id)))
-                { var value = GetEdit(element.Id); value.OffsetY -= removed; result[element.Id] = value; }
+                var retained = band.Items.Where(e => !wanted.Contains(e.Id)).ToArray();
+                var captions = band.Items.Where(e => wanted.Contains(e.Id)).ToArray();
+                if (retained.All(e => e.Kind == "arc") && captions.Length > 0 &&
+                    captions.All(e => e.Kind is "annotation" or "label" or "text"))
+                {
+                    // A slur's conservative bounds can share the caption's band. Keep the slur,
+                    // but remove the caption height rather than requiring deletion of music.
+                    float captionHeight = captions.Max(e => e.Bounds(GetEdit(e.Id)).Bottom) -
+                        captions.Min(e => e.Bounds(GetEdit(e.Id)).Top);
+                    float clearance = band.Top - removed - precedingBottom - 2;
+                    removed += Math.Max(0, Math.Min(captionHeight + 2, clearance));
+                }
+                if (removed > 0)
+                    foreach (var element in retained)
+                    { var value = GetEdit(element.Id); value.OffsetY -= removed; result[element.Id] = value; }
+                precedingBottom = retained.Max(e => e.Bounds(GetEdit(e.Id)).Bottom) - removed;
             }
             return result;
         }

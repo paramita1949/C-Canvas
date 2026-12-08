@@ -330,26 +330,8 @@ jobs:
           }
         }
 
-        # 开屏图片随增量更新包发布。
-        $splashSourceDir = "publish\data\splash"
-        $splashUpdateDir = Join-Path $updateDir "data\splash"
-        if (!(Test-Path $splashSourceDir)) {
-          echo "❌ 错误: publish 缺少 data\splash 开屏广告目录"
-          exit 1
-        }
-
-        $splashFiles = @(Get-ChildItem -Path $splashSourceDir -File -Recurse -ErrorAction SilentlyContinue)
-        if ($splashFiles.Count -eq 0) {
-          echo "❌ 错误: publish\data\splash 中没有开屏广告文件"
-          exit 1
-        }
-
-        New-Item -ItemType Directory -Path $splashUpdateDir -Force | Out-Null
-        Copy-Item -Path "$splashSourceDir\*" -Destination $splashUpdateDir -Recurse -Force
-        echo "✅ 已添加 data\splash 开屏广告 ($($splashFiles.Count) 个文件)"
-
-
-        # Canvas-Update.zip 承载主程序和 data/splash 图片；NDI 运行时 DLL 由完整包/运行时安装器提供。
+        # 增量更新不携带开屏图片，保留用户已有 data/splash；完整包的正式资源不变。
+        # Canvas-Update.zip 仅承载核心程序、可选配置和必要依赖；NDI 运行时 DLL 由完整包/运行时安装器提供。
         $excludedUpdateDllPatterns = @(
           "*NDI*.dll",
           "Processing.NDI*.dll",
@@ -408,23 +390,13 @@ jobs:
           $updateArchive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $updateZipName).Path)
           try {
             $splashEntries = @($updateArchive.Entries | Where-Object {
-              $_.FullName.Replace('\', '/') -like 'data/splash/*' -and $_.Name
+              $entryPath = $_.FullName.Replace('\', '/').TrimEnd('/')
+              $entryPath -eq 'data/splash' -or $entryPath -like 'data/splash/*'
             })
-            if ($splashEntries.Count -ne $splashFiles.Count) {
-              throw "增量更新包图片数量不匹配：期望 $($splashFiles.Count)，实际 $($splashEntries.Count)"
+            if ($splashEntries.Count -gt 0) {
+              throw "增量更新包不得包含 data/splash 开屏图片：$($splashEntries.Count) 个条目"
             }
-            foreach ($file in $splashFiles) {
-              $relative = [IO.Path]::GetRelativePath($splashSourceDir, $file.FullName).Replace('\', '/')
-              $entry = $splashEntries | Where-Object { $_.FullName.Replace('\', '/') -eq "data/splash/$relative" }
-              if ($null -eq $entry) { throw "增量更新包缺少图片：$relative" }
-              $stream = $entry.Open()
-              try { $actualHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) }
-              finally { $stream.Dispose() }
-              if ($actualHash -ne (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash) {
-                throw "增量更新包图片内容不匹配：$relative"
-              }
-            }
-            echo "✅ 增量更新包已验证 data/splash 开屏广告 ($($splashEntries.Count) 个文件)"
+            echo "✅ 增量更新包已验证：不含 data/splash 开屏图片"
           } finally {
             $updateArchive.Dispose()
           }
@@ -664,7 +636,7 @@ jobs:
 
           #### 🔄 老用户 - 增量更新（推荐）
           - 📥 下载 `Canvas-Update.zip`
-          - 📂 解压并覆盖（含 `CanvasCast.exe`、`CanvasCast.dll`、`CanvasCast.deps.json`、`CanvasCast.runtimeconfig.json` 和音频依赖，暂不包含 `data` 目录）
+          - 📂 解压并覆盖（含核心程序及可选配置、必要依赖，不包含 `data/splash` 开屏图片，保留已有图片）
           - 🔁 覆盖原程序目录中的同名文件
           - ▶️ 重启程序即可
 

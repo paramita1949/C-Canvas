@@ -1076,12 +1076,8 @@ namespace ImageColorChanger.Core
             }
         }
 
-        private static int NormalizeOriginalTopScalePercent(int value)
-        {
-            int clamped = Math.Max(60, Math.Min(100, value));
-            int step = (int)Math.Round((clamped - 60) / 5.0);
-            return 60 + step * 5;
-        }
+        private static int NormalizeOriginalTopScalePercent(int value) =>
+            Services.Images.OriginalImageLayoutPolicy.NormalizeTopPercent(value);
 
         /// <summary>
         /// 圣经拼音预览字号

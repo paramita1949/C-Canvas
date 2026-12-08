@@ -108,13 +108,15 @@ namespace ImageColorChanger.Managers
             }
 
             var (_, containerHeight) = GetProjectionContainerSize(screenWidth, screenHeight);
-            bool shouldTopAlign = _isOriginalMode && _originalDisplayMode == OriginalDisplayMode.FitTop;
+            bool shouldTopAlign = Services.Images.OriginalImageLayoutPolicy.ShouldAlignTop(
+                _isOriginalMode, _originalIsScorePage, _originalDisplayMode);
             double y = _isOriginalMode && !shouldTopAlign ? Math.Max(0, (containerHeight - newHeight) / 2.0) : 0;
             _projectionImageControl.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
             _projectionImageControl.VerticalAlignment = VerticalAlignment.Top;
             _projectionImageControl.Margin = new Thickness(0, y, 0, 0);
             _projectionScrollViewer.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
-            _projectionContainer.Height = ProjectionLayoutPolicy.CalculateScrollContainerHeight(newHeight, containerHeight, _isOriginalMode);
+            _projectionContainer.Height = ProjectionLayoutPolicy.CalculateScrollContainerHeight(
+                newHeight, containerHeight, _isOriginalMode, _originalIsScorePage);
         }
 
         private void ConfigureSharedProjectionImageStretch()
@@ -157,7 +159,7 @@ namespace ImageColorChanger.Managers
                 containerWidth,
                 containerHeight,
                 _isOriginalMode,
-                _originalDisplayMode);
+                _originalDisplayMode, _originalIsScorePage);
         }
 
         private void UpdateProjectionContainerHeight(int newHeight, double containerHeight)
@@ -167,7 +169,8 @@ namespace ImageColorChanger.Managers
                 return;
             }
 
-            double scrollHeight = ProjectionLayoutPolicy.CalculateScrollContainerHeight(newHeight, containerHeight, _isOriginalMode);
+            double scrollHeight = ProjectionLayoutPolicy.CalculateScrollContainerHeight(
+                newHeight, containerHeight, _isOriginalMode, _originalIsScorePage);
             _projectionScrollViewer.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
             _projectionContainer.Height = scrollHeight;
         }

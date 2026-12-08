@@ -42,6 +42,8 @@ namespace ImageColorChanger.Core
         
         // 缩放状态
         private double zoomRatio = Constants.DefaultZoomRatio;
+        private double originalViewZoomRatio = 1.0;
+        private bool originalViewIsScorePage;
         
         // 效果状态
         private bool isInverted = false;
@@ -200,6 +202,18 @@ namespace ImageColorChanger.Core
         internal void SetPreparedOriginalMode(bool value) => originalMode = value;
         internal void SetPreparedOriginalDisplayMode(OriginalDisplayMode value) => originalDisplayMode = value;
         internal void SetPreparedOriginalTopScalePercent(int value) => originalTopScalePercent = NormalizeOriginalTopScalePercent(value);
+        /// <summary>显示模块发布的只读状态；投影开启时也使用相同缩放，不从普通渲染 ZoomRatio 猜测。</summary>
+        public Services.Images.OriginalImageViewSnapshot OriginalViewSnapshot => new(originalMode,
+            originalDisplayMode, originalTopScalePercent, originalMode ? originalViewZoomRatio : zoomRatio,
+            originalViewIsScorePage);
+        internal void SetPreparedOriginalView(Services.Images.OriginalImageViewSnapshot view)
+        {
+            originalMode = view.IsOriginal;
+            originalDisplayMode = view.Mode;
+            originalTopScalePercent = view.TopPercent;
+            originalViewZoomRatio = view.ZoomRatio;
+            originalViewIsScorePage = view.IsScorePage;
+        }
         internal void SetPreparedColorMode(bool value) => isInverted = value;
         
         /// <summary>
@@ -298,13 +312,9 @@ namespace ImageColorChanger.Core
             }
         }
 
-        private static int NormalizeOriginalTopScalePercent(int value)
-        {
-            int clamped = Math.Max(60, Math.Min(100, value));
-            int step = (int)Math.Round((clamped - 60) / 5.0);
-            return 60 + step * 5;
-        }
-        
+        private static int NormalizeOriginalTopScalePercent(int value) =>
+            Services.Images.OriginalImageLayoutPolicy.NormalizeTopPercent(value);
+
         /// <summary>缩放比例</summary>
         public double ZoomRatio
         {
@@ -373,12 +383,14 @@ namespace ImageColorChanger.Core
                 imageControl.HorizontalAlignment, imageControl.VerticalAlignment);
             var containerLayout = (imageContainer.Width, imageContainer.Height);
             var scroll = (scrollViewer.HorizontalOffset, scrollViewer.VerticalOffset);
-            var state = (originalMode, originalDisplayMode, originalTopScalePercent, zoomRatio, isInverted, lastUpdateTime);
+            var state = (originalMode, originalDisplayMode, originalTopScalePercent, zoomRatio,
+                originalViewZoomRatio, originalViewIsScorePage, isInverted, lastUpdateTime);
             return () =>
             {
                 originalImage = original; currentImage = current; currentPhoto = photo; currentImagePath = path; currentImageCacheKey = rawKey;
                 CurrentStructuredScore = structured;
-                (originalMode, originalDisplayMode, originalTopScalePercent, zoomRatio, isInverted, lastUpdateTime) = state;
+                (originalMode, originalDisplayMode, originalTopScalePercent, zoomRatio,
+                    originalViewZoomRatio, originalViewIsScorePage, isInverted, lastUpdateTime) = state;
                 imageControl.Source = source;
                 (imageControl.Width, imageControl.Height, imageControl.Margin,
                     imageControl.HorizontalAlignment, imageControl.VerticalAlignment) = imageLayout;
@@ -676,73 +688,11 @@ namespace ImageColorChanger.Core
         /// <summary>
         /// 计算原图模式下的尺寸
         /// </summary>
-        private (int width, int height) CalculateOriginalModeSize(double canvasWidth, double canvasHeight)
-        {
-            double widthRatio = canvasWidth / currentImage.Width;
-            double heightRatio = canvasHeight / currentImage.Height;
-            
-            double scaleRatio;
-            
-            if (originalDisplayMode == OriginalDisplayMode.Stretch)
-            {
-                // 拉伸模式：使用高度比例,确保内容完整(宽度会被拉伸填满)
-                scaleRatio = heightRatio;
-            }
-            else
-            {
-                // 适中模式：选择较小的比例确保完整显示(等比缩放)
-                scaleRatio = Math.Min(widthRatio, heightRatio);
-            }
-            
-            // 智能缩放策略
-            if (scaleRatio >= 1.0)
-            {
-                // 图片小于屏幕：智能放大
-                double screenArea = canvasWidth * canvasHeight;
-                double imageArea = currentImage.Width * currentImage.Height;
-                double areaRatio = screenArea / imageArea;
-                
-                // 根据面积比例动态调整最大放大倍数
-                double maxScale;
-                if (areaRatio > Constants.AreaRatioThreshold16X)
-                    maxScale = Constants.OriginalModeMaxScaleArea16X;
-                else if (areaRatio > Constants.AreaRatioThreshold9X)
-                    maxScale = Constants.OriginalModeMaxScaleArea9X;
-                else if (areaRatio > Constants.AreaRatioThreshold4X)
-                    maxScale = Constants.OriginalModeMaxScaleArea4X;
-                else
-                    maxScale = Constants.OriginalModeMaxScaleDefault;
-                
-                scaleRatio = Math.Min(scaleRatio, maxScale);
-            }
+        private (int width, int height) CalculateOriginalModeSize(double canvasWidth, double canvasHeight) =>
+            Services.Images.OriginalImageLayoutPolicy.Calculate(currentImage.Width, currentImage.Height,
+                canvasWidth, canvasHeight, originalDisplayMode, originalTopScalePercent);
 
-            if (originalDisplayMode == OriginalDisplayMode.FitTop)
-            {
-                double topScale = Math.Max(0.1, Math.Min(1.0, originalTopScalePercent / 100.0));
-                scaleRatio *= topScale;
-            }
-            
-            int newWidth, newHeight;
-            
-            if (originalDisplayMode == OriginalDisplayMode.Stretch)
-            {
-                // 拉伸模式：宽度填满，高度按比例
-                newWidth = (int)canvasWidth;
-                newHeight = (int)(currentImage.Height * scaleRatio);
-            }
-            else
-            {
-                // 适中模式：等比缩放
-                newWidth = Math.Max(1, (int)(currentImage.Width * scaleRatio));
-                newHeight = Math.Max(1, (int)(currentImage.Height * scaleRatio));
-            }
-            
-            return (newWidth, newHeight);
-        }
-        
-        /// <summary>
-        /// 计算正常模式下的尺寸
-        /// </summary>
+        /// <summary>普通图片宽度适配及渲染缩放。</summary>
         private (int width, int height) CalculateNormalModeSize(double canvasWidth, double canvasHeight)
         {
             // 基础缩放比例：宽度填满画布

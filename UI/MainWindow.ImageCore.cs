@@ -61,16 +61,7 @@ namespace ImageColorChanger.UI
                     (_originalManager.ShouldUseOriginalMode(_currentImageId) ||
                      _currentFolderId.HasValue && _originalManager.CheckOriginalMark(Database.Models.Enums.ItemType.Folder, _currentFolderId.Value));
                 // 原图是分页的加载策略，不是新图发布后的第二次显示操作。
-                bool wasForcedOriginal = _structuredScoreForcedOriginal;
                 ApplyStructuredScoreViewingMode(path, structuredDocument, shouldUseOriginalForCurrentImage);
-                if (structuredDocument == null)
-                {
-                    // 目标图片的标记在载入像素前生效，不能先把原图作为普通宽幅大图绘制。
-                    bool targetOriginal = shouldUseOriginalForCurrentImage || (!wasForcedOriginal && _originalMode);
-                    _imageProcessor.SetPreparedOriginalMode(targetOriginal);
-                    ApplyOriginalModeUiState(targetOriginal);
-                }
-                if (wasForcedOriginal && !_originalMode) ResetNormalImageZoomState();
                 bool structuredUsesOriginal = UsesStructuredScoreOriginalMode(structuredDocument);
                 bool preserveZoom = structuredDocument != null
                     ? structuredUsesOriginal
@@ -84,11 +75,6 @@ namespace ImageColorChanger.UI
                 _imageProcessor.CurrentStructuredScore = structuredDocument;
                 if (prepared) _imageProcessor.SetPreparedColorMode(_isColorEffectEnabled);
                 else _imageProcessor.IsInverted = _isColorEffectEnabled;
-                if (prepared)
-                {
-                    // 结构谱只由版式决定原图状态；普通文件/文件夹标记不能把长页重新切回原图。
-                    _imageProcessor.SetPreparedOriginalMode(structuredUsesOriginal);
-                }
                 bool success = prepared
                     ? _imageProcessor.LoadPreparedImage(path, structuredView.Frames[Math.Min(structuredDocument.Page, structuredView.Frames.Count - 1)])
                     : _imageProcessor.LoadImage(path);
@@ -98,17 +84,6 @@ namespace ImageColorChanger.UI
                     _imageProcessor.CurrentStructuredScore = structuredDocument;
                     if (_currentImageId > 0)
                     {
-                        bool shouldUseOriginal = structuredDocument == null &&
-                            _originalManager?.ShouldUseOriginalMode(_currentImageId) == true;
-
-                        if (shouldUseOriginal && !_originalMode)
-                        {
-                            _originalMode = true;
-                            _imageProcessor.OriginalMode = true;
-                            BtnOriginal.Background = new SolidColorBrush(Color.FromRgb(144, 238, 144));
-                            ShowStatus("已自动启用原图模式");
-                        }
-
                         if (structuredDocument == null && _originalMode)
                         {
                             _originalManager?.FindSimilarImages(_currentImageId);

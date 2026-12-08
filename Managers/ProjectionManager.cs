@@ -127,6 +127,7 @@ namespace ImageColorChanger.Managers
         private bool _isColorEffectEnabled;
         private double _zoomRatio = 1.0;
         private bool _isOriginalMode;
+        private bool _originalIsScorePage;
         private OriginalDisplayMode _originalDisplayMode = OriginalDisplayMode.Fit;
         private int _originalTopScalePercent = 80;
         private string _currentImagePath; // 用于缓存键生成

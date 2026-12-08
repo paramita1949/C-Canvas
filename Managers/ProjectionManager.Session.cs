@@ -204,10 +204,12 @@ namespace ImageColorChanger.Managers
                 _currentImage = _imageProcessor.CurrentImage;
                 _currentImagePath = _imageProcessor.CurrentImagePath;
                 _isColorEffectEnabled = _imageProcessor.IsInverted;
-                _zoomRatio = _imageProcessor.ZoomRatio;
-                _isOriginalMode = _imageProcessor.OriginalMode;
-                _originalDisplayMode = _imageProcessor.OriginalDisplayModeValue;
-                _originalTopScalePercent = _imageProcessor.OriginalTopScalePercent;
+                var view = _imageProcessor.OriginalViewSnapshot;
+                _zoomRatio = view.ZoomRatio;
+                _isOriginalMode = view.IsOriginal;
+                _originalIsScorePage = view.IsScorePage;
+                _originalDisplayMode = view.Mode;
+                _originalTopScalePercent = view.TopPercent;
                 UpdateProjection();
             }
 

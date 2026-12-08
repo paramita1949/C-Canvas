@@ -53,7 +53,8 @@ namespace ImageColorChanger.UI
             string oldPath = _imagePath;
             var oldDocument = _currentLyricsDocument;
             var restoreImage = _imageProcessor.CaptureImageRestoreAction();
-            var oldDisplayState = (_originalMode, _isColorEffectEnabled, _currentFolderId, _currentZoom, _originalModeZoomRatio);
+            var oldDisplayState = (_originalMode, _isColorEffectEnabled, _currentFolderId, _currentZoom);
+            var originalNavigation = OriginalImageView.CaptureNavigation();
             var oldTransform = (ImageScaleTransform.ScaleX, ImageScaleTransform.ScaleY);
             var oldButtons = (BtnOriginal.Background, BtnColorEffect.Background);
             bool editorChanged = false;
@@ -99,7 +100,8 @@ namespace ImageColorChanger.UI
                 _imagePath = oldPath;
                 _isLyricsMode = true;
                 restoreImage();
-                (_originalMode, _isColorEffectEnabled, _currentFolderId, _currentZoom, _originalModeZoomRatio) = oldDisplayState;
+                OriginalImageView.RestoreNavigation(originalNavigation);
+                (_originalMode, _isColorEffectEnabled, _currentFolderId, _currentZoom) = oldDisplayState;
                 (ImageScaleTransform.ScaleX, ImageScaleTransform.ScaleY) = oldTransform;
                 (BtnOriginal.Background, BtnColorEffect.Background) = oldButtons;
                 if (editorChanged)

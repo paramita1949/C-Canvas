@@ -36,6 +36,11 @@ namespace ImageColorChanger.Managers
         /// <summary>
         /// 更新投影图片 - 使用共享渲染模式
         /// </summary>
+        public void UpdateProjectionImage(SKBitmap image, bool applyColorEffect,
+            Services.Images.OriginalImageViewSnapshot view) =>
+            UpdateProjectionImage(image, applyColorEffect, view.ZoomRatio, view.IsOriginal, view.Mode,
+                view.TopPercent, originalIsScorePage: view.IsScorePage);
+
         public void UpdateProjectionImage(
             SKBitmap image,
             bool applyColorEffect,
@@ -43,7 +48,8 @@ namespace ImageColorChanger.Managers
             bool isOriginalMode,
             OriginalDisplayMode originalDisplayMode = OriginalDisplayMode.Fit,
             int originalTopScalePercent = 80,
-            bool bypassCache = false)
+            bool bypassCache = false,
+            bool originalIsScorePage = false)
         {
             // 只有在实际使用 VisualBrush 时才重置（避免每次都 ScrollToTop）
             if (_projectionWindow != null && _currentBibleScrollViewer != null)
@@ -55,8 +61,10 @@ namespace ImageColorChanger.Managers
             bool nativeScoreFrame = _imageProcessor?.CurrentStructuredScore != null && ReferenceEquals(image, _imageProcessor.CurrentImage);
             _isColorEffectEnabled = applyColorEffect && !nativeScoreFrame;
             _isOriginalMode = isOriginalMode;
+            _originalIsScorePage = originalIsScorePage;
             _originalDisplayMode = originalDisplayMode;
-            _originalTopScalePercent = Math.Max(60, Math.Min(100, originalTopScalePercent));
+            _originalTopScalePercent = Services.Images.OriginalImageLayoutPolicy.NormalizeTopPercent(originalTopScalePercent);
+            _zoomRatio = Services.Images.OriginalImageLayoutPolicy.NormalizeZoom(zoomRatio);
             _currentImagePath = _imageProcessor?.CurrentImagePath;
 
             if (bypassCache)
@@ -66,7 +74,6 @@ namespace ImageColorChanger.Managers
 
             if (_projectionWindow != null && image != null)
             {
-                _zoomRatio = zoomRatio;
                 var mainScreenBitmap = _imageProcessor?.CurrentPhoto;
                 if (mainScreenBitmap != null && !bypassCache)
                 {
