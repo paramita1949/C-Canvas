@@ -1,6 +1,6 @@
 ---
 name: canvas-release
-description: Use when the user requests a Canvas version release, says 更新版本 or 更新版本日志推送 in D:/img/Canvas, or resumes a pending Canvas release. Not for conceptual questions or unrelated projects.
+description: Use when the user requests a Canvas version release, 更新版本日志推送, GitHub 成品上传 or 测试上传, or resumes a pending Canvas release in D:/img/Canvas. Not for conceptual questions or unrelated projects.
 ---
 
 # Canvas 全流程发布
@@ -9,7 +9,7 @@ description: Use when the user requests a Canvas version release, says 更新版
 
 ## 快速发布优先
 
-用户的目标是把已确认的代码和客户更新说明尽快送达：更新版本/日志 → 推送代码 → 下载该次 CI 文件 → 用既有 `123.nrproj` 加密 → 更新网盘 → 更新官网。按这个顺序直接执行，不把发布变成重复代码审查、全量复测或反复复核的项目。
+用户的目标是把已确认的代码和客户更新说明尽快送达：更新版本/日志 → 推送代码 → 下载该次 CI 文件 → 用既有 `123.nrproj` 加密 → 上传成品 GitHub 与网盘 → 更新官网。按这个顺序直接执行，不把发布变成重复代码审查、全量复测或反复复核的项目。
 
 - 只做每一步不可缺少的一次身份/结果确认：提交 SHA 对应 CI、下载包属于该 SHA、保护包可用、网盘/官网已更新。相同文件、哈希或页面已有当前事务的成功证据时直接复用，不重复检查。
 - **版本发布前不运行本地主工程 Release 构建。** 代码和版本日志按范围提交并推送后，由该提交触发的 GitHub Actions CI 作为唯一发布构建；CI 成功后直接下载同一 SHA 的产物，不再在本地重复构建。
@@ -37,10 +37,19 @@ description: Use when the user requests a Canvas version release, says 更新版
 
 1. 更新版本与客户日志 → scoped commit / GitHub push（不做发布前本地 Release 构建）。
 2. 等待本次提交 SHA 的 CI 成功并下载其 `Canvas-Update.zip`；确认包身份后用桌面原始 `123.nrproj` 加密 DLL，沿用原配置并生成保护包。
-3. 将保护包和总 `read.txt` 上传网盘；确认上传成功及最新版本可用。
+3. 将同一份保护包上传成品仓库 `Booyong/yongmu` 的 Releases，并上传网盘及总 `read.txt`；确认各渠道上传成功及最新版本可用。
 4. 更新 `D:/img/cloudflare/cf-admin` 所需页面上的版本、日期和同一份客户日志，部署并确认线上更新可见。
 
 GitHub 原始 CI 包与网盘保护包是两个身份，不应拿原始包直接上传。失败时停在失败步骤并保留产物；不要因常规发布自动清理桌面包、保护项目、事务记录或归档包。
+
+## GitHub 成品上传与 API 凭据
+
+- 源码仓库不变；公开成品仓库固定为 `Booyong/yongmu`。只上传已确认版本、CI SHA 和 DLL 保护结果的成品 ZIP、客户说明及 SHA-256，不上传源码或原始 CI 包。详情按需读 [workflow.md 的成品上传章节](references/workflow.md#github-成品仓库与上传按需)。
+- 本机上传凭据引用 `C:/Users/Administrator/.config/CanvasRelease/github-yongmu.token.dpapi`，由当前 Windows 用户 DPAPI 解密。**SKILL、脚本、提交、日志及客户端均不写 Token 明文**。使用 [GitHub 上传工具](scripts/github_release.py)，凭据仅传给子进程 `GH_TOKEN`，不切换原 `gh` 活动账号。
+- 最小权限：仅选择 `Booyong/yongmu`，`Contents: Read and write` 加必需的 `Metadata: Read-only`；不申请账号、管理、Secrets 或 Actions 权限。Token 若曾贴入聊天，应撤销换新并替换本机加密凭据；禁止在测试报告中回显密钥。
+- “测试上传”只创建独立草稿、预发布 Release，上传小文件并下载比对 SHA-256，不升版、不修改 `latest.txt`/官网、不上传正式包、不影响最新正式 Release。失败保留该次草稿和记录，从同一 tag 续行，不自动删除远端内容。
+- 常规全流程发布包含成品 GitHub；“只上传网盘”等更窄范围仍优先。客户端通过自有 Supabase 版本接口读取指定版本的成品清单，GitHub 包**只走后台配置的加速连接**，不使用官方资产直连（包括镜像重定向到官方）；加速均失败时可使用同版本网盘备用，仍须按同一 SHA-256 校验。官方 API 只用于后台取得可信版本/大小/digest，不把上传 Token 下发。
+- 加速前缀在官网后台“运营配置”中维护；新版客户端与后台部署完成后，后续增删前缀或开关无需重新发版，重新检查更新后生效（客户端清单短暂缓存约5分钟）。程序源码、Debug 构建、已安装程序与线上部署分别报告；未发布部署前不能说客户已启用，不能承诺下载提速。
 
 ## 续行与完成门禁
 

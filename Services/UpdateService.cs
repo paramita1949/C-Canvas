@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -20,6 +21,9 @@ namespace ImageColorChanger.Services
         public string FileName { get; set; } = "";
         public string DownloadUrl { get; set; } = "";
         public long FileSize { get; set; }
+        public long ExpectedFileSize { get; set; }
+        public string Sha256 { get; set; } = "";
+        public List<string> DownloadUrls { get; set; } = new();
     }
 
     /// <summary>
@@ -49,7 +53,7 @@ namespace ImageColorChanger.Services
     /// <summary>
     /// 自动更新服务（基于 Cloudflare R2）
     /// </summary>
-    public class UpdateService
+    public partial class UpdateService
     {
         // 唯一永久升级地址：只保留 pan.019890311.xyz，客户端不再内置任何 IP 或其它域名镜像。
         // 网站版本策略下发时覆盖该地址；下发为空或失败时始终回落到这个永久域名。
@@ -102,10 +106,13 @@ namespace ImageColorChanger.Services
         private static TimeSpan _downloadIdleTimeout = TimeSpan.FromSeconds(15);
         public static string LastDownloadError { get; private set; } = "";
 
-        internal static void SetDownloadTimeoutsForTests(TimeSpan? headerTimeout = null, TimeSpan? idleTimeout = null)
+        internal static void SetDownloadTimeoutsForTests(TimeSpan? headerTimeout = null, TimeSpan? idleTimeout = null,
+            TimeSpan? speedWindow = null, long? minimumBytesPerSecond = null)
         {
             _downloadHeaderTimeout = headerTimeout ?? TimeSpan.FromSeconds(8);
             _downloadIdleTimeout = idleTimeout ?? TimeSpan.FromSeconds(15);
+            _downloadSpeedWindow = speedWindow ?? TimeSpan.FromSeconds(12);
+            _downloadMinimumBytesPerSecond = minimumBytesPerSecond ?? 16 * 1024;
         }
 
         // 升级检查的时限保护：整体检查与单地址探测都有上限，避免长时间卡在某个地址上无反馈。
@@ -145,6 +152,7 @@ namespace ImageColorChanger.Services
         internal static void SetHttpClientForTests(HttpClient? client)
         {
             _httpClient = client ?? CreateDefaultHttpClient();
+            _packageHttpClient = client ?? CreatePackageHttpClient();
         }
 
         /// <summary>测试注入用：缩短升级检查各段超时（传 null 恢复默认值），保证测试快速且确定。</summary>
@@ -218,7 +226,8 @@ namespace ImageColorChanger.Services
                 return string.Empty;
             }
 
-            if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+            if ((uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+                !string.IsNullOrEmpty(uri.UserInfo) || UpdatePackageManifest.IsGitHubHost(uri.Host))
             {
                 return string.Empty;
             }
@@ -719,6 +728,8 @@ namespace ImageColorChanger.Services
         /// </summary>
         private static async Task<List<UpdateFileInfo>> GetUpdateFilesListAsync(string version, CancellationToken cancellationToken = default)
         {
+            var githubPackage = await TryGetGitHubPackageAsync(version, cancellationToken).ConfigureAwait(false);
+            if (githubPackage != null) return new List<UpdateFileInfo> { githubPackage.ToFileInfo() };
             var files = new List<UpdateFileInfo>();
             
             try
@@ -891,26 +902,24 @@ namespace ImageColorChanger.Services
             UpdateFileInfo file, VersionInfo versionInfo, string filePath, long currentDownloadedBytes,
             IProgress<(long, long)>? progress, CancellationToken cancellationToken)
         {
-            // 尝试所有下载地址（最近可用地址优先，失败地址靠后）
-            var baseUrls = GetOrderedDownloadBaseUrlsSnapshot();
-            for (int i = 0; i < baseUrls.Count; i++)
+            // GitHub 仅使用后台验证的加速连接，然后尝试同版本网盘备用；官方直连始终排除。
+            var candidates = GetPackageDownloadCandidates(file, versionInfo);
+            for (int i = 0; i < candidates.Count; i++)
             {
-                var baseUrl = baseUrls[i];
-                var downloadCandidates = BuildFileDownloadCandidateUrls(baseUrl, versionInfo.Version, file.FileName);
-                var addressTimedOut = false;
+                var downloadUrl = candidates[i];
+                var baseUrl = GetDownloadBaseUrlsSnapshot().FirstOrDefault(value =>
+                    downloadUrl.StartsWith(value.TrimEnd('/') + "/", StringComparison.OrdinalIgnoreCase)) ??
+                    new Uri(downloadUrl).GetLeftPart(UriPartial.Authority);
 
-                foreach (var downloadUrl in downloadCandidates)
-                {
                     // 每个地址重试2次
                     for (int retry = 0; retry < 2; retry++)
                     {
                         try
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            using var request = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
                             using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                             headerCts.CancelAfter(_downloadHeaderTimeout);
-                            using (var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headerCts.Token).ConfigureAwait(false))
+                            using (var response = await SendPackageRequestAsync(downloadUrl, headerCts.Token).ConfigureAwait(false))
                             {
                                 // 如果文件不存在（404），尝试下一个地址
                                 if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
@@ -919,11 +928,18 @@ namespace ImageColorChanger.Services
                                 }
 
                                 response.EnsureSuccessStatusCode();
+                                if (response.StatusCode != System.Net.HttpStatusCode.OK)
+                                    throw new IOException("下载线路没有返回完整安装包，已切换线路。");
                                 var expectedLength = response.Content.Headers.ContentLength;
+                                if (file.ExpectedFileSize > 0 && expectedLength.HasValue && expectedLength.Value != file.ExpectedFileSize)
+                                    throw new IOException("下载线路返回的安装包大小与更新清单不符。");
                                 file.FileSize = expectedLength ?? 0;
                                 long TotalBytes() => versionInfo.Files.All(f => f.FileSize > 0) ? versionInfo.FileSize : 0;
                                 long fileDownloadedBytes = 0;
                                 var reportClock = Stopwatch.StartNew();
+                                var speedClock = Stopwatch.StartNew();
+                                long lastSpeedBytes = 0;
+                                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                                 progress?.Report((currentDownloadedBytes, TotalBytes()));
                                 using (var contentStream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false))
                                 using (var fileStream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, true))
@@ -938,7 +954,16 @@ namespace ImageColorChanger.Services
                                         readCts.CancelAfter(Timeout.InfiniteTimeSpan);
                                         if (bytesRead == 0) break;
                                         await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
+                                        hash.AppendData(buffer, 0, bytesRead);
                                         fileDownloadedBytes += bytesRead;
+                                        if (i < candidates.Count - 1 && speedClock.Elapsed >= _downloadSpeedWindow)
+                                        {
+                                            var speed = (fileDownloadedBytes - lastSpeedBytes) / speedClock.Elapsed.TotalSeconds;
+                                            if (speed < _downloadMinimumBytesPerSecond)
+                                                throw new IOException("下载速度过慢，正在切换下一条加速或备用线路。");
+                                            lastSpeedBytes = fileDownloadedBytes;
+                                            speedClock.Restart();
+                                        }
                                         if (reportClock.ElapsedMilliseconds >= 250)
                                         {
                                             progress?.Report((currentDownloadedBytes + fileDownloadedBytes, TotalBytes()));
@@ -949,7 +974,13 @@ namespace ImageColorChanger.Services
                                 if (expectedLength.HasValue && fileDownloadedBytes != expectedLength.Value)
                                     throw new IOException($"{file.FileName} 下载不完整：{fileDownloadedBytes}/{expectedLength.Value} 字节");
                                 if (fileDownloadedBytes == 0) throw new IOException($"{file.FileName} 下载内容为空");
+                                if (file.ExpectedFileSize > 0 && fileDownloadedBytes != file.ExpectedFileSize)
+                                    throw new IOException("安装包大小与更新清单不符。");
+                                if (!string.IsNullOrEmpty(file.Sha256) &&
+                                    !string.Equals(Convert.ToHexString(hash.GetHashAndReset()), file.Sha256, StringComparison.OrdinalIgnoreCase))
+                                    throw new IOException("安装包 SHA-256 校验失败，已拒绝并切换线路。");
                                 file.FileSize = fileDownloadedBytes;
+                                file.DownloadUrl = downloadUrl;
                                 progress?.Report((currentDownloadedBytes + fileDownloadedBytes, TotalBytes()));
                                 EndpointSelector.MarkSuccess(baseUrl);
                                 return (true, fileDownloadedBytes); // 下载成功，返回下载的字节数
@@ -963,7 +994,6 @@ namespace ImageColorChanger.Services
                         {
                             LastDownloadError = "连接或接收更新数据超时，请重试或使用浏览器下载。";
                             Trace.WriteLine($"[Updater] timeout {downloadUrl}: {ex}");
-                            addressTimedOut = true;
                             break; // 无数据的地址不再原地重试，直接切换下载源。
                         }
                         catch (Exception ex) when (ex is HttpRequestException || ex is IOException)
@@ -978,8 +1008,6 @@ namespace ImageColorChanger.Services
                             await Task.Delay(300, cancellationToken).ConfigureAwait(false);
                         }
                     }
-                    if (addressTimedOut) break;
-                }
 
                 // 该地址的所有候选 URL 都失败，进入冷却期，下次优先使用其它地址。
                 EndpointSelector.MarkFailure(baseUrl);

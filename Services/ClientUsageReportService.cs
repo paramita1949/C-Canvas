@@ -95,6 +95,7 @@ namespace ImageColorChanger.Services
                             var responseJson = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                             LastPolicy = ParseVersionPolicyDecision(responseJson);
                             UpdateService.SetDownloadBaseUrls(LastPolicy.UpdateBaseUrls);
+                            UpdateService.SetUpdatePackageManifest(LastPolicy.UpdatePackage);
                             return LastPolicy;
                         }
                     }
@@ -146,7 +147,9 @@ namespace ImageColorChanger.Services
                     RequiredBelow = GetFirstString(policy, "required_below", "force_upgrade_below"),
                     Title = GetFirstString(policy, "title", "notice_title"),
                     Message = GetFirstString(policy, "message", "notice_content"),
-                    UpdateBaseUrls = GetStringArray(policy, "update_base_urls", "download_base_urls")
+                    UpdateBaseUrls = GetStringArray(policy, "update_base_urls", "download_base_urls"),
+                    UpdatePackage = policy.TryGetProperty("update_package", out var package)
+                        ? UpdatePackageManifest.Parse(package) : null
                 };
             }
             catch

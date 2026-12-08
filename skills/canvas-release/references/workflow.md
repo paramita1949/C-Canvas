@@ -1,6 +1,6 @@
 # 执行接口与证据
 
-本文件按需查阅，提供命令与操作细节；不是每次发布的逐项审计清单。快速路径只记录本次必要的版本、commit SHA、CI 文件、保护包、网盘和网站结果。已有且与当前内容身份一致的结果直接复用；不重复测试、审查、下载或校验。出了具体问题再展开相应小节。
+本文件按需查阅，提供命令与操作细节；不是每次发布的逐项审计清单。快速路径只记录本次必要的版本、commit SHA、CI 文件、保护包、成品 GitHub、网盘和网站结果。已有且与当前内容身份一致的结果直接复用；不重复测试、审查、下载或校验。出了具体问题再展开相应小节。
 
 ## 项目和身份
 
@@ -51,6 +51,39 @@
 前后记录 `123.nrproj` SHA256，**不改保护配置**。保护 DLL 不等于 DLL 换名；要求输出非空、hash改变、版本与 commit保留。原 ZIP 重新打包仅替换准确 entry `CanvasCast.dll`；entry集合/顺序与所有其他entry字节不变，CRC通过。分别记录 original ZIP、protected DLL、protected ZIP 三种哈希。
 
 保护后 runtime smoke：真实入口 `ImageColorChanger.App.Main` 能加载资源/UpdateWindow。仅复用本次能定位且已核验的验证入口，不再引用已不存在的主目录release-txn模板，也不默认新建测试工程。若使用受控WPF入口验证，仅拦截首个Priority.Send业务启动回调；不得构造 App 后无限制 pump 触发 DB/主窗口；外部 library-host 不足以证明真实入口资源失效。明确这不证明安装客户端完整启动/升级。
+
+## GitHub 成品仓库与上传（按需）
+
+- 公开成品仓库：`https://github.com/Booyong/yongmu`；源码仍由实际 Git remote 确认，不切换源码 remote 或 `gh auth switch`。
+- 本机凭据：`C:/Users/Administrator/.config/CanvasRelease/github-yongmu.token.dpapi`。只记录这个引用，不记录 Token。工具使用 Windows DPAPI 当前用户解密，并仅给 `gh` 子进程设置 `GH_TOKEN`；读取 `/user` 确认身份，读取公开仓库本身不能证明写权限或完整授权范围。
+- 发布附件是既有保护后的 `Canvas-Update.zip` 和 `SHA256SUMS.txt`。每个附件须小于 2 GiB；不把 ZIP 提交进 Git，不重建、不重做 DLL 保护。先复用当前事务的版本、CI SHA、保护包 SHA-256；上传工具的 ZIP/哈希校验不替代 DLL 保护证明。
+- 工具先创建草稿，上传后核对远端附件 size/digest；远端没有 digest 时才下载比对。相同 tag/附件已有匹配证据时复用，附件不符则停止，禁止 `--clobber` 覆盖。只有显式 `--publish` 才转正式 Release；此时才更新 latest，测试始终保持草稿。
+
+单独测试上传（`$run` 为当前仓库外事务目录，首次省略 tag 会生成唯一 tag，失败续行使用报告中的同一 tag）：
+
+```powershell
+python -X utf8 'D:/img/Canvas/skills/canvas-release/scripts/github_release.py' test-upload `
+  --output-dir "$run/github-upload-test"
+```
+
+正式上传命令（仅在用户授权的发布事务中使用）：
+
+```powershell
+python -X utf8 'D:/img/Canvas/skills/canvas-release/scripts/github_release.py' upload `
+  --version $version --ci-sha $commit --package $protectedZip --sha256 $protectedZipSha256 `
+  --notes $singleVersionCustomerNotes --output-dir "$run/github-product" --publish
+```
+
+工具输出/报告不含密钥，记录账号、仓库、tag、draft 状态、附件 size/hash、命令 stdout/stderr 与退出码。测试草稿保留以供复查，不自动删除；它不代表正式包上传、大文件速度或客户端更新通过。`read.txt` 的唯一权威路径和最近10次规则不变；成品 Release 的客户说明不能成为客户端遍历拼接日志的新入口。GitHub 最新3个正式成品的保留在本轮未授权删除时不自动执行，R2 原最新3包策略不变。
+
+### 客户端下载配置（源码已改造，是否发布/部署须另核对）
+
+- 管理源仍是 `D:/img/cloudflare/cf-admin`，后台“运营配置”中的 `github_update_enabled`、`github_proxy_prefixes` 写入 `runtime_settings`（Supabase 与 D1）。仓库固定 `Booyong/yongmu`，加速前缀是 HTTPS 根地址，不填 Token、不填完整 ZIP 链接，最多6个；默认列表为 `https://v6.gh-proxy.org/`、`https://githubproxy.cc/`、`https://v4.gh-proxy.org/`、`https://gh-proxy.com/`、`https://ghfast.top/`、`https://gh-proxy.org/`。这6个地址在2026-12-08的14候选复测中均完成校验文件和1 MiB样本校验，不代表全国速度或长期可用；`.com/.org/v4/v6` 是关联服务节点，非4个独立供应商。
+- 后台已保存的自定义列表（包括主动清空）保持不变，不用源码默认值覆盖运营配置。需要全部6条时点击“填入本次验证通过的6条线路”并保存；首次部署前这仅是源码变更，不能声称线上列表已更新。超时、证书失败、内容不符或直接跳转官方的候选不默认加入。
+- 当前客户端实际调用 `AuthEndpointCatalog` 的 Supabase `canvas-client-version-report`，不是只调用官网旧路由。该 Edge Function 与官网兼容 `POST /api/client/version/report` 均支持 `{ "action": "update-package", "version": "VERSION" }`，返回 `update_package` 或 null。请求不携带上传 Token，不新增使用记录；后台直连官方 API 获取该版本公开正式 Release 的 digest，并缓存资产元数据。
+- `update_package` 包含 version/file_name/size/sha256/官方身份 URL 与加速 download_urls。客户端验证固定仓库、版本和 SHA-256 格式；官方身份 URL 不进入下载候选。镜像 302 到 GitHub 官方资产域名会被拒绝，加速失败时尝试同版本网盘备用且保持大小/哈希校验。不完整、空包、206部分响应、哈希不符均不得解压应用。
+- 元数据仍沿用网盘 `/latest.txt`、唯一总 `/read.txt`，`update_base_urls` 不可填 GitHub 加速前缀。没有公开正式 Release/digest、后台未部署、禁用 GitHub或清空前缀时回落原网盘，旧客户端仍可走旧通道。
+- 首次需发布新版客户端并部署官网与 Supabase 对应函数；后续仅增删代理前缀/切换开关不必再次更新程序。客户端清单缓存约5分钟，应重新检查更新；已打开的旧更新窗口需重新打开，不承诺正在下载的任务立即换线。测试样本来自单机现有网络，不能据此宣称全国大文件速度。
 
 ## R2 上传与保留（按需）
 

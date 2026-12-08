@@ -20,6 +20,7 @@ namespace ImageColorChanger.Services
         public string Title { get; set; } = string.Empty;
         public string Message { get; set; } = string.Empty;
         public List<string> UpdateBaseUrls { get; set; } = new();
+        public UpdatePackageManifest UpdatePackage { get; set; }
 
         public bool RequiresUpgrade =>
             string.Equals(Action, "required", StringComparison.OrdinalIgnoreCase) ||
