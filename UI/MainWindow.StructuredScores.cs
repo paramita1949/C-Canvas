@@ -1029,7 +1029,7 @@ namespace ImageColorChanger.UI
             if (StructuredScorePaginatedButton != null)
             {
                 bool preferred = _configManager?.IsStructuredScoreFolderPaginationLocked(_structuredScoreAnchor) == true;
-                StructuredScorePaginatedButton.Content = preferred ? "分页（默认）" : "分页";
+                StructuredScorePaginatedButton.Content = "分页";
                 StructuredScorePaginatedButton.ToolTip = preferred
                     ? "当前文件夹已锁定默认分页；双击取消锁定"
                     : "双击锁定，当前文件夹之后默认使用分页";
