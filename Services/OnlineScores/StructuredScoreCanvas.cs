@@ -20,6 +20,7 @@ namespace ImageColorChanger.Services.OnlineScores
         private const string LowDotGeometryRevision = "native-score-v2.50-low-dot-alignment";
         private const string LyricPunctuationGeometryRevision = "native-score-v2.51-lyric-punctuation-origin";
         private const string ArcGeometryRevision = "native-score-v2.52-compact-slur-clearance";
+        private const string MeasureGeometryRevision = "native-score-v2.53-corresponding-measure-alignment";
         public int SchemaVersion { get; set; } = 1;
         public Dictionary<string, Dictionary<string, StructuredScoreCanvasEdit>> Profiles { get; set; } = new(StringComparer.Ordinal);
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -69,8 +70,11 @@ namespace ImageColorChanger.Services.OnlineScores
             string punctuation = ExtendedScoreNotationRenderer.HasTrailingLyricPunctuation(document.Notation)
                 ? GeometryKey(LyricPunctuationGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, plan) : last;
             if (document.CanvasEdits?.HasEdits(punctuation) == true) return punctuation;
-            return ExtendedScoreNotationRenderer.HasArcs(document.Notation)
+            string arcs = ExtendedScoreNotationRenderer.HasArcs(document.Notation)
                 ? GeometryKey(ArcGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, plan) : punctuation;
+            if (document.CanvasEdits?.HasEdits(arcs) == true) return arcs;
+            return style?.Snapshot.CompactNoteLayout == true && style.Snapshot.UniformNoteSpacing
+                ? GeometryKey(MeasureGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, plan) : arcs;
         }
         private static string GeometryKey(string revision, string source, StructuredScoreRenderStyle style, bool chords, StructuredScoreLayout layout, object plan)
         {
@@ -94,6 +98,9 @@ namespace ImageColorChanger.Services.OnlineScores
             => key != null && HasEdits(key) && ExtendedScoreNotationRenderer.HasArcs(source) &&
                 new[] { GeometryRevision, EndingGeometryRevision, LowDotGeometryRevision, LyricPunctuationGeometryRevision }
                     .Any(revision => key == GeometryKey(revision, source, style, chords, layout, manualPlan));
+        internal bool UsesLegacyMeasureGeometry(string source, StructuredScoreRenderStyle style, bool chords, StructuredScoreLayout layout, object manualPlan, string key)
+            => key != null && HasEdits(key) && style?.Snapshot.CompactNoteLayout == true && style.Snapshot.UniformNoteSpacing &&
+                key != GeometryKey(MeasureGeometryRevision, source, style, chords, layout, manualPlan);
         public void CapturePortable(StructuredScoreDocument document, IReadOnlyList<StructuredScoreCanvasPage> pages, SKColor background, CancellationToken ct)
         {
             var profileKey = document.CanvasProfileKey();

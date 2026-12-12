@@ -36,7 +36,7 @@ namespace ImageColorChanger.Services.OnlineScores
         public int NotationType { get; set; }
         // 旧PNG中没有此字段，导入时必须刷新像素，不能沿用旧解析器生成的预览。
         public string RenderRevision { get; set; }
-        internal const string CurrentRenderRevision = "native-score-v2.52-compact-slur-clearance-chorus-link";
+        internal const string CurrentRenderRevision = "native-score-v2.53-corresponding-measure-alignment-chorus-link";
         /// <summary>按原谱与实际版式严格匹配的人工画布编辑；旧谱缺省保持自动排版。</summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public StructuredScoreCanvasEdits CanvasEdits { get; set; }

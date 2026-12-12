@@ -287,6 +287,7 @@ namespace ImageColorChanger.Services.OnlineScores
             bool legacyLowDotLayout = canvasEdits?.UsesLegacyLowDotGeometry(source, renderStyle, renderChords, layout, manualPlan, canvasProfile) == true;
             bool legacyLyricPunctuation = canvasEdits?.UsesLegacyLyricPunctuationGeometry(source, renderStyle, renderChords, layout, manualPlan, canvasProfile) == true;
             bool legacyArcLayout = canvasEdits?.UsesLegacyArcGeometry(source, renderStyle, renderChords, layout, manualPlan, canvasProfile) == true;
+            bool legacyMeasureAlignment = canvasEdits?.UsesLegacyMeasureGeometry(source, renderStyle, renderChords, layout, manualPlan, canvasProfile) == true;
             StructuredScoreCanvasPage currentScene = null;
             SKBitmap NewBitmap(int height)
             {
@@ -320,7 +321,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 for (int verse = 0; verse < count; verse++)
                 {
                     if (StopRequested()) return CanceledOutput();
-                    recordings.Add(ExtendedScoreNotationRenderer.RecordCore(source, layout == StructuredScoreLayout.Combined ? null : verse, ct, textColor: textColor, measureOnly: lazyVerses, renderChords: renderChords, renderStyle: renderStyle, captureElements:capture, legacyEndingLayout:legacyEndingLayout, legacyLowDotLayout:legacyLowDotLayout, legacyLyricPunctuation:legacyLyricPunctuation, legacyArcLayout:legacyArcLayout));
+                    recordings.Add(ExtendedScoreNotationRenderer.RecordCore(source, layout == StructuredScoreLayout.Combined ? null : verse, ct, textColor: textColor, measureOnly: lazyVerses, renderChords: renderChords, renderStyle: renderStyle, captureElements:capture, legacyEndingLayout:legacyEndingLayout, legacyLowDotLayout:legacyLowDotLayout, legacyLyricPunctuation:legacyLyricPunctuation, legacyArcLayout:legacyArcLayout, legacyMeasureAlignment:legacyMeasureAlignment));
                 }
                 if (layout != StructuredScoreLayout.LongPage && !ignoreSourcePageBreaks)
                 {
@@ -404,7 +405,7 @@ namespace ImageColorChanger.Services.OnlineScores
                             for (int verse = 0; verse < recordings.Count; verse++)
                             {
                                 var measured = recordings[verse];
-                                recordings[verse] = ExtendedScoreNotationRenderer.RecordCore(source, verse, ct, textColor: textColor, renderChords: renderChords, renderStyle: renderStyle, captureElements:capture, legacyEndingLayout:legacyEndingLayout, legacyLowDotLayout:legacyLowDotLayout);
+                                recordings[verse] = ExtendedScoreNotationRenderer.RecordCore(source, verse, ct, textColor: textColor, renderChords: renderChords, renderStyle: renderStyle, captureElements:capture, legacyEndingLayout:legacyEndingLayout, legacyLowDotLayout:legacyLowDotLayout, legacyLyricPunctuation:legacyLyricPunctuation, legacyArcLayout:legacyArcLayout, legacyMeasureAlignment:legacyMeasureAlignment);
                                 measured.Dispose();
                             }
                         var rows = recordings.SelectMany((score, verse) => score.Bands.Select((band, index) => (Score: score, Band: band, Verse: verse, Index: index))).ToArray();
@@ -446,7 +447,7 @@ namespace ImageColorChanger.Services.OnlineScores
                         if (lazyVerses)
                         {
                             var measured = recordings[verse];
-                            recordings[verse] = ExtendedScoreNotationRenderer.RecordCore(source, verse, ct, textColor: textColor, renderChords: renderChords, renderStyle: renderStyle, captureElements:capture, legacyEndingLayout:legacyEndingLayout, legacyLowDotLayout:legacyLowDotLayout);
+                            recordings[verse] = ExtendedScoreNotationRenderer.RecordCore(source, verse, ct, textColor: textColor, renderChords: renderChords, renderStyle: renderStyle, captureElements:capture, legacyEndingLayout:legacyEndingLayout, legacyLowDotLayout:legacyLowDotLayout, legacyLyricPunctuation:legacyLyricPunctuation, legacyArcLayout:legacyArcLayout, legacyMeasureAlignment:legacyMeasureAlignment);
                             measured.Dispose();
                         }
                         var score = recordings[verse];

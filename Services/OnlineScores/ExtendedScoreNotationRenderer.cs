@@ -112,7 +112,7 @@ namespace ImageColorChanger.Services.OnlineScores
         private sealed record Arc(Note Start, Note End, int Depth, int Tuplet);
         private sealed record Ending(Note Start, Note End, string Label, bool Closed, int Height);
         private sealed class Score { public List<Section> Sections = new(); public List<Arc> Arcs = new(); public List<Ending> Endings = new(); public List<string> Diagnostics = new(); }
-        private sealed class Line { public Voice Voice; public Section Section; public List<Note> Notes; public float Baseline, Bottom, ExtraBelow, LabelRight, ArcClearance, EndingLabelClearance, NoteScale = 1; public int From, To; public TemporarySegment Segment; }
+        private sealed class Line { public Voice Voice; public Section Section; public List<Note> Notes; public float Baseline, Bottom, ExtraBelow, LabelRight, ArcClearance, EndingLabelClearance, NoteScale = 1; public int From, To; public TemporarySegment Segment; public bool IsChorus; }
         private sealed class PositionedText
         {
             public string Tag, Text, SourceTag, SourceText; public float Y, XOffset, FontSize;
@@ -626,7 +626,7 @@ namespace ImageColorChanger.Services.OnlineScores
 
         // Legacy manual profiles use this same renderer and pagination, with only the original ending
         // placement retained until saved into a portable snapshot. Automatic scores never select it.
-        internal static RecordedScore RecordCore(string source, int? verseIndex, CancellationToken ct, bool compact = true, SKColor? textColor = null, bool measureOnly = false, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool captureElements = false, bool legacyEndingLayout = false, bool legacyLowDotLayout = false, bool legacyLyricPunctuation = false, bool legacyArcLayout = false)
+        internal static RecordedScore RecordCore(string source, int? verseIndex, CancellationToken ct, bool compact = true, SKColor? textColor = null, bool measureOnly = false, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool captureElements = false, bool legacyEndingLayout = false, bool legacyLowDotLayout = false, bool legacyLyricPunctuation = false, bool legacyArcLayout = false, bool legacyMeasureAlignment = false)
         {
             renderStyle = StructuredScoreRenderStyle.ForCurrentEngine(renderStyle); renderStyle?.Validate();
             var config = compact ? renderStyle?.Snapshot.ForLogicalCanvas() : null;
@@ -741,6 +741,8 @@ namespace ImageColorChanger.Services.OnlineScores
             if (config?.UniformNoteSpacing == true)
             {
                 ConstrainBandInkToMargins(layout, config, metrics, numbers, ct);
+                if (config.CompactNoteLayout && !legacyMeasureAlignment)
+                    AlignCorrespondingMeasures(layout, config, metrics, numbers, ct);
                 MeasureBandInkBounds(layout, config, metrics, numbers, ct);
             }
             // 分页分析仅需要完整谱行边界；复用相同量字/排版，不绘制不会显示的音符和歌词。
@@ -1740,7 +1742,7 @@ namespace ImageColorChanger.Services.OnlineScores
                                 if (notes.Any(n => n.Repeat.Length > 0)) noteBottom = Math.Max(noteBottom, 68 + 43.2f * section.Ratio("zs"));
                                 bottom = Math.Max(bottom, y + noteBottom + below);
                             }
-                            layout.Lines.Add(new() { Voice = voice, Section = section, Notes = notes, Baseline = y, ArcClearance = arcClearance, EndingLabelClearance = endingLabelClearance, Bottom = bottom, From = from, To = to, ExtraBelow = below, LabelRight = left - 7 });
+                            layout.Lines.Add(new() { Voice = voice, Section = section, Notes = notes, Baseline = y, ArcClearance = arcClearance, EndingLabelClearance = endingLabelClearance, Bottom = bottom, From = from, To = to, ExtraBelow = below, LabelRight = left - 7, IsChorus = system.IsChorus });
                             float upperY = y - TopSpace(notes, section) - 35, lowerY = y + 115;
                             foreach (var segment in segments)
                             {
@@ -1906,6 +1908,107 @@ namespace ImageColorChanger.Services.OnlineScores
                     foreach (var note in rows.SelectMany(row => row.Notes).Distinct()) note.X += shift;
                 }
             }
+        }
+        /// <summary>分行完成后统一相邻同结构谱行的小节边界；只移动音位，不缩字或改变分页。</summary>
+        private static void AlignCorrespondingMeasures(Layout layout, StructuredScoreRenderSnapshot config, TextMetrics metrics, SKFont numbers, CancellationToken ct)
+        {
+            if (config.MaximumHorizontalExpansion > 0) return; // Preserve an explicitly capped layout.
+            const float outputScale = 1920f / 1800f;
+            var group = new List<(Line Row, Note[] Ends)>();
+            void Apply()
+            {
+                if (group.Count < 2) { group.Clear(); return; }
+                int count = group[0].Ends.Length;
+                var starts = new float[count];
+                var targets = new float[count];
+                for (int m = 0; m < count; m++)
+                {
+                    starts[m] = group.Max(item => item.Row.Notes.First(n => n.Measure == item.Ends[m].Measure && !n.Bar).X);
+                    targets[m] = m == count - 1 ? group.Min(item => item.Ends[m].X) : group.Max(item => item.Ends[m].X);
+                }
+                var positions = new Dictionary<Note, float>();
+                foreach (var item in group)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    for (int m = 0; m < count; m++)
+                    {
+                        float start = item.Row.Notes.First(n => n.Measure == item.Ends[m].Measure && !n.Bar).X;
+                        float span = item.Ends[m].X - start, targetSpan = targets[m] - starts[m];
+                        if (span <= 0 || targetSpan <= 0) { group.Clear(); return; }
+                        foreach (var note in item.Row.Notes.Where(n => n.Measure == item.Ends[m].Measure))
+                            positions[note] = starts[m] + (note.X - start) * targetSpan / span;
+                    }
+                    // Quantify the proposed positions with the same glyph extents as the renderer.
+                    // If a denser measure cannot fit, keep the original complete layout for the group.
+                    float factor = config.NoteSizePx / outputScale / Size * item.Row.Section.Ratio("q", 1.1f);
+                    float gap = (config.NoteColumnGapPx ?? 1) / outputScale;
+                    float previousRight = float.NegativeInfinity;
+                    bool previousBar = false;
+                    foreach (var note in item.Row.Notes)
+                    {
+                        var ink = NoteHorizontalExtent(note, numbers, factor, true);
+                        float x = positions[note];
+                        if (x - ink.Left < previousRight + (note.Bar || previousBar ? 2 : gap) - .01f ||
+                            x - ink.Left < config.MarginLeftPx / outputScale - .01f ||
+                            x + ink.Right > Width - config.MarginRightPx / outputScale + .01f)
+                        { group.Clear(); return; }
+                        previousRight = x + ink.Right; previousBar = note.Bar;
+                    }
+                    foreach (var verse in item.Row.Voice.Lyrics)
+                    {
+                        previousRight = float.NegativeInfinity;
+                        foreach (var note in item.Row.Notes.Where(n => n.LyricIndex >= 0 && n.LyricIndex < verse.Cells.Count))
+                        {
+                            var cell = verse.Cells[note.LyricIndex];
+                            float size = config.LyricSizePx / outputScale * item.Row.Section.Ratio("c", 1.1f) * cell.Scale;
+                            float left = 0, right = 0;
+                            foreach (string text in metrics.Wrap(cell, size, 360))
+                            {
+                                var ink = LyricHorizontalExtent(cell, text, size, metrics, true);
+                                left = Math.Max(left, ink.Left); right = Math.Max(right, ink.Right);
+                            }
+                            if (left == 0 && right == 0) continue;
+                            float x = positions[note];
+                            if (x - left < previousRight + gap - .01f ||
+                                x - left < config.MarginLeftPx / outputScale - .01f ||
+                                x + right > Width - config.MarginRightPx / outputScale + .01f)
+                            { group.Clear(); return; }
+                            previousRight = x + right;
+                        }
+                    }
+                }
+                foreach (var position in positions) position.Key.X = position.Value;
+                group.Clear();
+            }
+            for (int band = 0; band < layout.Bands.Count; band++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var bounds = layout.Bands[band];
+                var rows = layout.Lines.Where(row => row.Baseline >= bounds.Top && row.Baseline < bounds.Bottom).ToArray();
+                // Natural-width rows, pickups/positioning anchors, temporary voices and explicit
+                // inline barlines keep their existing geometry; do not infer structure from lyrics.
+                if (layout.PageBreaks.Contains(band)) Apply();
+                if (rows.Length != 1 || rows[0].Segment != null || rows[0].Voice.WidthTag.Contains('!') ||
+                    rows[0].Notes.Count == 0 || rows[0].Notes[0].Bar || rows[0].Notes[0].Start.Value > 0 ||
+                    rows[0].Notes.Any(n => n.Invisible || n.NoSplit || n.Grace.Count > 0 ||
+                        !rows[0].Section.HideChords && n.Chord.Length > 0))
+                { Apply(); continue; }
+                var row = rows[0];
+                var measures = row.Notes.GroupBy(note => note.Measure).ToArray();
+                var ends = measures.Select(measure => measure.Last()).ToArray();
+                if (ends.Length < 2 || ends.Any(n => !n.Bar || n.Start.Value <= 0) ||
+                    measures.Any(measure => !measure.Any(n => !n.Bar))) { Apply(); continue; }
+                if (group.Count > 0)
+                {
+                    var previous = group[^1];
+                    if (!ReferenceEquals(previous.Row.Section, row.Section) || previous.Row.IsChorus != row.IsChorus ||
+                        previous.Ends.Length != ends.Length || previous.Ends.Where((end, m) =>
+                            end.Start.CompareTo(ends[m].Start) != 0 || end.BeatCount != ends[m].BeatCount || end.BeatUnit != ends[m].BeatUnit).Any())
+                        Apply();
+                }
+                group.Add((row, ends));
+            }
+            Apply();
         }
         /// <summary>为选页记录每个band的真实横向内容边界；页头不参与正文居中。</summary>
         private static void MeasureBandInkBounds(Layout layout, StructuredScoreRenderSnapshot config, TextMetrics metrics, SKFont numbers, CancellationToken ct)
