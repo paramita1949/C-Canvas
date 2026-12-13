@@ -237,6 +237,11 @@ namespace ImageColorChanger.Services.OnlineScores
             double target = (double)count / pageCount;
             var costs = Enumerable.Repeat(double.PositiveInfinity, count + 1).ToArray(); costs[0] = 0;
             var previous = new int[count + 1];
+            var sourceSpans = renderStyle?.IsAdaptive == true
+                ? score.SourceMap.Where(note => note.SourceSystem >= 0)
+                    .GroupBy(note => (note.SourceSystem, note.Voice))
+                    .Select(phrase => (Top: phrase.Min(note => note.Y), Bottom: phrase.Max(note => note.Y))).ToArray()
+                : Array.Empty<(float Top, float Bottom)>();
             for (int end = 1; end <= count; end++)
                 for (int start = Math.Max(0, end - maxBands); start < end; start++)
                 {
@@ -245,6 +250,9 @@ namespace ImageColorChanger.Services.OnlineScores
                     double cost = costs[start] + Math.Pow(rows - target, 2) * 100
                         + (renderStyle?.IsAdaptive == true && rows == 1 && pageCount > 1 ? 160 : 0)
                         + (renderStyle?.IsAdaptive == true ? Math.Pow(heights.Skip(start).Take(rows).Sum() * Scale / renderStyle.Snapshot.PageHeight - .82, 2) * 80 : 0)
+                        // Prefer an intact source phrase at a page edge over a one-row balance gain.
+                        // Height, complete bands, chorus protection and minimum page count still win.
+                        + (end < count ? sourceSpans.Count(phrase => phrase.Top < score.Bands[end].Top && phrase.Bottom >= score.Bands[end].Top) * 160 : 0)
                         - (score.PageBreaks.Contains(end) ? 1 : 0);
                     // 同等均衡时前页稍满；原谱切点只是低权重参考，不能拆开完整副歌。
                     if (cost < costs[end] - .001 || Math.Abs(cost - costs[end]) <= .001 && rows < end - previous[end])

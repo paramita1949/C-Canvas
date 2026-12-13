@@ -28,6 +28,8 @@ namespace ImageColorChanger
         /// 互斥锁，用于防止同一目录下启动多个实例
         /// </summary>
         private static Mutex _instanceMutex;
+        private static readonly CancellationTokenSource RemoteConfigurationCancellation = new();
+        private static int _remoteConfigurationStarted;
 
         /// <summary>
         /// 应用程序启动
@@ -141,11 +143,27 @@ namespace ImageColorChanger
             });
         }
 
+        internal static void StartRemoteConfiguration()
+        {
+            if (Interlocked.Exchange(ref _remoteConfigurationStarted, 1) != 0) return;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var service = ServiceProvider.GetRequiredService<ImageColorChanger.Services.RemoteConfiguration.RemoteConfigurationService>();
+                    await service.RunAsync(RemoteConfigurationCancellation.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (RemoteConfigurationCancellation.IsCancellationRequested) { }
+                catch (Exception ex) { StartupPerfLogger.Error("App.RemoteConfiguration.Failed", ex); }
+            });
+        }
+
         /// <summary>
         /// 应用程序退出
         /// </summary>
         protected override void OnExit(ExitEventArgs e)
         {
+            RemoteConfigurationCancellation.Cancel();
             StartupPerfLogger.Mark("App.OnExit");
             StartupSplashController.Close();
 

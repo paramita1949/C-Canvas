@@ -151,6 +151,9 @@ namespace ImageColorChanger.Core
             // 认证服务（仅暴露接口，避免上层依赖具体实现）
             services.AddSingleton<IAuthService>(_ => AuthService.Instance);
             services.AddSingleton<ClientUsageReportService>();
+            // 独立于认证/升级的远程配置通道，业务模块通过处理器扩展。
+            services.AddSingleton<Services.RemoteConfiguration.IRemoteConfigurationHandler, Services.RemoteConfiguration.SplashAssetSynchronizer>();
+            services.AddSingleton<Services.RemoteConfiguration.RemoteConfigurationService>();
             services.AddSingleton<ILicenseStore, ProtectedLicenseStore>();
             services.AddSingleton<ISignedLicenseVerifier, SignedLicenseVerifier>();
             services.AddSingleton<IFeatureGate, FeatureGate>();

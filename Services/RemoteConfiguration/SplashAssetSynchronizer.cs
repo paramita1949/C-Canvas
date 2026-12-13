@@ -1,0 +1,83 @@
+using System;
+using System.IO;
+using System.Net.Http;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace ImageColorChanger.Services.RemoteConfiguration
+{
+    internal sealed class SplashAssetSynchronizer : IRemoteConfigurationHandler, IDisposable
+    {
+        private readonly HttpClient _client;
+        private readonly SplashAssetCache _cache;
+        private readonly SemaphoreSlim _gate = new(1, 1);
+        public string ModuleKey => "splash";
+        public SplashAssetSynchronizer() : this(RemoteHttpTransport.CreateClient(TimeSpan.FromSeconds(30)), new SplashAssetCache(SplashAssetCache.DefaultRoot)) { }
+        internal SplashAssetSynchronizer(HttpClient client, SplashAssetCache cache) { _client = client; _cache = cache; }
+
+        public async Task ApplyAsync(JsonElement configuration, CancellationToken token)
+        {
+            if (configuration.ValueKind != JsonValueKind.Object ||
+                !configuration.TryGetProperty("enabled", out var enabled) ||
+                (enabled.ValueKind != JsonValueKind.True && enabled.ValueKind != JsonValueKind.False))
+                throw new InvalidDataException("Splash configuration requires an explicit switch.");
+            var settings = configuration.Deserialize<SplashAssetConfiguration>();
+            SplashAssetCache.Validate(settings);
+            await _gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                if (settings.Enabled)
+                {
+                    foreach (var image in settings.Images)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (image.EndAt.HasValue && image.EndAt <= DateTimeOffset.UtcNow) continue;
+                        if (_cache.IsValidFile(image)) continue;
+                        bool downloaded = false;
+                        foreach (string url in image.Urls)
+                        {
+                            try
+                            {
+                                byte[] bytes = await DownloadAsync(new Uri(url), image.Size, token).ConfigureAwait(false);
+                                _cache.Store(image, bytes);
+                                downloaded = true;
+                                break;
+                            }
+                            catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                            catch (Exception) { }
+                        }
+                        if (!downloaded) throw new IOException("No image download source succeeded.");
+                    }
+                }
+                token.ThrowIfCancellationRequested();
+                _cache.Commit(settings);
+            }
+            finally { _gate.Release(); }
+        }
+
+        private async Task<byte[]> DownloadAsync(Uri uri, int size, CancellationToken token)
+        {
+            // HttpClient timeout does not cover streamed body reads with ResponseHeadersRead.
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            var downloadToken = timeout.Token;
+            for (int redirects = 0; redirects <= 5; redirects++)
+            {
+                if (!RemoteHttpTransport.IsSafeAssetUri(uri)) throw new InvalidDataException("Unsafe image download URL.");
+                using var response = await _client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, downloadToken).ConfigureAwait(false);
+                int status = (int)response.StatusCode;
+                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
+                {
+                    if (response.Headers.Location == null) throw new InvalidDataException("Redirect has no location.");
+                    uri = new Uri(uri, response.Headers.Location);
+                    continue;
+                }
+                response.EnsureSuccessStatusCode();
+                return await RemoteHttpTransport.ReadLimitedAsync(response.Content, size, downloadToken).ConfigureAwait(false);
+            }
+            throw new InvalidDataException("Too many image redirects.");
+        }
+        public void Dispose() => _client.Dispose();
+    }
+}

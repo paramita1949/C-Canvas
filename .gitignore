@@ -167,3 +167,4 @@ docs/*
 !docs/maintenance/
 docs/maintenance/*
 !docs/maintenance/structured-score-large-print-rendering.md
+!docs/maintenance/remote-configuration.md

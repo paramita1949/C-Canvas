@@ -1,0 +1,141 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using SkiaSharp;
+
+namespace ImageColorChanger.Services.RemoteConfiguration
+{
+    internal sealed class SplashAssetEntry
+    {
+        [JsonPropertyName("id")] public string Id { get; set; }
+        [JsonPropertyName("sha256")] public string Sha256 { get; set; }
+        [JsonPropertyName("size")] public int Size { get; set; }
+        [JsonPropertyName("extension")] public string Extension { get; set; }
+        [JsonPropertyName("urls")] public string[] Urls { get; set; }
+        [JsonPropertyName("start_at")] public DateTimeOffset? StartAt { get; set; }
+        [JsonPropertyName("end_at")] public DateTimeOffset? EndAt { get; set; }
+    }
+    internal sealed class SplashAssetConfiguration
+    {
+        [JsonPropertyName("enabled")] public bool Enabled { get; set; }
+        [JsonPropertyName("images")] public SplashAssetEntry[] Images { get; set; } = Array.Empty<SplashAssetEntry>();
+    }
+    internal sealed class SplashAssetCache
+    {
+        internal static string DefaultRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "CanvasCast", "RemoteConfiguration", "splash");
+        internal const int MaxImageBytes = 8 * 1024 * 1024;
+        private readonly string _root;
+        internal SplashAssetCache(string root) { _root = Path.GetFullPath(root); }
+        internal static IReadOnlyList<string> GetDefaultImagePaths() => new SplashAssetCache(DefaultRoot).GetImagePaths();
+
+        internal static void Validate(SplashAssetConfiguration configuration)
+        {
+            if (configuration?.Images == null || configuration.Images.Length > 32) throw new InvalidDataException("Invalid image count.");
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            long total = 0;
+            foreach (var image in configuration.Images)
+            {
+                if (image == null || string.IsNullOrWhiteSpace(image.Id) || image.Id.Length > 128 || !ids.Add(image.Id) ||
+                    image.Sha256?.Length != 64 || !image.Sha256.All(Uri.IsHexDigit) ||
+                    image.Size <= 0 || image.Size > MaxImageBytes ||
+                    !new[] { ".png", ".jpg", ".jpeg", ".webp", ".bmp" }.Contains(image.Extension, StringComparer.OrdinalIgnoreCase) ||
+                    image.Urls == null || image.Urls.Length == 0 || image.Urls.Length > 4 ||
+                    image.Urls.Any(url => url?.Length > 2048 || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || !RemoteHttpTransport.IsSafeAssetUri(uri)) ||
+                    (image.StartAt.HasValue && image.EndAt.HasValue && image.StartAt >= image.EndAt))
+                    throw new InvalidDataException("Invalid splash image entry.");
+                total += image.Size;
+            }
+            if (total > 128L * 1024 * 1024) throw new InvalidDataException("Image pool exceeds size limit.");
+        }
+
+        internal string GetAssetPath(SplashAssetEntry image) => Path.Combine(_root, "assets", image.Sha256.ToLowerInvariant() + image.Extension.ToLowerInvariant());
+
+        internal bool IsValidFile(SplashAssetEntry image)
+        {
+            try
+            {
+                string path = GetAssetPath(image);
+                if (!File.Exists(path) || new FileInfo(path).Length != image.Size) return false;
+                using var file = File.OpenRead(path);
+                if (!Convert.ToHexString(SHA256.HashData(file)).Equals(image.Sha256, StringComparison.OrdinalIgnoreCase)) return false;
+                return IsDecodable(path);
+            }
+            catch { return false; }
+        }
+
+        private static bool IsDecodable(string path)
+        {
+            using var codec = SKCodec.Create(path);
+            if (codec == null || codec.Info.Width <= 0 || codec.Info.Height <= 0 ||
+                codec.Info.Width > 8192 || codec.Info.Height > 8192 || (long)codec.Info.Width * codec.Info.Height > 32000000) return false;
+            using var bitmap = new SKBitmap(codec.Info);
+            return codec.GetPixels(bitmap.Info, bitmap.GetPixels()) == SKCodecResult.Success;
+        }
+
+        private static bool HasSafeDimensions(string path)
+        {
+            using var codec = SKCodec.Create(path);
+            return codec != null && codec.Info.Width > 0 && codec.Info.Height > 0 &&
+                codec.Info.Width <= 8192 && codec.Info.Height <= 8192 &&
+                (long)codec.Info.Width * codec.Info.Height <= 32000000;
+        }
+
+        internal void Store(SplashAssetEntry image, byte[] bytes)
+        {
+            if (bytes.Length != image.Size || !Convert.ToHexString(SHA256.HashData(bytes)).Equals(image.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Image integrity check failed.");
+            string path = GetAssetPath(image);
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            // Serialize writers across installations sharing this user cache; no waiting on the UI thread.
+            using var writeLease = new FileStream(Path.Combine(_root, "write.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            if (IsValidFile(image)) return;
+            var files = Directory.EnumerateFiles(Path.GetDirectoryName(path)).Take(2049).Select(file => new FileInfo(file)).ToArray();
+            long oldSize = File.Exists(path) ? new FileInfo(path).Length : 0;
+            if (files.Length > 2048 || (files.Length == 2048 && !File.Exists(path)) ||
+                files.Sum(file => file.Length) - oldSize + bytes.Length > 512L * 1024 * 1024)
+                throw new IOException("Splash cache capacity reached.");
+            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllBytes(temporary, bytes);
+                if (!IsDecodable(temporary)) throw new InvalidDataException("Unsupported or damaged image.");
+                File.Move(temporary, path, overwrite: true);
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        }
+
+        internal void Commit(SplashAssetConfiguration configuration)
+        {
+            Directory.CreateDirectory(_root);
+            string temporary = Path.Combine(_root, Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                File.WriteAllText(temporary, JsonSerializer.Serialize(configuration));
+                File.Move(temporary, Path.Combine(_root, "current.json"), overwrite: true);
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        }
+
+        internal IReadOnlyList<string> GetImagePaths()
+        {
+            try
+            {
+                string path = Path.Combine(_root, "current.json");
+                if (!File.Exists(path) || new FileInfo(path).Length > 65536) return Array.Empty<string>();
+                var configuration = JsonSerializer.Deserialize<SplashAssetConfiguration>(File.ReadAllText(path));
+                Validate(configuration);
+                if (!configuration.Enabled) return Array.Empty<string>();
+                var now = DateTimeOffset.UtcNow;
+                return configuration.Images.Where(image => (!image.StartAt.HasValue || image.StartAt <= now) &&
+                    (!image.EndAt.HasValue || image.EndAt > now) && File.Exists(GetAssetPath(image)) &&
+                    new FileInfo(GetAssetPath(image)).Length == image.Size && HasSafeDimensions(GetAssetPath(image))).Select(GetAssetPath).ToArray();
+            }
+            catch { return Array.Empty<string>(); }
+        }
+    }
+}

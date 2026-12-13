@@ -5,6 +5,7 @@ using System.Linq;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using ImageColorChanger.Utils;
+using ImageColorChanger.Services.RemoteConfiguration;
 
 namespace ImageColorChanger.UI
 {
@@ -34,7 +35,7 @@ namespace ImageColorChanger.UI
                 try
                 {
                     imageSource = LoadBitmap(candidatePath);
-                    return true;
+                    if (imageSource != null) return true;
                 }
                 catch
                 {
@@ -70,12 +71,19 @@ namespace ImageColorChanger.UI
             return images[random.Next(images.Count)];
         }
 
-        private static string[] EnumerateCandidatePaths(Random random)
+        internal static string[] EnumerateCandidatePaths(Random random, string baseDirectory = null, IReadOnlyList<string> cachedImages = null)
         {
             random ??= Random.Shared;
-            string baseDirectory = AppDomain.CurrentDomain.BaseDirectory;
+            baseDirectory ??= AppDomain.CurrentDomain.BaseDirectory;
             string splashDirectory = Path.Combine(baseDirectory, "data", "splash");
             List<string> candidates = new();
+            cachedImages ??= SplashAssetCache.GetDefaultImagePaths();
+            if (cachedImages.Count > 0)
+            {
+                string selected = cachedImages[random.Next(cachedImages.Count)];
+                candidates.Add(selected);
+                candidates.AddRange(cachedImages.Where(path => !string.Equals(path, selected, StringComparison.OrdinalIgnoreCase)));
+            }
             string selectedSplashImage = SelectRandomSplashImagePath(splashDirectory, random);
 
             if (!string.IsNullOrWhiteSpace(selectedSplashImage))
@@ -91,7 +99,7 @@ namespace ImageColorChanger.UI
             }
 
             candidates.Add(Path.Combine(baseDirectory, SplashImageFileName));
-            return candidates.ToArray();
+            return candidates.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         }
 
         private static ImageSource LoadBitmap(string path)

@@ -168,11 +168,20 @@ namespace ImageColorChanger.Services.OnlineScores
             }
         }
 
-        private static double AdaptiveLayoutBadness(Layout layout)
+        private static double AdaptiveLayoutBadness(Layout layout, bool adaptive)
         {
             if (layout.BandInkBounds.Count == 0) return 0;
             var widths = layout.BandInkBounds.Select(b => Math.Max(0, b.Right - b.Left) / Width).ToArray();
-            return widths.Sum(w => 8 * Math.Pow(w - .86, 2)) / widths.Length;
+            double badness = widths.Sum(w => 8 * Math.Pow(w - .86, 2)) / widths.Length;
+            if (!adaptive) return badness;
+            // Compare the final source-to-display mapping, not just page fill and font size.
+            // A small font gain must not split every authored phrase across adjacent rows.
+            // This is a soft cost: wide Qs may still wrap, and fewer pages remain first.
+            int phraseBreaks = layout.Lines.SelectMany(row => row.Notes)
+                .Where(note => note.SourceSystemIndex >= 0)
+                .GroupBy(note => (note.SourceSystemIndex, note.Voice))
+                .Sum(phrase => phrase.Select(note => note.RowIndex).Distinct().Count() - 1);
+            return badness + phraseBreaks * .20;
         }
     }
 }

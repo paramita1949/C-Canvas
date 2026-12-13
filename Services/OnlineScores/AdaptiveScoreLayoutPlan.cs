@@ -38,7 +38,7 @@ namespace ImageColorChanger.Services.OnlineScores
 
     public static class AdaptiveScoreLayoutPlanner
     {
-        public const string AlgorithmVersion = "adaptive-native-v1.0";
+        public const string AlgorithmVersion = "adaptive-native-v1.1";
         private static readonly object Gate = new();
         private static readonly Dictionary<string, AdaptiveScoreLayoutPlan> Cache = new();
         public static AdaptiveScoreLayoutPlan CreatePlan(string source, StructuredScoreLayout layout, CancellationToken ct,

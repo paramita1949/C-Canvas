@@ -762,7 +762,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 MeasureBandInkBounds(layout, config, metrics, numbers, ct);
             }
             // 分页分析仅需要完整谱行边界；复用相同量字/排版，不绘制不会显示的音符和歌词。
-            if (measureOnly) return CompleteRecording(layout, null, verseLabels, ct, lyricRole);
+            if (measureOnly) return CompleteRecording(layout, null, verseLabels, ct, lyricRole, renderStyle?.IsAdaptive == true);
             var elements = captureElements ? new List<ScoreCanvasRecording>() : null;
             using var recorder = new SKPictureRecorder();
             var canvas = recorder.BeginRecording(new SKRect(0, 0, Width, layout.Height));
@@ -967,7 +967,7 @@ namespace ImageColorChanger.Services.OnlineScores
                     ScoreCanvasRecording.Draw(canvas, elements, "bracket", "多声部括号", new SKRect(x - 4, first.Baseline - 44, x + 17, last.Baseline + 22), first.Baseline, target =>
                     { target.DrawLine(x, first.Baseline - 40, x, last.Baseline + 18, stroke); target.DrawLine(x, first.Baseline - 40, x + 13, first.Baseline - 40, stroke); target.DrawLine(x, last.Baseline + 18, x + 13, last.Baseline + 18, stroke); });
                 }
-            var result = CompleteRecording(layout, recorder.EndRecording(), verseLabels, ct, lyricRole);
+            var result = CompleteRecording(layout, recorder.EndRecording(), verseLabels, ct, lyricRole, renderStyle?.IsAdaptive == true);
             result.Elements = elements; result.CanvasPrefix = "v" + (verseIndex?.ToString(CultureInfo.InvariantCulture) ?? "combined") + ":";
             try
             {
@@ -996,7 +996,7 @@ namespace ImageColorChanger.Services.OnlineScores
             catch { if (elements != null) foreach (var element in elements) element.Dispose(); throw; }
         }
 
-        private static RecordedScore CompleteRecording(Layout layout, SKPicture picture, List<RecordedScore.VerseLabel> verseLabels, CancellationToken ct, StructuredScoreFontRole labelFontRole = null)
+        private static RecordedScore CompleteRecording(Layout layout, SKPicture picture, List<RecordedScore.VerseLabel> verseLabels, CancellationToken ct, StructuredScoreFontRole labelFontRole = null, bool adaptive = false)
         {
             try
             {
@@ -1013,7 +1013,7 @@ namespace ImageColorChanger.Services.OnlineScores
                     else chorusRanges.Add((band, band + 1));
                 }
                 string identity=string.Join("/",bands.Select(b=>string.Join(",",layout.Lines.Where(l=>l.Baseline>=b.Top&&l.Baseline<b.Bottom).Select(l=>$"{l.Voice.Id}:{l.From}:{l.To}"))));
-                return new RecordedScore { Picture = picture, LabelFontRole = labelFontRole, BandIdentity=identity, AdaptiveBadness=AdaptiveLayoutBadness(layout), SourceMap=layout.Lines.SelectMany(row=>row.Notes.Select(note=>new AdaptiveScoreSourcePlacement(note.SourceSystemIndex, note.Voice, note.SourceNoteIndex, note.RowIndex, note.X, note.Y, note.Symbol))).ToArray(), Bands = bands, VerseLabels = verseLabels, PageBreaks = layout.PageBreaks.Where(i => i > 0 && i < bands.Count).Distinct().ToList(), ChorusRanges = chorusRanges, HeaderHeight = bands[0].Top, Height = layout.Height, NoteColumnWidth = layout.NoteColumnWidth, BandInkBounds = layout.BandInkBounds, BodyCenter = layout.BodyCenter, BodyLeft = layout.BodyLeft, BodyRight = layout.BodyRight };
+                return new RecordedScore { Picture = picture, LabelFontRole = labelFontRole, BandIdentity=identity, AdaptiveBadness=AdaptiveLayoutBadness(layout, adaptive), SourceMap=layout.Lines.SelectMany(row=>row.Notes.Select(note=>new AdaptiveScoreSourcePlacement(note.SourceSystemIndex, note.Voice, note.SourceNoteIndex, note.RowIndex, note.X, note.Y, note.Symbol))).ToArray(), Bands = bands, VerseLabels = verseLabels, PageBreaks = layout.PageBreaks.Where(i => i > 0 && i < bands.Count).Distinct().ToList(), ChorusRanges = chorusRanges, HeaderHeight = bands[0].Top, Height = layout.Height, NoteColumnWidth = layout.NoteColumnWidth, BandInkBounds = layout.BandInkBounds, BodyCenter = layout.BodyCenter, BodyLeft = layout.BodyLeft, BodyRight = layout.BodyRight };
             }
             catch { picture?.Dispose(); throw; }
         }
