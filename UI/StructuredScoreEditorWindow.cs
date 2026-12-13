@@ -606,15 +606,26 @@ namespace ImageColorChanger.UI
             {
                 var numbers = ReadNumbers();
                 bool manual = !string.IsNullOrWhiteSpace(_pageMarks.Text);
+                string editedGeometry = _manualCutsEdited && !manual ? document.PaginationGeometry(document.RenderStyle) : null;
+                if (_manualCutsEdited && manual && document.RenderStyle?.IsAdaptive == true)
+                {
+                    // A fresh script is explicitly authored for the current analyzed smart layout.
+                    // Bind it here; a null key is reserved for unowned legacy cuts and must not
+                    // make the shared preparation path silently replace this edit with defaults.
+                    var style = document.EffectiveRenderStyle;
+                    string bands = StructuredScoreLayoutRenderer.BandIdentity(document.Notation, layout,
+                        CancellationToken.None, document.EffectiveRenderChords, style);
+                    editedGeometry = StructuredScoreDocument.ManualPaginationGeometryKey(bands, document.EffectiveRenderChords, style);
+                }
                 if (layout == StructuredScoreLayout.Paginated)
                 {
-                    if (_manualCutsEdited) document.PageLinesGeometryKey = manual ? null : document.PaginationGeometry(document.RenderStyle);
+                    if (_manualCutsEdited) document.PageLinesGeometryKey = editedGeometry;
                     document.PageLinesManual = manual;
                     document.PageLines = manual ? new[] { numbers } : _defaultPageLines.Select(p => p.ToArray()).ToArray();
                 }
                 else
                 {
-                    if (_manualCutsEdited) document.CombinedPageLinesGeometryKey = manual ? null : document.PaginationGeometry(document.RenderStyle);
+                    if (_manualCutsEdited) document.CombinedPageLinesGeometryKey = editedGeometry;
                     document.CombinedPageLinesManual = manual;
                     document.CombinedPageLines = numbers;
                 }

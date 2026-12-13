@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Net.Http;
+using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,10 +13,35 @@ namespace ImageColorChanger.Services.RemoteConfiguration
     {
         private readonly HttpClient _client;
         private readonly SplashAssetCache _cache;
+        private readonly string[] _localDirectories;
         private readonly SemaphoreSlim _gate = new(1, 1);
         public string ModuleKey => "splash";
         public SplashAssetSynchronizer() : this(RemoteHttpTransport.CreateClient(TimeSpan.FromSeconds(30)), new SplashAssetCache(SplashAssetCache.DefaultRoot)) { }
-        internal SplashAssetSynchronizer(HttpClient client, SplashAssetCache cache) { _client = client; _cache = cache; }
+        internal SplashAssetSynchronizer(HttpClient client, SplashAssetCache cache, string[] localDirectories = null)
+        {
+            _client = client;
+            _cache = cache;
+            _localDirectories = localDirectories ?? new[] {
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", "splash"),
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "generated-images")
+            };
+        }
+
+        private IReadOnlyList<string> EnumerateLocalImages()
+        {
+            var files = new List<string>();
+            var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint };
+            foreach (string directory in _localDirectories)
+            {
+                if (!Directory.Exists(directory)) continue;
+                try { files.AddRange(Directory.EnumerateFiles(directory, "*", options).Take(Math.Max(0, 4096 - files.Count))); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                if (files.Count >= 4096) break;
+            }
+            return files;
+        }
 
         public async Task ApplyAsync(JsonElement configuration, CancellationToken token)
         {
@@ -29,11 +56,14 @@ namespace ImageColorChanger.Services.RemoteConfiguration
             {
                 if (settings.Enabled)
                 {
+                    IReadOnlyList<string> localImages = null;
                     foreach (var image in settings.Images)
                     {
                         token.ThrowIfCancellationRequested();
                         if (image.EndAt.HasValue && image.EndAt <= DateTimeOffset.UtcNow) continue;
                         if (_cache.IsValidFile(image)) continue;
+                        localImages ??= EnumerateLocalImages();
+                        if (_cache.TryReuseLocal(image, localImages, token)) continue;
                         bool downloaded = false;
                         foreach (string url in image.Urls)
                         {

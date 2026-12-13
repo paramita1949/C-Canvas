@@ -8,6 +8,43 @@ namespace ImageColorChanger.Services.OnlineScores
 {
     internal static partial class ExtendedScoreNotationRenderer
     {
+        private static void NormalizeAdaptiveSingleVerseLabels(Score score, CancellationToken ct)
+        {
+            // A single verse with unnumbered lyrics from the start and isolated automatic C1
+            // labels is one lyric stream, not evidence of a shared multi-verse chorus.
+            // Keep explicit sections, multiple verses, custom labels and complex voices intact.
+            if (VerseNumbers(score).Length != 1) return;
+            foreach (var section in score.Sections)
+            {
+                ct.ThrowIfCancellationRequested();
+                var rows = section.Blocks.OfType<SystemRow>().Where(row => row.Voices.Any(v => v.Lyrics.Count > 0)).ToArray();
+                if (rows.Length == 0 || rows.Any(row => row.Voices.Count != 1 || row.Segments.Count > 0) ||
+                    rows.SelectMany(row => row.Voices).SelectMany(v => v.Notes).Any(n => n.Comment.Contains("主歌") || n.Comment.Contains("副歌"))) continue;
+                var lyrics = rows.SelectMany(row => row.Voices).SelectMany(v => v.Lyrics).ToArray();
+                if (rows[0].Voices[0].Lyrics.Any(v => v.No.HasValue) || !lyrics.Any(v => v.No.HasValue) ||
+                    rows.Any(row => row.Voices[0].Lyrics.Count != 1) ||
+                    lyrics.Any(v => v.LabelGap != 0 || v.No.HasValue && v.Label != v.No + "." || !v.No.HasValue && v.Label.Length != 0)) continue;
+                foreach (var verse in lyrics.Where(v => v.No.HasValue))
+                { verse.No = verse.ToNo = null; verse.Label = ""; }
+            }
+        }
+
+        private static bool CompletesAdaptiveMeasure(Voice previous, Voice incoming)
+        {
+            if (previous.Notes[^1].Bar) return true;
+            // Reflow a single lyric stream only. Existing multi-verse systems retain their
+            // source-row ownership until cross-row verse planning has separate acceptance.
+            if (previous.Lyrics.Count > 1 || incoming.Lyrics.Count > 1) return false;
+            int lastBar = previous.Notes.FindLastIndex(n => n.Bar && !n.NoSplit);
+            var tail = previous.Notes.Skip(lastBar + 1).ToArray();
+            int firstBar = incoming.Notes.FindIndex(n => n.Bar && !n.NoSplit);
+            if (tail.Length == 0 || firstBar < 0) return false;
+            var first = tail[0];
+            if (incoming.Notes.Take(firstBar + 1).Any(n => n.BeatCount != first.BeatCount || n.BeatUnit != first.BeatUnit)) return false;
+            Time duration = tail.Concat(incoming.Notes.Take(firstBar + 1)).Aggregate(Time.Zero, (sum, note) => sum + note.Duration);
+            return duration == Time.Make(first.BeatCount * 4, first.BeatUnit);
+        }
+
         // Work on the deep parsed copy only. Notes/cells/arcs retain their object references;
         // source Q boundaries are preferences, not discarded musical data.
         private static void PrepareAdaptiveParagraphs(Score score, CancellationToken ct)
@@ -27,16 +64,17 @@ namespace ImageColorChanger.Services.OnlineScores
                     bool Eligible(SystemRow r) => r.Voices.Count == 1 && r.Segments.Count == 0 &&
                         !r.Voices[0].Hidden && r.Voices[0].WidthTag.Length == 0 && r.Voices[0].Header.Length == 0 &&
                         r.Voices[0].Anchor == null && r.Voices[0].SharedStart < 0 && r.Voices[0].Notes.Count > 0 &&
-                        r.Voices[0].Notes[^1].Bar && !r.Voices[0].Notes[^1].NoSplit &&
                         !r.Voices[0].Notes.Any(n => n.Key.Length > 0 || n.Beat.Length > 0 || n.NoSplit);
                     bool SameLyrics(Voice a, Voice b) => a.Id == b.Id && a.Lyrics.Count == b.Lyrics.Count &&
                         a.Lyrics.Zip(b.Lyrics).All(p => p.First.No == p.Second.No && p.First.ToNo == p.Second.ToNo &&
                             p.First.Label == p.Second.Label && p.First.LabelGap == p.Second.LabelGap);
                     if (!Eligible(row)) { paragraph = null; result.Add(row); continue; }
-                    if (paragraph == null || paragraph.IsChorus != row.IsChorus || !SameLyrics(paragraph.Voices[0], row.Voices[0]))
+                    if (paragraph == null || paragraph.IsChorus != row.IsChorus || !SameLyrics(paragraph.Voices[0], row.Voices[0]) ||
+                        !CompletesAdaptiveMeasure(paragraph.Voices[0], row.Voices[0]))
                     { paragraph = row; result.Add(row); continue; }
                     var target = paragraph.Voices[0]; var incoming = row.Voices[0];
-                    paragraph.AdaptiveSoftEnds.Add(target.Notes[^1]);
+                    // A source Q boundary inside a measure is not a legal break point.
+                    if (target.Notes[^1].Bar) paragraph.AdaptiveSoftEnds.Add(target.Notes[^1]);
                     int offset = target.Lyrics.Select(l => l.Cells.Count).DefaultIfEmpty(0).Max();
                     int length = incoming.Lyrics.Select(l => l.Cells.Count).DefaultIfEmpty(0).Max();
                     // A source voice can have more lyric-capable notes than authored cells.
@@ -92,7 +130,7 @@ namespace ImageColorChanger.Services.OnlineScores
                         var cell = verse.Cells[note.LyricIndex];
                         foreach (string text in metrics.Wrap(cell, lyricSize * cell.Scale, 360))
                         {
-                            var word = LyricHorizontalExtent(cell, text, lyricSize * cell.Scale, metrics, true);
+                            var word = LyricHorizontalExtent(cell, text, lyricSize * cell.Scale, metrics, config.CompactNoteLayout && !section.StandardLyricPunctuation);
                             left = Math.Max(left, word.Left); right = Math.Max(right, word.Right);
                         }
                     }
@@ -110,11 +148,48 @@ namespace ImageColorChanger.Services.OnlineScores
             return result;
         }
 
-        private static int[] BalanceAdaptiveMeasures(AdaptiveSpringMeasure[] measures, float capacity, SystemRow system, int variant, CancellationToken ct)
+        private static bool IsAdaptiveSustainContinuation(IEnumerable<Note> measure, IEnumerable<Arc> arcs,
+            IReadOnlyDictionary<int, Voice> voices)
+        {
+            var notes = measure.Where(n => !n.Bar && !n.Invisible).ToArray();
+            var pitched = notes.Where(n => n.Symbol is not ("-" or "0")).ToArray();
+            if (pitched.Length != 1 || notes.Any(n => n.Symbol == "0")) return false;
+            var end = pitched[0];
+            if (notes.Any(n => n.LyricIndex >= 0 && voices[n.Voice].Lyrics.Any(v => n.LyricIndex < v.Cells.Count &&
+                v.Cells[n.LyricIndex].Text is not ("/" or "@" or "") &&
+                (!string.IsNullOrWhiteSpace(v.Cells[n.LyricIndex].Text) || !string.IsNullOrWhiteSpace(v.Cells[n.LyricIndex].Head))))) return false;
+            return arcs.Any(a => a.Tuplet == 0 && ReferenceEquals(a.End, end) && a.Start.Measure < end.Measure &&
+                a.Start.Voice == end.Voice && a.Start.Symbol == end.Symbol && a.Start.Octave == end.Octave &&
+                a.Start.Accidental == end.Accidental);
+        }
+
+        private static Arc[] AdaptiveSemanticArcs(Voice voice, IEnumerable<Arc> arcs)
+        {
+            var owned = voice.Notes.ToHashSet();
+            var voices = new Dictionary<int, Voice> { [voice.Id] = voice };
+            // Restrict both endpoints to this timeline. Measure numbers restart in another
+            // paragraph, and a matching voice id alone does not prove ownership.
+            return arcs.Where(a => owned.Contains(a.Start) && owned.Contains(a.End) &&
+                (a.Tuplet > 0 || IsAdaptiveSustainContinuation(voice.Notes.Where(n => n.Measure == a.End.Measure),
+                    new[] { a }, voices))).ToArray();
+        }
+
+        private static int AdaptiveSemanticBreaks(Layout layout, Score score) => layout.Lines.Select(row => row.Voice)
+            .Distinct().Sum(voice => AdaptiveSemanticArcs(voice, score.Arcs)
+                .Sum(arc => Math.Max(0, arc.End.RowIndex - arc.Start.RowIndex)));
+
+        private static int[] BalanceAdaptiveMeasures(AdaptiveSpringMeasure[] measures, float capacity, SystemRow system,
+            IEnumerable<Arc> arcs, int variant, CancellationToken ct)
         {
             int count = measures.Length; var ends = new int[count];
             var cost = Enumerable.Repeat(double.PositiveInfinity, count + 1).ToArray(); cost[count] = 0;
+            var semanticCost = Enumerable.Repeat(int.MaxValue, count + 1).ToArray(); semanticCost[count] = 0;
             var soft = system.Voices.SelectMany(v => v.Notes).Where(n => system.AdaptiveSoftEnds.Contains(n)).Select(n => n.Measure).ToHashSet();
+            var semanticArcs = system.Voices.SelectMany(voice => AdaptiveSemanticArcs(voice, arcs)).ToArray();
+            var boundaryCuts = new int[count + 1];
+            foreach (var arc in semanticArcs)
+                for (int boundary = Math.Max(1, arc.Start.Measure + 1); boundary <= arc.End.Measure && boundary < count; boundary++)
+                    boundaryCuts[boundary]++;
             for (int from = count - 1; from >= 0; from--)
             {
                 ct.ThrowIfCancellationRequested(); float minimum = 0, ideal = 0;
@@ -136,7 +211,13 @@ namespace ImageColorChanger.Services.OnlineScores
                     if (last?.LyricIndex >= 0 && system.Voices[0].Lyrics.Any(v => last.LyricIndex < v.Cells.Count &&
                         v.Cells[last.LyricIndex].Text.TrimEnd().EndsWith('。'))) badness -= .08;
                     double candidate = badness + cost[end];
-                    if (candidate < cost[from]) { cost[from] = candidate; ends[from] = end; }
+                    if (semanticCost[end] == int.MaxValue) continue;
+                    int cuts = boundaryCuts[end] + semanticCost[end];
+                    // A boundary graph, not another song-specific weight: avoid cutting a
+                    // tuplet or lyric-free same-pitch sustain whenever a legal path can retain
+                    // it. An overwide group still has a minimum-cut path; it is not forbidden.
+                    if (cuts < semanticCost[from] || cuts == semanticCost[from] && candidate < cost[from])
+                    { semanticCost[from] = cuts; cost[from] = candidate; ends[from] = end; }
                 }
                 if (ends[from] == 0) throw Error(1, "智能断行没有可容纳的完整小节组合");
             }

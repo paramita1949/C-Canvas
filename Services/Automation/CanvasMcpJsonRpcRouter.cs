@@ -95,7 +95,8 @@ namespace ImageColorChanger.Services.Automation
                     {
                         content = response.Data is CanvasMcpPreviewImage image && response.Ok
                             ? new object[] { new { type = "text", text = JsonSerializer.Serialize(new { response.Ok, response.Tool, response.Message, image.Width, image.Height,
-                                image.DraftId, image.Title, image.FolderId, image.Page, image.PageCount }, JsonOptions) },
+                                image.DraftId, image.Title, image.FolderId, image.Page, image.PageCount,
+                                image.Saved, image.ExpectedStateSha256, image.PaginationNotice }, JsonOptions) },
                                 new { type = "image", mimeType = "image/png", data = image.Base64Png } }
                             : new object[] { new { type = "text", text = JsonSerializer.Serialize(response, JsonOptions) } },
                         isError = !response.Ok

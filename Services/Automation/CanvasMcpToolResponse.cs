@@ -58,5 +58,8 @@ namespace ImageColorChanger.Services.Automation
         public int? FolderId { get; init; }
         public int? Page { get; init; }
         public int? PageCount { get; init; }
+        public bool? Saved { get; init; }
+        public string ExpectedStateSha256 { get; init; }
+        public string PaginationNotice { get; init; }
     }
 }

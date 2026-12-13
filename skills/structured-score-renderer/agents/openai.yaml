@@ -1,0 +1,4 @@
+interface:
+  display_name: "智能版渲染器规则审计"
+  short_description: "主动生成结构反例，验证智能码谱的语义、墨迹、断行及分页共享机制"
+  default_prompt: "使用 $structured-score-renderer 审计当前智能版渲染器，生成结构反例并在主源码上验证共享机制与回归范围。"

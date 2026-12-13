@@ -22,6 +22,9 @@ namespace ImageColorChanger.UI
     public partial class MainWindow
     {
         private readonly CanvasMcpScoreAuthoringService _canvasMcpAuthoring = new();
+        private readonly CanvasMcpScoreEditingService _canvasMcpEditing = new();
+        private StructuredScoreDocument _canvasMcpUndoDocument;
+        private string _canvasMcpUndoAnchor, _canvasMcpUndoStateHash;
 
         private static string CanvasMcpNotationHash(string notation) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(notation ?? "")));
 
@@ -91,6 +94,11 @@ namespace ImageColorChanger.UI
         {
             id = _structuredScore.Id, title = _structuredScore.Title, notation = _structuredScore.Notation,
             notationSha256 = CanvasMcpNotationHash(_structuredScore.Notation), layout = _structuredScore.Layout.ToString(),
+            stateSha256 = CanvasMcpScoreEditingService.StateHash(_structuredScore),
+            renderStyle = _structuredScore.EffectiveRenderStyle, pageLines = _structuredScore.PageLines,
+            pageLinesManual = _structuredScore.PageLinesManual, combinedPageLines = _structuredScore.CombinedPageLines,
+            combinedPageLinesManual = _structuredScore.CombinedPageLinesManual,
+            presets = StructuredScoreRenderStyle.Presets,
             page = _structuredScore.Page + 1, pageCount = _structuredScorePages?.Count ?? 0,
             canCombine = _structuredCurrentView?.CanCombine == true,
             showingReferenceImage = _structuredShowingImage, editorOpen = IsCanvasMcpScoreEditorOpen()
@@ -106,7 +114,9 @@ namespace ImageColorChanger.UI
             if (CanvasMcpArguments.GetRequiredString(arguments, "id") != _structuredScore.Id)
                 throw new InvalidOperationException("当前歌谱已切换，请重新读取状态。");
             if (IsCanvasMcpScoreEditorOpen()) throw new InvalidOperationException("本地码谱编辑器正在使用，请先保存并关闭，避免覆盖草稿。");
-            return CloneStructuredScore(_structuredScore);
+            var copy = CloneStructuredScore(_structuredScore);
+            copy.OriginPath = _structuredScoreAnchor;
+            return copy;
         }
 
         private async Task<CanvasMcpToolResponse> SetCanvasMcpScoreNotationAsync(string tool, JsonElement arguments, CancellationToken cancellationToken)
@@ -144,6 +154,65 @@ namespace ImageColorChanger.UI
             return await TryShowStructuredScorePageAsync(page - 1)
                 ? CanvasMcpToolResponse.Success(tool, "已显示指定页", BuildCanvasMcpScoreState())
                 : CanvasMcpToolResponse.Failure(tool, "翻页失败：检查页码（从 1 开始）、版式和本地状态。", "score_page_failed");
+        }
+
+        private async Task<CanvasMcpToolResponse> PreviewCanvasMcpScoreEditAsync(string tool, JsonElement arguments, CancellationToken ct, bool canvas)
+        {
+            var current = RequireCanvasMcpScore(arguments);
+            var image = await Task.Run(() => canvas ? _canvasMcpEditing.PreviewCanvas(current, arguments, ct) :
+                _canvasMcpEditing.PreviewEdit(current, arguments, ct), ct);
+            return CanvasMcpToolResponse.Success(tool, "已生成修改预览，未保存、未切换主画面；确认后再应用。", image);
+        }
+
+        private async Task<CanvasMcpToolResponse> GetCanvasMcpScoreCanvasAsync(string tool, JsonElement arguments, CancellationToken ct)
+        {
+            var current = RequireCanvasMcpScore(arguments);
+            var data = await Task.Run(() => _canvasMcpEditing.GetCanvas(current, arguments, ct), ct);
+            return CanvasMcpToolResponse.Success(tool, "已读取本页真实元素与页面坐标，未修改。", data);
+        }
+
+        private bool CanvasMcpGeometryHasKeyframes() => _currentImageId > 0 &&
+            DatabaseManagerService.GetDbContext().Keyframes.Any(k => k.ImageId == _currentImageId);
+
+        private async Task<CanvasMcpToolResponse> CommitCanvasMcpScoreEditAsync(string tool, JsonElement arguments, CancellationToken ct)
+        {
+            var current = RequireCanvasMcpScore(arguments);
+            if (!CanvasMcpArguments.GetOptionalBoolean(arguments, "confirm", false))
+                return CanvasMcpToolResponse.Failure(tool, "请先核对预览并明确确认应用。", "confirmation_required");
+            string draftId = CanvasMcpArguments.GetRequiredString(arguments, "draftId");
+            var document = _canvasMcpEditing.GetDocument(current, CanvasMcpArguments.GetRequiredString(arguments, "expectedStateSha256"), draftId);
+            if (CanvasMcpGeometryHasKeyframes()) return CanvasMcpToolResponse.Failure(tool,
+                "当前歌谱已有关键帧，修改排版或画布前请先处理旧坐标。", "score_keyframes_locked");
+            ct.ThrowIfCancellationRequested(); string anchor = _structuredScoreAnchor;
+            if (!await ApplyStructuredScoreAsync(document)) return CanvasMcpToolResponse.Failure(tool,
+                "未完成修改保存，请检查本地状态；草稿保留。", "score_apply_failed");
+            _canvasMcpEditing.Remove(draftId);
+            if (_structuredScoreAnchor == anchor && _structuredScore?.Id == current.Id)
+            {
+                _canvasMcpUndoDocument = current; _canvasMcpUndoAnchor = anchor;
+                _canvasMcpUndoStateHash = CanvasMcpScoreEditingService.StateHash(_structuredScore);
+            }
+            return CanvasMcpToolResponse.Success(tool, "修改已保存并通过主程序渲染，可撤销本次应用。", BuildCanvasMcpScoreState());
+        }
+
+        private async Task<CanvasMcpToolResponse> UndoCanvasMcpScoreEditAsync(string tool, JsonElement arguments, CancellationToken ct)
+        {
+            var current = RequireCanvasMcpScore(arguments);
+            string expected = CanvasMcpArguments.GetRequiredString(arguments, "expectedStateSha256");
+            CanvasMcpScoreEditingService.CheckState(current, expected);
+            if (_canvasMcpUndoDocument == null || _canvasMcpUndoAnchor != _structuredScoreAnchor ||
+                _canvasMcpUndoDocument.Id != current.Id || _canvasMcpUndoStateHash != CanvasMcpScoreEditingService.StateHash(current))
+                return CanvasMcpToolResponse.Failure(tool, "没有可撤销的本次MCP修改，或之后已有新编辑。", "score_undo_conflict");
+            if (CanvasMcpGeometryHasKeyframes()) return CanvasMcpToolResponse.Failure(tool, "已有关键帧，未改变排版坐标。", "score_keyframes_locked");
+            ct.ThrowIfCancellationRequested();
+            var restored = CloneStructuredScore(_canvasMcpUndoDocument);
+            // Undo writes against the currently saved notation, not the pre-edit version.
+            // Keep native optimistic concurrency protection rather than bypassing it.
+            restored.ExpectedNotation = current.Notation;
+            if (!await ApplyStructuredScoreAsync(restored))
+                return CanvasMcpToolResponse.Failure(tool, "撤销保存未完成，撤销记录保留。", "score_apply_failed");
+            _canvasMcpUndoDocument = null;
+            return CanvasMcpToolResponse.Success(tool, "已撤销最近一次MCP应用，并重新保存、渲染。", BuildCanvasMcpScoreState());
         }
     }
 }

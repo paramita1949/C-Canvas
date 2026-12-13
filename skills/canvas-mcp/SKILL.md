@@ -42,10 +42,20 @@ description: 帮助不会编写谱码的客户通过截图或描述从零创作�
 3. 码谱修改使用刚读取的 id 和 expectedNotationSha256；只执行用户明确要求的修改。
    本地编辑器打开、身份变化、哈希冲突、合页不可用或关键帧限制时停止，不绕过保护。
 4. set_structured_score_notation 会渲染并保存当前文件；set_structured_score_layout 会保存版式；
-   show_structured_score_page 的 page 从 1 开始。新建使用上述草稿流程；当前无逐元素画布编辑。
+   show_structured_score_page 的 page 从 1 开始。新建使用上述草稿流程。
+   排版不满意时优先使用新的预览流程，避免直接写谱文试错。
 5. get_preview_image 查看主程序实际预览，必要时继续最小修正；不可仅凭工具返回 ok 就声称排版已正确。
 6. 幻灯片按当前文本框 id 调用 select_textbox / move_textbox / set_textbox_text；需要持久化时调用 save_text_editor_state。
 7. 再读状态确认结果，区分数据保存、主显示、投影设备和客户主观验收。用户可在程序关闭 MCP 结束控制。
+
+### 已有码谱的排版与画布微调
+
+1. get_structured_score_state 读取id/stateSha256及有效模板、分页状态。新增工具仍以tools/list实际可用为准。
+2. preview_structured_score_edit 可选模板presetId、允许的parameters、二维正整数pageLines或automaticPagination=true；仅排版时不要改notation。智能正文字号是候选上限，不承诺固定值。预览不保存、不切换主画面。
+3. 局部移动用get_structured_score_canvas读取指定页真实元素id/边界，不能把截图像素作为页面坐标。preview_structured_score_canvas_edit按elementIds组传dx/dy和可选scale；同组同页，整行移动包括音符、歌词、减时线、八度点、小节线和连线，不能只移动歌词破坏对位。
+4. 可传draftId继续修改同一来源的草稿或查看别页。草稿最多4份/30分钟，重启失效；必须逐页检查，自动碰撞消除未实现。
+5. 用户确认后commit_structured_score_edit传id/expectedStateSha256/draftId/confirm=true。冲突、编辑器打开、关键帧或投影锁时停止，不绕过。成功再读状态并查主显示；saved=false只是预览。
+6. undo_structured_score_edit只撤销最近一次上述确认应用，要求同一谱且无后续编辑；不是无限历史或文件备份。未确认的草稿丢弃即可，不需要撤销文件。
 
 不要执行任意 shell，不操作未暴露的功能，不因接通就升级、安装、提交、推送或发布程序。
 删除、覆盖大批内容或改变现场投影等有影响动作必须有明确的用户请求。

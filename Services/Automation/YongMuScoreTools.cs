@@ -5,6 +5,37 @@ namespace ImageColorChanger.Services.Automation
 {
     public static class YongMuScoreTools
     {
+        private static Dictionary<string, object> EditProperties() => new()
+        {
+            ["id"] = StringProperty("当前歌谱id"), ["expectedStateSha256"] = StringProperty("get_structured_score_state 的 stateSha256，保护谱文和全部排版状态"),
+            ["draftId"] = StringProperty("已有修改草稿；省略则从当前歌谱开始"), ["page"] = NumberProperty("预览或读取的页码，从1开始")
+        };
+
+        private static CanvasMcpToolDefinition EditTool()
+        {
+            var p = EditProperties();
+            p["notation"] = StringProperty("可选完整谱文；只调整排版时不要传入");
+            p["presetId"] = new Dictionary<string, object> { ["type"] = "string", ["enum"] = new[] { "adaptive-4x3-v1", "standard-4x3-v1", "large-print-4x3-v2" } };
+            var parameters = new Dictionary<string, object>();
+            foreach (string name in new[] { "TitleSizePx", "LyricSizePx", "NoteSizePx", "HeaderTextSizePx", "MarginLeftPx", "MarginRightPx", "MarginTopPx", "MarginBottomPx", "HeaderGapPx", "BandGapPx", "LyricLineGapPx", "NoteLyricGapPx", "NoteColumnGapPx", "MaximumHorizontalExpansion" })
+                parameters[name] = NumberProperty(name + "，当前画布px；智能版正文大小为整歌搜索上限");
+            p["parameters"] = new Dictionary<string, object> { ["type"] = "object", ["properties"] = parameters, ["additionalProperties"] = false };
+            p["pageLines"] = new Dictionary<string, object> { ["type"] = "array", ["maxItems"] = 16, ["items"] = new Dictionary<string, object> { ["type"] = "array", ["minItems"] = 1, ["maxItems"] = 6000, ["items"] = new Dictionary<string, object> { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 6000 } } };
+            p["automaticPagination"] = BooleanProperty("true清空手动分页并恢复自动；不能同时指定pageLines");
+            return Tool("preview_structured_score_edit", "先预览当前歌谱的谱文、模板、间距、边距或手动分页修改；不写原文件，不切换主画面。返回可继续编辑和确认应用的草稿。", p, new[] { "id", "expectedStateSha256" });
+        }
+
+        private static CanvasMcpToolDefinition CanvasEditTool()
+        {
+            var p = EditProperties();
+            p["operations"] = new Dictionary<string, object> { ["type"] = "array", ["minItems"] = 1, ["maxItems"] = 100,
+                ["items"] = new Dictionary<string, object> { ["type"] = "object", ["properties"] = new Dictionary<string, object> {
+                    ["elementIds"] = new Dictionary<string, object> { ["type"] = "array", ["minItems"] = 1, ["maxItems"] = 1000, ["items"] = new Dictionary<string, object> { ["type"] = "string" } },
+                    ["dx"] = NumberProperty("横向相对位移，页面px"), ["dy"] = NumberProperty("纵向相对位移，页面px"),
+                    ["scale"] = NumberProperty("围绕所选组中心整体缩放，默认1，0.1～5") }, ["required"] = new[] { "elementIds", "dx", "dy" } } };
+            return Tool("preview_structured_score_canvas_edit", "按读取到的真实元素id，批量平移/组缩放音符、歌词、连线；同一组同页、元素不重复、超出页面拒绝。只生成草稿，不改音乐谱文，不保存。整行移动应包含其音符、歌词及连线。", p, new[] { "id", "expectedStateSha256", "operations" });
+        }
+
         public static IReadOnlyList<CanvasMcpToolDefinition> GetDefinitions() => new[]
         {
             Tool("get_score_folders", "读取已导入且存在的本地目标文件夹 id / 名称 / 路径，用于 AI 新谱预览和新建。"),
@@ -35,7 +66,14 @@ namespace ImageColorChanger.Services.Automation
             Tool("show_structured_score_page", "显示当前分页 / 合页码谱的指定页，不改谱文。", new Dictionary<string, object>
                 {
                     ["id"] = StringProperty("当前码谱 id"), ["page"] = NumberProperty("页码，从 1 开始")
-                }, new[] { "id", "page" })
+                }, new[] { "id", "page" }),
+            EditTool(),
+            Tool("get_structured_score_canvas", "读取当前谱或修改草稿指定页的真实元素id、类型、文本、边界、偏移及缩放；不打开本地画布，不修改。", EditProperties(), new[] { "id", "expectedStateSha256" }),
+            CanvasEditTool(),
+            Tool("commit_structured_score_edit", "用户确认修改预览后，应用同一草稿并保存、重渲染；保护当前状态、本地编辑器、关键帧和投影锁。", new Dictionary<string, object> {
+                ["id"] = StringProperty("当前歌谱id"), ["expectedStateSha256"] = StringProperty("原状态stateSha256"), ["draftId"] = StringProperty("已核对的修改草稿id"), ["confirm"] = BooleanProperty("用户明确确认应用，必须true") }, new[] { "id", "expectedStateSha256", "draftId", "confirm" }),
+            Tool("undo_structured_score_edit", "撤销最近一次MCP确认应用并保存；仅在同一歌谱且没有后续编辑时有效，不是任意历史恢复。", new Dictionary<string, object> {
+                ["id"] = StringProperty("当前歌谱id"), ["expectedStateSha256"] = StringProperty("最新stateSha256") }, new[] { "id", "expectedStateSha256" })
         };
     }
 }

@@ -30,6 +30,8 @@ description: "CanvasCast（咏慕投影）主仓库架构、源码入口与必�
 CodeGraph 可用时先缩小范围，失败时直接检查相关源码。
 
 ## 必要构建
+
+智能版码谱断行、分页、渲染异常或主动规则迭代，加载 [structured-score-renderer](../structured-score-renderer/SKILL.md)；它复用主原生渲染器进行反例与语料审计，不是另一套开发工程。
 ```powershell
 dotnet build D:/img/Canvas/ImageColorChanger.csproj
 ```

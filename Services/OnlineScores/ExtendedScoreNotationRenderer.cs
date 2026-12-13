@@ -97,6 +97,8 @@ namespace ImageColorChanger.Services.OnlineScores
         private sealed class Section
         {
             public Section Copy() => (Section)MemberwiseClone();
+            // Runtime layout policy only; never written back to the authored notation or snapshot.
+            public bool StandardLyricPunctuation;
             public string Key = "", Beat = "", Tempo = ""; public int Beats = 4, BeatType = 4;
             public List<(string Tag, string Text)> Header = new(), Footer = new();
             public Dictionary<string, float> TextOffsets = new(StringComparer.Ordinal);
@@ -532,6 +534,7 @@ namespace ImageColorChanger.Services.OnlineScores
             public StructuredScoreFontRole LabelFontRole;
             public string BandIdentity;
             public double AdaptiveBadness;
+            public int SemanticBreaks;
             public System.Collections.Generic.IReadOnlyList<AdaptiveScoreSourcePlacement> SourceMap = Array.Empty<AdaptiveScoreSourcePlacement>();
             public float HeaderHeight;
             public float NoteColumnWidth;
@@ -648,6 +651,7 @@ namespace ImageColorChanger.Services.OnlineScores
             // 与诗歌本普通浏览一致：默认隐藏和弦；显式Off:hx仍优先，调号/呼吸记号不受影响。
             foreach (var section in score.Sections)
             {
+                section.StandardLyricPunctuation = renderStyle?.IsAdaptive == true;
                 section.HideChords |= !renderChords;
                 // 隐藏的hx+6等抬高标签也不占版面；保留普通注释和音乐符号自身的高度。
                 if (section.HideChords)
@@ -661,6 +665,7 @@ namespace ImageColorChanger.Services.OnlineScores
             }
             // 在选节之前识别公共副歌，避免C1..C4被筛成单节后丢失段落身份。
             // 来源是解析节点而非原始字符串切割；副歌中的全部实际换行band共享保护范围。
+            if (renderStyle?.IsAdaptive == true) NormalizeAdaptiveSingleVerseLabels(score, ct);
             foreach (var section in score.Sections)
             {
                 bool numberedSeen = false, chorus = false, explicitChorusActive = false;
@@ -762,7 +767,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 MeasureBandInkBounds(layout, config, metrics, numbers, ct);
             }
             // 分页分析仅需要完整谱行边界；复用相同量字/排版，不绘制不会显示的音符和歌词。
-            if (measureOnly) return CompleteRecording(layout, null, verseLabels, ct, lyricRole, renderStyle?.IsAdaptive == true);
+            if (measureOnly) return CompleteRecording(layout, null, verseLabels, ct, lyricRole, renderStyle?.IsAdaptive == true, score);
             var elements = captureElements ? new List<ScoreCanvasRecording>() : null;
             using var recorder = new SKPictureRecorder();
             var canvas = recorder.BeginRecording(new SKRect(0, 0, Width, layout.Height));
@@ -882,10 +887,10 @@ namespace ImageColorChanger.Services.OnlineScores
                         ScoreCanvasRecording.Split(canvas, elements, "lyric", cell.Text, lyricBounds, row.Baseline, (target, parts) =>
                         {
                         for (int i = 0; i < lines.Count; i++)
-                        { float y = lyricY + i * lyricStep; if (cell.LeftAligned) CanvasText(target, parts, lines[i], n.X - font.Size / 2, y, font, paint, -1, row.Baseline); else if (compact) DrawProjectionLyric(target, lines[i], n.X, y, font, paint, config?.CompactNoteLayout == true, parts, row.Baseline, legacyLyricPunctuation); else CanvasText(target, parts, lines[i], n.X, y, font, paint, 0, row.Baseline); if (cell.Underline) { float start = cell.LeftAligned ? n.X - font.Size / 2 : n.X - font.MeasureText(lines[i]) / 2; ScoreCanvasRecording.Draw(target, parts, "line", "歌词下划线", new(start, y + 5, start + font.MeasureText(lines[i]), y + 9), row.Baseline, child => child.DrawLine(start, y + 7, start + font.MeasureText(lines[i]), y + 7, stroke)); } }
+                        { float y = lyricY + i * lyricStep; if (cell.LeftAligned) CanvasText(target, parts, lines[i], n.X - font.Size / 2, y, font, paint, -1, row.Baseline); else if (compact) DrawProjectionLyric(target, lines[i], n.X, y, font, paint, UseCompactLyricPunctuation(renderStyle), parts, row.Baseline, legacyLyricPunctuation); else CanvasText(target, parts, lines[i], n.X, y, font, paint, 0, row.Baseline); if (cell.Underline) { float start = cell.LeftAligned ? n.X - font.Size / 2 : n.X - font.MeasureText(lines[i]) / 2; ScoreCanvasRecording.Draw(target, parts, "line", "歌词下划线", new(start, y + 5, start + font.MeasureText(lines[i]), y + 9), row.Baseline, child => child.DrawLine(start, y + 7, start + font.MeasureText(lines[i]), y + 7, stroke)); } }
                         if (cell.HoldCells > 0)
                         { var end = row.Notes.LastOrDefault(e => e.LyricIndex >= n.LyricIndex && e.LyricIndex <= n.LyricIndex + cell.HoldCells) ?? n; float start=n.X+font.MeasureText(lines[^1])/2+5; ScoreCanvasRecording.Draw(target, parts, "line", "歌词延长线", new(start,lyricY+5,end.X+12,lyricY+9), row.Baseline, child=>child.DrawLine(start,lyricY+7,end.X+12,lyricY+7,stroke)); }
-                        if (cell.Head.Length > 0) DrawLyricHead(target, cell, lines[0], n.X, lyricY, font, paint, metrics, config?.CompactNoteLayout == true, parts, row.Baseline);
+                        if (cell.Head.Length > 0) DrawLyricHead(target, cell, lines[0], n.X, lyricY, font, paint, metrics, UseCompactLyricPunctuation(renderStyle), parts, row.Baseline);
                         });
                     }
                     if (compact)
@@ -911,7 +916,8 @@ namespace ImageColorChanger.Services.OnlineScores
                     float clearance = row.ArcClearance > 0 ? row.ArcClearance : TopSpace(row.Notes, row.Section);
                     if (compact && !legacyArcLayout)
                     {
-                        var covered = row.Notes.Where(n => !n.Bar && n.X >= x1 && n.X <= x2).ToList();
+                        var covered = renderStyle?.IsAdaptive == true ? ArcCoveredNotes(row.Notes, arc)
+                            : row.Notes.Where(n => !n.Bar && n.X >= x1 && n.X <= x2).ToList();
                         if (covered.Count > 0) clearance = TopSpace(covered, row.Section, excludeChorusLabel: true, measureNoteInk: true);
                     }
                     float y = row.Baseline - clearance - 8 - ArcDepthOffset(arc);
@@ -967,7 +973,7 @@ namespace ImageColorChanger.Services.OnlineScores
                     ScoreCanvasRecording.Draw(canvas, elements, "bracket", "多声部括号", new SKRect(x - 4, first.Baseline - 44, x + 17, last.Baseline + 22), first.Baseline, target =>
                     { target.DrawLine(x, first.Baseline - 40, x, last.Baseline + 18, stroke); target.DrawLine(x, first.Baseline - 40, x + 13, first.Baseline - 40, stroke); target.DrawLine(x, last.Baseline + 18, x + 13, last.Baseline + 18, stroke); });
                 }
-            var result = CompleteRecording(layout, recorder.EndRecording(), verseLabels, ct, lyricRole, renderStyle?.IsAdaptive == true);
+            var result = CompleteRecording(layout, recorder.EndRecording(), verseLabels, ct, lyricRole, renderStyle?.IsAdaptive == true, score);
             result.Elements = elements; result.CanvasPrefix = "v" + (verseIndex?.ToString(CultureInfo.InvariantCulture) ?? "combined") + ":";
             try
             {
@@ -996,7 +1002,7 @@ namespace ImageColorChanger.Services.OnlineScores
             catch { if (elements != null) foreach (var element in elements) element.Dispose(); throw; }
         }
 
-        private static RecordedScore CompleteRecording(Layout layout, SKPicture picture, List<RecordedScore.VerseLabel> verseLabels, CancellationToken ct, StructuredScoreFontRole labelFontRole = null, bool adaptive = false)
+        private static RecordedScore CompleteRecording(Layout layout, SKPicture picture, List<RecordedScore.VerseLabel> verseLabels, CancellationToken ct, StructuredScoreFontRole labelFontRole = null, bool adaptive = false, Score score = null)
         {
             try
             {
@@ -1013,7 +1019,7 @@ namespace ImageColorChanger.Services.OnlineScores
                     else chorusRanges.Add((band, band + 1));
                 }
                 string identity=string.Join("/",bands.Select(b=>string.Join(",",layout.Lines.Where(l=>l.Baseline>=b.Top&&l.Baseline<b.Bottom).Select(l=>$"{l.Voice.Id}:{l.From}:{l.To}"))));
-                return new RecordedScore { Picture = picture, LabelFontRole = labelFontRole, BandIdentity=identity, AdaptiveBadness=AdaptiveLayoutBadness(layout, adaptive), SourceMap=layout.Lines.SelectMany(row=>row.Notes.Select(note=>new AdaptiveScoreSourcePlacement(note.SourceSystemIndex, note.Voice, note.SourceNoteIndex, note.RowIndex, note.X, note.Y, note.Symbol))).ToArray(), Bands = bands, VerseLabels = verseLabels, PageBreaks = layout.PageBreaks.Where(i => i > 0 && i < bands.Count).Distinct().ToList(), ChorusRanges = chorusRanges, HeaderHeight = bands[0].Top, Height = layout.Height, NoteColumnWidth = layout.NoteColumnWidth, BandInkBounds = layout.BandInkBounds, BodyCenter = layout.BodyCenter, BodyLeft = layout.BodyLeft, BodyRight = layout.BodyRight };
+                return new RecordedScore { Picture = picture, LabelFontRole = labelFontRole, BandIdentity=identity, AdaptiveBadness=AdaptiveLayoutBadness(layout, adaptive), SemanticBreaks=adaptive && score != null ? AdaptiveSemanticBreaks(layout, score) : 0, SourceMap=layout.Lines.SelectMany(row=>row.Notes.Select(note=>new AdaptiveScoreSourcePlacement(note.SourceSystemIndex, note.Voice, note.SourceNoteIndex, note.RowIndex, note.X, note.Y, note.Symbol))).ToArray(), Bands = bands, VerseLabels = verseLabels, PageBreaks = layout.PageBreaks.Where(i => i > 0 && i < bands.Count).Distinct().ToList(), ChorusRanges = chorusRanges, HeaderHeight = bands[0].Top, Height = layout.Height, NoteColumnWidth = layout.NoteColumnWidth, BandInkBounds = layout.BandInkBounds, BodyCenter = layout.BodyCenter, BodyLeft = layout.BodyLeft, BodyRight = layout.BodyRight };
             }
             catch { picture?.Dispose(); throw; }
         }
@@ -1212,6 +1218,8 @@ namespace ImageColorChanger.Services.OnlineScores
             DrawHead(LyricHeadText(cell, compact), x + LyricHeadRight(cell, firstLine, font.Size, metrics, compact), y - (compact && OpeningLyricPunctuation(cell.Head) ? 0 : 3), 1);
         }
         private static float LyricPunctuationScale(string punctuation, bool compact) => compact ? .95f : 1;
+        private static bool UseCompactLyricPunctuation(StructuredScoreRenderStyle style)
+            => style?.Snapshot.CompactNoteLayout == true && !style.IsAdaptive;
         private static float LyricPunctuationWidthScale(bool compact) => compact ? .28f : 1;
         private static float LyricPunctuationGap(float size, bool compact) => compact ? size * .03f : 0;
         // 与实际绘制一致：正文对音符居中，标点悬挂但仍占右侧墨迹，不能漏量后与下一字碰撞。
@@ -1415,7 +1423,7 @@ namespace ImageColorChanger.Services.OnlineScores
                             var cell = verse.Cells[note.LyricIndex]; float size = lyricSize * cell.Scale;
                             foreach (string line in metrics.Wrap(cell, size, 360))
                             {
-                                var ink = LyricHorizontalExtent(cell, line, size, metrics, config.CompactNoteLayout);
+                                var ink = LyricHorizontalExtent(cell, line, size, metrics, config.CompactNoteLayout && !section.StandardLyricPunctuation);
                                 left = Math.Max(left, ink.Left); right = Math.Max(right, ink.Right);
                             }
                         }
@@ -1456,6 +1464,12 @@ namespace ImageColorChanger.Services.OnlineScores
             return (left, right);
         }
         private static float ArcDepthOffset(Arc arc) => arc.Depth * 17;
+        private static List<Note> ArcCoveredNotes(List<Note> notes, Arc arc)
+        {
+            int start = notes.IndexOf(arc.Start), end = notes.IndexOf(arc.End);
+            start = start < 0 ? 0 : start; end = end < 0 ? notes.Count - 1 : end;
+            return notes.Skip(start).Take(Math.Max(0, end - start + 1)).Where(note => !note.Bar).ToList();
+        }
         private static Layout PositionCore(Score score, SKFont words, CancellationToken ct, bool compact, TextMetrics metrics, StructuredScoreRenderSnapshot config = null, SKFont noteFont = null,SKTypeface titleFace=null, bool legacyEndingLayout = false, bool legacyLowDotLayout = false, bool legacyLyricPunctuation = false, bool legacyArcLayout = false, bool compactPageLayout = false, bool adaptive = false, int adaptiveVariant = 0)
         {
             const float outputScale=1920f/1800f;
@@ -1587,7 +1601,7 @@ namespace ImageColorChanger.Services.OnlineScores
                                             // 长歌词组从音符左半字处起画，不是以整个组居中；左右占位必须跟绘制一致。
                                             if (uniform)
                                             {
-                                                var ink = LyricHorizontalExtent(cell, text, size, metrics, config.CompactNoteLayout);
+                                                var ink = LyricHorizontalExtent(cell, text, size, metrics, config.CompactNoteLayout && !section.StandardLyricPunctuation);
                                                 lyricLeft = Math.Max(lyricLeft, ink.Left + padding / 2);
                                                 lyricRight = Math.Max(lyricRight, ink.Right + padding / 2);
                                             }
@@ -1600,7 +1614,7 @@ namespace ImageColorChanger.Services.OnlineScores
                                             else if (compact && !legacyLyricPunctuation && LyricCore(text).Length < text.Length)
                                             {
                                                 // 非等宽旧版同样给尾标点的真实墨迹留位，不能只量正文后让“主！祢”碰撞。
-                                                var ink = LyricHorizontalExtent(cell, text, size, metrics, config?.CompactNoteLayout == true);
+                                                var ink = LyricHorizontalExtent(cell, text, size, metrics, config?.CompactNoteLayout == true && !section.StandardLyricPunctuation);
                                                 lyricLeft = Math.Max(lyricLeft, ink.Left + padding / 2);
                                                 lyricRight = Math.Max(lyricRight, ink.Right + padding / 2);
                                             }
@@ -1680,7 +1694,7 @@ namespace ImageColorChanger.Services.OnlineScores
                     }
                     bool naturalWidth = system.Voices[0].WidthTag.Contains('!');
                     var balancedEnds = adaptive && !naturalWidth
-                        ? BalanceAdaptiveMeasures(adaptiveMeasures, Width - left - right, system, adaptiveVariant, ct)
+                        ? BalanceAdaptiveMeasures(adaptiveMeasures, Width - left - right, system, score.Arcs, adaptiveVariant, ct)
                         : compact && !naturalWidth ? BalanceSystemMeasures(widths, Width - left - right) : null;
                     for (int from = 0; from < measures;)
                     {
@@ -1741,6 +1755,7 @@ namespace ImageColorChanger.Services.OnlineScores
                             float arcSpace = rowArcs.Select(a => 8 + a.Depth * 17 + (a.Tuplet > 0 ? compact ? 72 : 29 : 0)).DefaultIfEmpty(5).Max();
                             if (compact && rowArcs.Count > 0) arcSpace += 12; // 曲线的实际顶点也位于本系统band内。
                             float arcClearance = 0;
+                            float adaptiveArcTop = 0;
                             if (compact && !legacyArcLayout && rowArcs.Count > 0)
                             {
                                 // Measure the note ink, not the chorus caption or the taller barlines.
@@ -1750,11 +1765,22 @@ namespace ImageColorChanger.Services.OnlineScores
                                 arcFont.MeasureText("0123456789", out var tupletBounds);
                                 arcSpace = rowArcs.Max(a => 8 + ArcDepthOffset(a) + Math.Max(22.75f,
                                     a.Tuplet > 0 && notes.Contains(a.Start) ? 33 - tupletBounds.Top : 0));
+                                if (adaptive)
+                                    // Drawing uses each arc's covered notes. An unrelated fermata
+                                    // must not be stacked below every arc's maximum nesting depth.
+                                    adaptiveArcTop = rowArcs.Max(a =>
+                                    {
+                                        var covered = ArcCoveredNotes(notes, a);
+                                        float clearance = covered.Count > 0
+                                            ? TopSpace(covered, section, excludeChorusLabel: true, measureNoteInk: true) : arcClearance;
+                                        return clearance + 8 + ArcDepthOffset(a) + Math.Max(22.75f,
+                                            a.Tuplet > 0 && notes.Contains(a.Start) ? 33 - tupletBounds.Top : 0);
+                                    });
                             }
                             if (compact && rowArcs.Count > 0 && notes.Any(n => !n.FloatingChorus && n.Comment.Contains("副歌")))
                             {
                                 if (legacyArcLayout) arcClearance = TopSpace(notes, section, excludeChorusLabel: true);
-                                float labelClearance = arcClearance + arcSpace + 20;
+                                float labelClearance = (adaptive && !legacyArcLayout ? adaptiveArcTop : arcClearance + arcSpace) + 20;
                                 if (!legacyArcLayout && notes.Any(n => n.Bar))
                                     labelClearance = Math.Max(labelClearance, TopSpace(notes.Where(n => n.Bar).ToList(), section, measureNoteInk: true) + 20);
                                 foreach (var note in notes.Where(n => n.Comment.Contains("副歌")))
@@ -1776,7 +1802,7 @@ namespace ImageColorChanger.Services.OnlineScores
                             }
                             else if (rowEndings.Count > 0) arcSpace = Math.Max(arcSpace, 65 + rowEndings.Max(e => e.Height) * 12);
                             y += compact && !legacyArcLayout && rowArcs.Count > 0 && rowEndings.Count == 0
-                                ? Math.Max(TopSpace(notes, section, measureNoteInk: true), arcClearance + arcSpace + 8) + above
+                                ? Math.Max(TopSpace(notes, section, measureNoteInk: true), (adaptive ? adaptiveArcTop : arcClearance + arcSpace) + 8) + above
                                 : TopSpace(notes, section) + (compact ? arcSpace + 8 : legacyEndingLayout ? 95 : Math.Max(95, arcSpace + 8)) + above;
                             float x = origin; int rowIndex = layout.Lines.Count;
                             for (int m = from; m < to; m++)
@@ -1868,7 +1894,7 @@ namespace ImageColorChanger.Services.OnlineScores
                         var cell = verse.Cells[note.LyricIndex]; float size = lyricSize * cell.Scale;
                         foreach (string text in metrics.Wrap(cell, size, 360))
                         {
-                            var extent = LyricHorizontalExtent(cell, text, size, metrics, config.CompactNoteLayout);
+                            var extent = LyricHorizontalExtent(cell, text, size, metrics, config.CompactNoteLayout && !row.Section.StandardLyricPunctuation);
                             if (extent.Left > 0 || extent.Right > 0)
                             { min = Math.Min(min, note.X - extent.Left); max = Math.Max(max, note.X + extent.Right); }
                         }
@@ -1921,7 +1947,7 @@ namespace ImageColorChanger.Services.OnlineScores
                             var cell = verse.Cells[note.LyricIndex];
                             foreach (string text in metrics.Wrap(cell, lyricSize * cell.Scale, 360))
                             {
-                                var lyricInk = LyricHorizontalExtent(cell, text, lyricSize * cell.Scale, metrics, config.CompactNoteLayout);
+                                var lyricInk = LyricHorizontalExtent(cell, text, lyricSize * cell.Scale, metrics, config.CompactNoteLayout && !row.Section.StandardLyricPunctuation);
                                 left = Math.Max(left, lyricInk.Left); right = Math.Max(right, lyricInk.Right);
                             }
                         }
@@ -2004,7 +2030,7 @@ namespace ImageColorChanger.Services.OnlineScores
                         if (note.LyricIndex < 0 || note.LyricIndex >= verse.Cells.Count) continue;
                         var cell = verse.Cells[note.LyricIndex];
                         foreach (string text in metrics.Wrap(cell, lyricSize * cell.Scale, 360))
-                            right = Math.Max(right, LyricHorizontalExtent(cell, text, lyricSize * cell.Scale, metrics, true).Right);
+                            right = Math.Max(right, LyricHorizontalExtent(cell, text, lyricSize * cell.Scale, metrics, !row.Section.StandardLyricPunctuation).Right);
                     }
                     return right;
                 }
@@ -2073,7 +2099,7 @@ namespace ImageColorChanger.Services.OnlineScores
                     var cell = verse.Cells[note.LyricIndex];
                     foreach (string text in metrics.Wrap(cell, size * cell.Scale, 360))
                     {
-                        var word = LyricHorizontalExtent(cell, text, size * cell.Scale, metrics, true);
+                        var word = LyricHorizontalExtent(cell, text, size * cell.Scale, metrics, !row.Section.StandardLyricPunctuation);
                         ink.Left = Math.Max(ink.Left, word.Left); ink.Right = Math.Max(ink.Right, word.Right);
                     }
                 }
@@ -2243,7 +2269,7 @@ namespace ImageColorChanger.Services.OnlineScores
                             float left = 0, right = 0;
                             foreach (string text in metrics.Wrap(cell, size, 360))
                             {
-                                var ink = LyricHorizontalExtent(cell, text, size, metrics, true);
+                                var ink = LyricHorizontalExtent(cell, text, size, metrics, !item.Row.Section.StandardLyricPunctuation);
                                 left = Math.Max(left, ink.Left); right = Math.Max(right, ink.Right);
                             }
                             if (left == 0 && right == 0) continue;
@@ -2315,7 +2341,7 @@ namespace ImageColorChanger.Services.OnlineScores
                             var cell = verse.Cells[n.LyricIndex];
                             foreach (string line in metrics.Wrap(cell, size * cell.Scale, 360))
                             {
-                                var word = LyricHorizontalExtent(cell, line, size * cell.Scale, metrics, config.CompactNoteLayout);
+                                var word = LyricHorizontalExtent(cell, line, size * cell.Scale, metrics, config.CompactNoteLayout && !row.Section.StandardLyricPunctuation);
                                 if (word.Left > 0 || word.Right > 0) Include(n.X - word.Left - 2, n.X + word.Right + 2);
                             }
                         }

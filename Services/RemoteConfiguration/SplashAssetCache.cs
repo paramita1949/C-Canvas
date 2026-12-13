@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 using SkiaSharp;
 
 namespace ImageColorChanger.Services.RemoteConfiguration
@@ -66,6 +67,30 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                 return IsDecodable(path);
             }
             catch { return false; }
+        }
+
+        internal bool TryReuseLocal(SplashAssetEntry image, IReadOnlyList<string> candidates, CancellationToken token)
+        {
+            foreach (string candidate in candidates)
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    if (!Path.GetExtension(candidate).Equals(image.Extension, StringComparison.OrdinalIgnoreCase) ||
+                        !File.Exists(candidate) || new FileInfo(candidate).Length != image.Size) continue;
+                    using (var file = File.OpenRead(candidate))
+                    {
+                        if (!Convert.ToHexString(SHA256.HashData(file)).Equals(image.Sha256, StringComparison.OrdinalIgnoreCase)) continue;
+                    }
+                    token.ThrowIfCancellationRequested();
+                    // Store validates the hash, dimensions and complete decode again; original local bytes stay untouched.
+                    Store(image, File.ReadAllBytes(candidate));
+                    return true;
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception) { /* Invalid/missing local file is not a reason to skip the network repair. */ }
+            }
+            return false;
         }
 
         private static bool IsDecodable(string path)
