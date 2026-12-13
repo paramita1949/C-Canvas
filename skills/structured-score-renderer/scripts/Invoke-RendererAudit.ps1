@@ -5,6 +5,7 @@ param(
     [string]$AssemblyPath,
     [Parameter(Mandatory)][string]$OutputRoot,
     [switch]$RenderCorpus,
+    [switch]$InkAudit,
     [ValidateRange(0,100000)][int]$MaxFiles=0
 )
 $ErrorActionPreference='Stop'
@@ -32,6 +33,9 @@ $fixtureResults=[Collections.Generic.List[object]]::new()
 $corpusResults=[Collections.Generic.List[object]]::new()
 $failures=[Collections.Generic.List[object]]::new()
 $warnings=[Collections.Generic.List[object]]::new()
+$inkPages=[Collections.Generic.List[object]]::new()
+$inkType=$assembly.GetType('ImageColorChanger.Services.OnlineScores.StructuredScoreInkAuditor')
+if($InkAudit){"INK_AUDIT_AVAILABLE=$($null -ne $inkType)"}
 $watch=[Diagnostics.Stopwatch]::StartNew()
 
 function Assert-CandidateCertificate($plan){
@@ -154,7 +158,7 @@ if($Mode -in @('Corpus','All')){
                 SemanticBreaks=$plan.SemanticBreaks;Certificate=$certificate;Diagnostics=$diagnostics;Candidates=$plan.Candidates})
             if($diagnostics.Count){$warnings.Add([pscustomobject]@{Kind='source-diagnostic';File=$file.FullName;Details=$diagnostics})}
             if($plan.SemanticBreaks -gt 0){$warnings.Add([pscustomobject]@{Kind='semantic-split-review';File=$file.FullName;Count=$plan.SemanticBreaks})}
-            if($RenderCorpus){
+            if($RenderCorpus -or $InkAudit){
                 # Inspect automatic smart geometry without altering saved manual/portable files.
                 $draft=[ImageColorChanger.Services.OnlineScores.StructuredScoreDocument]::Read($file.FullName)
                 $draft.OriginPath=$file.FullName
@@ -165,6 +169,12 @@ if($Mode -in @('Corpus','All')){
                 $draft.CombinedPageLines=$null;$draft.CombinedPageLinesManual=$false
                 $pages=$draft.CreateCanvas([SkiaSharp.SKColors]::Black,$ct)
                 try{
+                    if($InkAudit -and $inkType){foreach($page in $pages){
+                        $ink=$inkType.GetMethod('Analyze').Invoke($null,@($page,$ct))
+                        $inkPages.Add([pscustomobject]@{File=$file.FullName;Result=$ink})
+                        if(!$ink.Complete){$failures.Add([pscustomobject]@{Kind='ink-audit-budget';File=$file.FullName;Page=$ink.Page;Limit=$ink.LimitReason})}
+                        if($ink.Collisions.Count){$warnings.Add([pscustomobject]@{Kind='measured-ink-overlap-review';File=$file.FullName;Page=$ink.Page;Collisions=$ink.Collisions})}
+                    }}
                     foreach($page in $pages){foreach($element in $page.Elements){
                         if($element.Kind -notin @('note','lyric')){continue}
                         $b=$element.Bounds($page.GetEdit($element.Id))
@@ -180,11 +190,13 @@ if($Mode -in @('Corpus','All')){
     }
     "CORPUS_FILES=$($corpusResults.Count) TOTAL_PAGES=$(($corpusResults|Measure-Object Pages -Sum).Sum) WARNINGS=$($warnings.Count) RENDER_CORPUS=$RenderCorpus"
 }
+if($InkAudit){"INK_PAGES=$($inkPages.Count) INK_COLLISION_EDGES=$(($inkPages.Result|ForEach-Object{$_.Collisions.Count}|Measure-Object -Sum).Sum) BOX_ONLY_PAIRS=$(($inkPages.Result|Measure-Object BoxOnlyPairs -Sum).Sum)"}
 $watch.Stop()
 $result=[pscustomobject]@{Assembly=$AssemblyPath;AssemblySHA256=(Get-FileHash -LiteralPath $AssemblyPath).Hash;Mode=$Mode;
     Corpus=$CorpusPath;RenderCorpus=[bool]$RenderCorpus;Milliseconds=$watch.Elapsed.TotalMilliseconds;
     Fixtures=$fixtureResults.ToArray();CorpusResults=$corpusResults.ToArray();Failures=$failures.ToArray();Warnings=$warnings.ToArray();
-    Limits='Defined finite fixtures/current corpus only; page-body bounds are not contour collision or visual/projection acceptance; manual/Portable and non-smart paths require separate compatibility regression.'}
+    InkAuditRequested=[bool]$InkAudit;InkAuditAvailable=$null -ne $inkType;InkPages=$inkPages.ToArray();
+    Limits='Defined finite fixtures/current corpus only; alpha overlaps are measured review findings, not automatic music/layout correction or visual/projection acceptance. Line-line joins excluded, glyph/line bounds constrain masks, threshold128 and minimum3px; manual/Portable and non-smart paths require separate compatibility regression.'}
 $report=Join-Path $output 'audit.json';$result|ConvertTo-Json -Depth 14|Set-Content -LiteralPath $report -Encoding utf8
 "FAILURES=$($failures.Count) REPORT=$report REPORT_SHA256=$((Get-FileHash -LiteralPath $report).Hash)"
 if($failures.Count){$failures|Select-Object -First 8|ConvertTo-Json -Depth 6|Write-Output;exit 1}

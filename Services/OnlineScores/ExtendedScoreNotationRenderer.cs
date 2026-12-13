@@ -38,6 +38,8 @@ namespace ImageColorChanger.Services.OnlineScores
             public Cell Copy() => (Cell)MemberwiseClone();
             public string Text = "", Head = "";
             public bool Underline, LeftAligned, Grouped; public int HoldCells;
+            // Runtime smart-head anchoring only; authored text and old styles stay unchanged.
+            public bool AdaptiveInkHead;
             // 仅属本次布局的局部换行宽度；不改源词、不改变音符身份或源Q。
             public float HorizontalWrapWidth = 360;
             public float Scale = 1, HeadGap;
@@ -652,6 +654,9 @@ namespace ImageColorChanger.Services.OnlineScores
             foreach (var section in score.Sections)
             {
                 section.StandardLyricPunctuation = renderStyle?.IsAdaptive == true;
+                foreach (var cell in section.Blocks.OfType<SystemRow>().SelectMany(row => row.Voices.Concat(row.Segments.Select(s => s.Voice)))
+                    .SelectMany(voice => voice.Lyrics).SelectMany(verse => verse.Cells))
+                    cell.AdaptiveInkHead = section.StandardLyricPunctuation;
                 section.HideChords |= !renderChords;
                 // 隐藏的hx+6等抬高标签也不占版面；保留普通注释和音乐符号自身的高度。
                 if (section.HideChords)
@@ -969,6 +974,37 @@ namespace ImageColorChanger.Services.OnlineScores
                         foreach (var verse in row.Voice.Lyrics.Where(v => v.Label.Length > 0))
                             x = Math.Min(x, row.LabelRight - words.MeasureText(verse.Label) - verse.LabelGap * words.Size - 14);
                     }
+                    if (renderStyle?.IsAdaptive == true)
+                    {
+                        // The bracket includes a 13px horizontal arm. Reserve that arm against
+                        // actual lyric/voice-label ink, not just the first note or a fixed Left.
+                        float leftInk = float.PositiveInfinity;
+                        foreach (var row in group)
+                        {
+                            float size = ProjectionBodySize * row.Section.Ratio("c", 1.1f);
+                            float factor = ProjectionNoteSize / Size * row.Section.Ratio("q", 1.1f);
+                            foreach (var note in row.Notes.Where(n => !n.Invisible))
+                            {
+                                leftInk = Math.Min(leftInk, note.X - NoteHorizontalExtent(note, numbers, factor, true).Left);
+                                foreach (var verse in row.Voice.Lyrics)
+                                    if (note.LyricIndex >= 0 && note.LyricIndex < verse.Cells.Count)
+                                    {
+                                        var cell = verse.Cells[note.LyricIndex];
+                                        foreach (string text in metrics.Wrap(cell, size * cell.Scale, 360))
+                                            leftInk = Math.Min(leftInk, note.X - LyricHorizontalExtent(cell, text, size * cell.Scale, metrics, false).Left);
+                                    }
+                            }
+                            foreach (var verse in row.Voice.Lyrics.Where(v => v.Label.Length > 0))
+                                leftInk = Math.Min(leftInk, row.LabelRight - metrics.Measure(verse.Label, size) - verse.LabelGap * size);
+                            if (row.Voice.Header.Length > 0)
+                            {
+                                var header = metrics.Font(ProjectionTextSize * row.Section.Ratio("w"));
+                                header.MeasureText(row.Voice.Header, out var headerBounds);
+                                leftInk = Math.Min(leftInk, row.Section.LeftMargin + headerBounds.Left);
+                            }
+                        }
+                        if (float.IsFinite(leftInk)) x = Math.Min(x, leftInk - 20);
+                    }
                     x = Math.Max(8, x);
                     ScoreCanvasRecording.Draw(canvas, elements, "bracket", "多声部括号", new SKRect(x - 4, first.Baseline - 44, x + 17, last.Baseline + 22), first.Baseline, target =>
                     { target.DrawLine(x, first.Baseline - 40, x, last.Baseline + 18, stroke); target.DrawLine(x, first.Baseline - 40, x + 13, first.Baseline - 40, stroke); target.DrawLine(x, last.Baseline + 18, x + 13, last.Baseline + 18, stroke); });
@@ -1189,6 +1225,7 @@ namespace ImageColorChanger.Services.OnlineScores
         // Match the established closing-parenthesis clearance after a full-width lyric character.
         private static float RoundLyricGap(float size) => size * .53f;
         private static float LyricOpeningPunctuationGap(Cell cell, float size) =>
+            cell.AdaptiveInkHead ? Math.Max(2, size * .06f) :
             cell.Head.EndsWith('（') || cell.Head.EndsWith('(') ? RoundLyricGap(size) : size * .06f;
         private static float ClosingRoundLeft(float coreRight, float size) => coreRight + RoundLyricGap(size);
         private static float LyricHeadRight(Cell cell, string firstLine, float size, TextMetrics metrics, bool compact)
@@ -1202,15 +1239,15 @@ namespace ImageColorChanger.Services.OnlineScores
             using var head = new SKFont(font.Typeface, font.Size * LyricHeadScale(cell, compact));
             void DrawHead(string value,float hx,float hy,int align)
             {float width=head.MeasureText(value,out var b);b.Offset(hx-(align==1?width:align==0?width/2:0),hy);b.Inflate(2,2);ScoreCanvasRecording.Split(canvas,parts,"label",value,b,anchor,(child, children)=>CanvasText(child,children,value,hx,hy,head,ink,align,anchor,"label"),inheritTransform:true);}
-            if (compact && OpeningLyricPunctuation(cell.Head))
+            if (cell.AdaptiveInkHead || compact && OpeningLyricPunctuation(cell.Head))
             {
-                string text = LyricHeadText(cell, true), core = LyricCore(firstLine);
+                string text = LyricHeadText(cell, compact), core = LyricCore(firstLine);
                 if (core.Length == 0) core = firstLine;
                 float advance = font.MeasureText(core); font.MeasureText(core, out var coreBounds);
                 head.MeasureText(text, out var headBounds);
                 float coreLeft = x - (cell.LeftAligned ? font.Size / 2 : advance / 2) + coreBounds.Left;
                 float right = coreLeft - LyricOpeningPunctuationGap(cell, font.Size) - cell.HeadGap * font.Size;
-                float widthScale = LyricHeadWidthScale(cell, true);
+                float widthScale = LyricHeadWidthScale(cell, compact);
                 canvas.Save(); canvas.Translate(right - headBounds.Right * widthScale, y); canvas.Scale(widthScale, 1);
                 DrawHead(text, 0, 0, -1); canvas.Restore();
                 return;
@@ -1254,14 +1291,14 @@ namespace ImageColorChanger.Services.OnlineScores
         private static float MeasureLyricHeadLeft(Cell cell, string text, float size, TextMetrics metrics, bool compact)
         {
             if (cell.Head.Length == 0) return 0;
-            if (compact && OpeningLyricPunctuation(cell.Head))
+            if (cell.AdaptiveInkHead || compact && OpeningLyricPunctuation(cell.Head))
             {
                 string core = LyricCore(text); if (core.Length == 0) core = text;
                 var coreFont = metrics.Font(size); float coreAdvance = coreFont.MeasureText(core); coreFont.MeasureText(core, out var coreBounds);
-                metrics.Font(size * LyricHeadScale(cell, true)).MeasureText(LyricHeadText(cell, true), out var headBounds);
+                metrics.Font(size * LyricHeadScale(cell, compact)).MeasureText(LyricHeadText(cell, compact), out var headBounds);
                 float coreLeft = -(cell.LeftAligned ? size / 2 : coreAdvance / 2) + coreBounds.Left;
                 float right = coreLeft - LyricOpeningPunctuationGap(cell, size) - cell.HeadGap * size;
-                float left = right - (headBounds.Right - headBounds.Left) * LyricHeadWidthScale(cell, true);
+                float left = right - (headBounds.Right - headBounds.Left) * LyricHeadWidthScale(cell, compact);
                 return Math.Max(0, -left);
             }
             float advance = metrics.Font(size * LyricHeadScale(cell, compact)).MeasureText(LyricHeadText(cell, compact), out var bounds);
