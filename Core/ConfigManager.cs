@@ -2168,14 +2168,14 @@ namespace ImageColorChanger.Core
         public event Action<string> ImageBackgroundColorChanged;
         public event Action<string> StructuredScoreFolderRenderStyleChanged;
 
-        /// <summary>只读取歌谱所在直接文件夹的版式；未设置时统一使用标准版。</summary>
+        /// <summary>只读取歌谱所在直接文件夹的版式；未设置时统一使用智能版。</summary>
         public Services.OnlineScores.StructuredScoreRenderStyle GetStructuredScoreFolderRenderStyle(string scorePath)
         {
             string key = StructuredScoreFolderKey(scorePath);
             var style = key == null ? null : _config.StructuredScoreFolderRenderStyles?.FirstOrDefault(
                 pair => string.Equals(pair.Key, key, StringComparison.OrdinalIgnoreCase)).Value;
             return Services.OnlineScores.StructuredScoreRenderStyle.ForCurrentEngine(style)
-                ?? Services.OnlineScores.StructuredScoreRenderStyle.CreatePreset("standard-4x3-v1");
+                ?? Services.OnlineScores.StructuredScoreRenderStyle.CreatePreset(Services.OnlineScores.StructuredScoreRenderStyle.DefaultPresetId);
         }
 
         public void SetStructuredScoreFolderRenderStyle(string scorePath, Services.OnlineScores.StructuredScoreRenderStyle style)

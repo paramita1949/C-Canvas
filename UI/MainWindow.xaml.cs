@@ -294,7 +294,7 @@ namespace ImageColorChanger.UI
             InitializeTextEditor();
             StartupPerfLogger.Mark("MainWindow.InitializeTextEditor.Completed");
 
-            // 本机 MCP/自动化控制桥：只绑定 127.0.0.1，失败不影响主程序启动。
+            // MCP 生命周期：默认关闭，仅由“文件 → MCP”手动开启局域网控制。
             InitializeCanvasMcpBridge();
             StartupPerfLogger.Mark("MainWindow.InitializeCanvasMcpBridge.Completed");
             

@@ -21,6 +21,7 @@ namespace ImageColorChanger.Services.OnlineScores
         private const string LyricPunctuationGeometryRevision = "native-score-v2.51-lyric-punctuation-origin";
         private const string ArcGeometryRevision = "native-score-v2.52-compact-slur-clearance";
         private const string MeasureGeometryRevision = "native-score-v2.53-corresponding-measure-alignment";
+        private const string CompactGridGeometryRevision = "native-score-v2.55-medium-measure-grid";
         public int SchemaVersion { get; set; } = 1;
         public Dictionary<string, Dictionary<string, StructuredScoreCanvasEdit>> Profiles { get; set; } = new(StringComparer.Ordinal);
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -57,6 +58,11 @@ namespace ImageColorChanger.Services.OnlineScores
             if (document.CanvasEdits?.Portable?.Matches(document) == true) return document.CanvasEdits.Portable.ProfileKey;
             object plan = document.Layout == StructuredScoreLayout.Paginated && document.PageLinesManual == true ? document.PageLines :
                 document.Layout == StructuredScoreLayout.Combined && document.CombinedPageLinesManual == true ? document.CombinedPageLines : null;
+            if (style?.IsAdaptive == true)
+            {
+                var adaptive = AdaptiveScoreLayoutPlanner.CreatePlan(document.Notation, document.Layout, CancellationToken.None, renderChords ?? document.EffectiveRenderChords, style);
+                return GeometryKey(adaptive.AlgorithmVersion + "|" + adaptive.Identity, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, plan);
+            }
             // Frozen/manual profiles retain their exact owning geometry; only affected automatic scenes
             // advance. The renderer selects the matching compatibility placement for old nonempty keys.
             string original = GeometryKey(GeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, plan);
@@ -73,8 +79,12 @@ namespace ImageColorChanger.Services.OnlineScores
             string arcs = ExtendedScoreNotationRenderer.HasArcs(document.Notation)
                 ? GeometryKey(ArcGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, plan) : punctuation;
             if (document.CanvasEdits?.HasEdits(arcs) == true) return arcs;
+            string measures = GeometryKey(MeasureGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, plan);
+            if (document.CanvasEdits?.HasEdits(measures) == true) return measures;
+            if (style?.BasePresetId == "medium-print-4x3-v1" && style.Snapshot.MaximumBandsPerPage > 5 && style.Snapshot.MaximumHorizontalExpansion > 0)
+                return GeometryKey(CompactGridGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, plan);
             return style?.Snapshot.CompactNoteLayout == true && style.Snapshot.UniformNoteSpacing
-                ? GeometryKey(MeasureGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, plan) : arcs;
+                ? measures : arcs;
         }
         private static string GeometryKey(string revision, string source, StructuredScoreRenderStyle style, bool chords, StructuredScoreLayout layout, object plan)
         {
@@ -100,7 +110,12 @@ namespace ImageColorChanger.Services.OnlineScores
                     .Any(revision => key == GeometryKey(revision, source, style, chords, layout, manualPlan));
         internal bool UsesLegacyMeasureGeometry(string source, StructuredScoreRenderStyle style, bool chords, StructuredScoreLayout layout, object manualPlan, string key)
             => key != null && HasEdits(key) && style?.Snapshot.CompactNoteLayout == true && style.Snapshot.UniformNoteSpacing &&
-                key != GeometryKey(MeasureGeometryRevision, source, style, chords, layout, manualPlan);
+                key != GeometryKey(MeasureGeometryRevision, source, style, chords, layout, manualPlan) &&
+                key != GeometryKey(CompactGridGeometryRevision, source, style, chords, layout, manualPlan);
+        internal bool UsesLegacyCompactGridGeometry(string source, StructuredScoreRenderStyle style, bool chords, StructuredScoreLayout layout, object manualPlan, string key)
+            => key != null && HasEdits(key) && style?.BasePresetId == "medium-print-4x3-v1" &&
+                style.Snapshot.MaximumBandsPerPage > 5 && style.Snapshot.MaximumHorizontalExpansion > 0 &&
+                key == GeometryKey(MeasureGeometryRevision, source, style, chords, layout, manualPlan);
         public void CapturePortable(StructuredScoreDocument document, IReadOnlyList<StructuredScoreCanvasPage> pages, SKColor background, CancellationToken ct)
         {
             var profileKey = document.CanvasProfileKey();

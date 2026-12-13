@@ -67,13 +67,14 @@ namespace ImageColorChanger.UI
             preset.SelectionChanged+=(_,_)=>{if(loading)return;var c=(PresetChoice)preset.SelectedItem;try{model.SelectPreset(StructuredScoreRenderStyle.CreatePreset(c.Id));selectedPresetId=c.Id;Rebuild();}catch(Exception ex){model.SetError("选择未保存："+ex.Message);}};
             dimensions=new TextBlock{Text=$"{style.Snapshot.PageWidth} × {style.Snapshot.PageHeight} px · 上限 {style.Snapshot.MaximumBandsPerPage} 行"+(model.IsDirty?" · 已调整":""),FontSize=12,Foreground=Brushes.SlateGray,Margin=new Thickness(0,5,0,4)};common.Children.Add(dimensions);
             chords.Margin=new Thickness(0,6,0,10);common.Children.Add(chords);
+            if(style.BasePresetId=="adaptive-4x3-v1") common.Children.Add(new TextBlock{Text="全曲统一字号，联合选择弹性间距、完整小节断行与分页。切换方案会重新规划自动布局；旧人工方案另存保留，Portable仍冻结。",FontSize=12,TextWrapping=TextWrapping.Wrap,Foreground=Brushes.SlateGray,Margin=new Thickness(0,4,0,4)});
             Label("字体与字号（输出 px）");
             Font("标题字体",s=>s.FontRoles.Title,(s,r)=>s.FontRoles.Title=r);
             Number(fields,"标题大小",43.2,155.52,s=>s.TitleSizePx,(s,v)=>s.TitleSizePx=v);
             Font("歌词字体",s=>s.FontRoles.Lyrics,(s,r)=>s.FontRoles.Lyrics=r);
-            Number(fields,"歌词大小",31.68,114.048,s=>s.LyricSizePx,(s,v)=>{s.LyricSizePx=v;s.LyricLineGapPx=Math.Max(s.LyricLineGapPx,v);});
+            Number(fields,style.BasePresetId=="adaptive-4x3-v1"?"正文搜索上限（42.24～58）":"歌词大小",style.BasePresetId=="adaptive-4x3-v1"?42.24:31.68,style.BasePresetId=="adaptive-4x3-v1"?58:114.048,s=>s.LyricSizePx,(s,v)=>{s.LyricSizePx=v;if(style.BasePresetId=="adaptive-4x3-v1")s.NoteSizePx=v;s.LyricLineGapPx=Math.Max(s.LyricLineGapPx,v);});
             Font("简谱数字",s=>s.FontRoles.Notes,(s,r)=>s.FontRoles.Notes=r);
-            Number(fields,"数字大小",31.68,114.048,s=>s.NoteSizePx,(s,v)=>{s.NoteSizePx=v;s.NoteLyricGapPx=Math.Max(s.NoteLyricGapPx,v);});
+            if(style.BasePresetId!="adaptive-4x3-v1")Number(fields,"数字大小",31.68,114.048,s=>s.NoteSizePx,(s,v)=>{s.NoteSizePx=v;s.NoteLyricGapPx=Math.Max(s.NoteLyricGapPx,v);});
             Label("谱面字色");color.Width=double.NaN;color.Margin=new Thickness(0,0,0,6);fields.Children.Add(color);
             var advanced=new StackPanel();
             var alignOptions=new[]{new Option("居中","Center"),new Option("左对齐","Left"),new Option("右对齐","Right")};
@@ -89,12 +90,12 @@ namespace ImageColorChanger.UI
                 Number(advanced,"音符列间隙",0,50,s=>s.NoteColumnGapPx??(s.PageWidth/1920f*8),(s,v)=>s.NoteColumnGapPx=v);
             Number(advanced,"歌词行距",31.68,220,s=>s.LyricLineGapPx,(s,v)=>s.LyricLineGapPx=v);
             Number(advanced,"音符到歌词",31.68,240,s=>s.NoteLyricGapPx,(s,v)=>s.NoteLyricGapPx=v);
-            Number(advanced,"每页最多行数",1,5,s=>s.MaximumBandsPerPage,(s,v)=>s.MaximumBandsPerPage=(int)Math.Round(v),true);
+            Number(advanced,"每页最多行数",1,style.BasePresetId=="adaptive-4x3-v1"?12:style.BasePresetId=="medium-print-4x3-v1"?8:5,s=>s.MaximumBandsPerPage,(s,v)=>s.MaximumBandsPerPage=(int)Math.Round(v),true);
             fields.Children.Add(MakeExpander("间距与页头",advanced));
             fields.Children.Add(new TextBlock{Text="八度点、线条与连线跟随简谱字号；源谱 Off:hx 仍隐藏和弦。",FontSize=12,TextWrapping=TextWrapping.Wrap,Foreground=Brushes.SlateGray,Margin=new Thickness(0,12,0,0)});
             var actions=new WrapPanel{Margin=new Thickness(0,10,0,0)};
             AddAction(actions,"恢复方案",()=>{model.RestorePreset();selectedPresetId=model.DisplayStyle.BasePresetId;Rebuild();});AddAction(actions,"恢复文件夹配置",()=>{model.ReloadFolder();selectedPresetId=model.DisplayStyle.BasePresetId;Rebuild();});fields.Children.Add(actions);
-            // 暂时只提供两种方案；保留旧自定义存储，不在界面新增或删除用户方案。
+            // 内置智能版、标准版和大字版；旧中字版只读兼容；保留旧自定义存储，不新增或删除用户方案。
             loading=false;error.Foreground=model.IsValid?Brushes.SlateGray:Brushes.Firebrick;error.Text=model.Error??ScopeHint;
         }
         private Expander MakeExpander(string heading,object content)

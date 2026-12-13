@@ -1,0 +1,122 @@
+using System;
+using System.IO;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+
+namespace ImageColorChanger.Services.Automation
+{
+    /// <summary>用户级 DPAPI 加密连接信息；不保存自动启用状态，不在普通重启时轮换令牌。</summary>
+    public sealed class CanvasMcpConnectionStore
+    {
+        private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("CanvasCast.MCP.Connection.v1");
+        private readonly string _path;
+        private readonly string _mutexName;
+
+        public CanvasMcpConnectionStore(string path = null)
+        {
+            _path = Path.GetFullPath(path ?? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "CanvasCast", "Automation", "mcp-connection.dat"));
+            _mutexName = "Local\\CanvasCast.McpStore." + Convert.ToHexString(
+                SHA256.HashData(Encoding.UTF8.GetBytes(_path.ToUpperInvariant())));
+        }
+
+        public CanvasMcpConnectionSettings LoadOrCreate() => Locked(() =>
+        {
+            var settings = Read();
+            if (settings != null) return settings;
+            settings = NewSettings();
+            Write(settings);
+            return settings;
+        });
+
+        public void RememberEndpoint(IPAddress address, int port, string expectedToken) => Locked(() =>
+        {
+            if (!CanvasMcpServerOptions.IsPrivateAddress(address) || port < 1 || port > 65535)
+                throw new ArgumentException("MCP 保存地址或端口无效。");
+            var settings = Read() ?? throw new InvalidOperationException("MCP 连接信息不存在，请重新开启。");
+            if (!string.Equals(settings.AccessToken, expectedToken, StringComparison.Ordinal))
+                throw new InvalidOperationException("MCP 令牌已被重置，请重新开启并复制连接信息。");
+            settings.Address = address.ToString(); settings.Port = port;
+            Write(settings);
+            return true;
+        });
+
+        public CanvasMcpConnectionSettings ResetAccessToken() => Locked(() =>
+        {
+            CanvasMcpConnectionSettings settings;
+            try { settings = Read() ?? NewSettings(); }
+            catch (InvalidDataException) { settings = NewSettings(); }
+            catch (CryptographicException) { settings = NewSettings(); }
+            catch (JsonException) { settings = NewSettings(); }
+            settings.AccessToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            Write(settings);
+            return settings;
+        });
+
+        private static CanvasMcpConnectionSettings NewSettings() => new()
+        { AccessToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), Port = 8765 };
+
+        private CanvasMcpConnectionSettings Read()
+        {
+            if (!File.Exists(_path)) return null;
+            if (new FileInfo(_path).Length is <= 0 or > 16384)
+                throw new InvalidDataException("保存的 MCP 连接信息无效；未更换令牌，请使用“重置访问令牌”修复。");
+            byte[] clear = ProtectedData.Unprotect(File.ReadAllBytes(_path), Entropy, DataProtectionScope.CurrentUser);
+            try
+            {
+                var settings = JsonSerializer.Deserialize<CanvasMcpConnectionSettings>(clear);
+                if (settings == null || settings.Version != 1 || settings.AccessToken?.Length != 64 ||
+                    !Array.TrueForAll(settings.AccessToken.ToCharArray(), Uri.IsHexDigit) || settings.Port < 1 || settings.Port > 65535 ||
+                    settings.Address != null && (!IPAddress.TryParse(settings.Address, out var address) || !CanvasMcpServerOptions.IsPrivateAddress(address)))
+                    throw new InvalidDataException("保存的 MCP 连接信息无效；未更换令牌，请使用“重置访问令牌”修复。");
+                return settings;
+            }
+            finally { CryptographicOperations.ZeroMemory(clear); }
+        }
+
+        private void Write(CanvasMcpConnectionSettings settings)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_path));
+            byte[] clear = JsonSerializer.SerializeToUtf8Bytes(settings);
+            string temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                var secured = ProtectedData.Protect(clear, Entropy, DataProtectionScope.CurrentUser);
+                using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                { stream.Write(secured); stream.Flush(true); }
+                File.Move(temporary, _path, true);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(clear);
+                if (File.Exists(temporary)) File.Delete(temporary);
+            }
+        }
+
+        private T Locked<T>(Func<T> action)
+        {
+            using var mutex = new Mutex(false, _mutexName);
+            bool entered = false;
+            try
+            {
+                try { entered = mutex.WaitOne(TimeSpan.FromSeconds(5)); }
+                catch (AbandonedMutexException) { entered = true; }
+                if (!entered) throw new IOException("MCP 连接信息正在使用，请稍后重试。");
+                return action();
+            }
+            finally { if (entered) mutex.ReleaseMutex(); }
+        }
+    }
+
+    public sealed class CanvasMcpConnectionSettings
+    {
+        public int Version { get; set; } = 1;
+        public string AccessToken { get; set; }
+        public string Address { get; set; }
+        public int Port { get; set; } = 8765;
+    }
+}

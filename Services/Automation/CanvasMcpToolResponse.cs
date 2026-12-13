@@ -47,4 +47,16 @@ namespace ImageColorChanger.Services.Automation
         public string Code { get; init; }
         public string Message { get; init; }
     }
+
+    public sealed class CanvasMcpPreviewImage
+    {
+        public int Width { get; init; }
+        public int Height { get; init; }
+        public string Base64Png { get; init; }
+        public string DraftId { get; init; }
+        public string Title { get; init; }
+        public int? FolderId { get; init; }
+        public int? Page { get; init; }
+        public int? PageCount { get; init; }
+    }
 }

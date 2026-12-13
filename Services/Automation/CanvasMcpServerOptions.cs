@@ -1,18 +1,50 @@
 using System;
 using System.Globalization;
+using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 
 namespace ImageColorChanger.Services.Automation
 {
     public sealed class CanvasMcpServerOptions
     {
-        public bool Enabled { get; init; } = true;
+        public bool Enabled { get; init; }
         public int Port { get; init; } = 8765;
+        public IPAddress BindAddress { get; init; } = IPAddress.Loopback;
+        public string AccessToken { get; init; }
+
+        public static bool IsPrivateAddress(IPAddress address)
+        {
+            if (address?.AddressFamily != AddressFamily.InterNetwork) return false;
+            var bytes = address.GetAddressBytes();
+            return bytes[0] == 10 || bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31 ||
+                bytes[0] == 192 && bytes[1] == 168;
+        }
+
+        public static IPAddress[] GetLanAddresses() => NetworkInterface.GetAllNetworkInterfaces()
+            .Where(adapter => adapter.OperationalStatus == OperationalStatus.Up &&
+                adapter.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+            .OrderBy(adapter => adapter.NetworkInterfaceType == NetworkInterfaceType.Ethernet ||
+                adapter.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ? 0 : 1)
+            .SelectMany(adapter => adapter.GetIPProperties().UnicastAddresses)
+            .Select(info => info.Address).Where(IsPrivateAddress).Distinct().ToArray();
+
+        public static CanvasMcpServerOptions CreateLan(IPAddress address, int port = 8765, CanvasMcpConnectionStore store = null)
+        {
+            if (!IsPrivateAddress(address)) throw new ArgumentException("请选择有效的局域网 IPv4 地址。");
+            return new CanvasMcpServerOptions
+            {
+                Enabled = true, Port = port, BindAddress = address,
+                AccessToken = (store ?? new CanvasMcpConnectionStore()).LoadOrCreate().AccessToken
+            };
+        }
 
         public static CanvasMcpServerOptions FromEnvironment()
         {
-            bool enabled = !string.Equals(
+            bool enabled = string.Equals(
                 Environment.GetEnvironmentVariable("CANVAS_MCP_ENABLED"),
-                "0",
+                "1",
                 StringComparison.OrdinalIgnoreCase);
 
             int port = 8765;
@@ -28,7 +60,8 @@ namespace ImageColorChanger.Services.Automation
             return new CanvasMcpServerOptions
             {
                 Enabled = enabled,
-                Port = port
+                Port = port,
+                AccessToken = Environment.GetEnvironmentVariable("CANVAS_MCP_TOKEN")
             };
         }
     }

@@ -9,16 +9,27 @@ namespace ImageColorChanger.Services.OnlineScores
     [System.Reflection.Obfuscation(Exclude=true,ApplyToMembers=true)]
     public sealed class StructuredScoreRenderStyle
     {
+        // 新会话首选；旧文件缺失字段时仍沿用原标准版快照默认值。
+        public const string DefaultPresetId = "adaptive-4x3-v1";
         public int SchemaVersion { get; set; } = 1;
         public string BasePresetId { get; set; } = "standard-4x3-v1";
         public int BasePresetVersion { get; set; } = 1;
         public StructuredScoreRenderSnapshot Snapshot { get; set; } = new();
-        public StructuredScoreRenderStyle Clone() => JsonSerializer.Deserialize<StructuredScoreRenderStyle>(JsonSerializer.Serialize(this));
+        [JsonIgnore] internal bool AdaptiveResolved { get; set; }
+        [JsonIgnore] internal int AdaptiveLineVariant { get; set; }
+        [JsonIgnore] internal bool IsAdaptive => BasePresetId == "adaptive-4x3-v1";
+        public StructuredScoreRenderStyle Clone()
+        {
+            var copy = JsonSerializer.Deserialize<StructuredScoreRenderStyle>(JsonSerializer.Serialize(this));
+            copy.AdaptiveResolved = AdaptiveResolved; copy.AdaptiveLineVariant = AdaptiveLineVariant; return copy;
+        }
         public sealed record PresetDefinition(string Id,string Name,int Width,int Height);
         // 已移除的比例仍可读取旧文件，但不再列为可选方案。
         private static readonly PresetDefinition[] CompatiblePresets = new[]
         {
+            new PresetDefinition("adaptive-4x3-v1","智能版",1280,960),
             new PresetDefinition("standard-4x3-v1","标准版",1920,1440),
+            new PresetDefinition("medium-print-4x3-v1","旧中字版（兼容）",1280,960),
             new PresetDefinition("standard-4x3-1600-v1","4:3 常规投影 · 1600×1200",1600,1200),
             new PresetDefinition("standard-4x3-1280-v1","4:3 PPT 图片 · 1280×960",1280,960),
             new PresetDefinition("large-print-4x3-v1","大字版",1280,960),
@@ -30,7 +41,7 @@ namespace ImageColorChanger.Services.OnlineScores
             new PresetDefinition("desktop-16x10-1600-v1","16:10 电脑屏 · 1600×1000",1600,1000),
             new PresetDefinition("desktop-16x10-1280-v1","16:10 电脑屏 · 1280×800",1280,800)
         };
-        public static System.Collections.Generic.IReadOnlyList<PresetDefinition> Presets { get; } = Array.AsReadOnly(System.Linq.Enumerable.Where(CompatiblePresets,p=>p.Id is "standard-4x3-v1" or "large-print-4x3-v2").ToArray());
+        public static System.Collections.Generic.IReadOnlyList<PresetDefinition> Presets { get; } = Array.AsReadOnly(System.Linq.Enumerable.Where(CompatiblePresets,p=>p.Id is "standard-4x3-v1" or "adaptive-4x3-v1" or "large-print-4x3-v2").ToArray());
         // 旧大字实现已撤下。原文件字节保留，使用时换成重设计的布局，不复用旧几何。
         internal static StructuredScoreRenderStyle ForCurrentEngine(StructuredScoreRenderStyle style)
         {
@@ -67,6 +78,33 @@ namespace ImageColorChanger.Services.OnlineScores
                     FontRoles=new() { Lyrics=new() {Weight="SemiBold"} }
                 };
             }
+            if (id == "medium-print-4x3-v1")
+            {
+                // 1218白底歌谱参考画布；同宽显示时的正文介于标准版42.24px和大字版54.912px之间。
+                // 大字清晰优先；收紧无效空白并按真实高度容纳更多完整谱行，不缩字换页数。
+                snapshot = new StructuredScoreRenderSnapshot
+                {
+                    PageWidth=1280, PageHeight=960, TitleSizePx=68, HeaderTextSizePx=36,
+                    NoteSizePx=48, LyricSizePx=48,
+                    MarginLeftPx=44, MarginRightPx=44, MarginTopPx=18, MarginBottomPx=18,
+                    HeaderGapPx=0, BandGapPx=4, LyricLineGapPx=50, NoteLyricGapPx=48,
+                    MaximumBandsPerPage=8, MaximumHorizontalExpansion=1.12f, UniformNoteSpacing=true,
+                    CompactNoteLayout=true, NoteColumnGapPx=1,
+                    FontRoles=new() { Lyrics=new() {Weight="SemiBold"} }
+                };
+            }
+            if (id == "adaptive-4x3-v1")
+            {
+                snapshot = new StructuredScoreRenderSnapshot
+                {
+                    PageWidth=1280, PageHeight=960, TitleSizePx=68, HeaderTextSizePx=34,
+                    NoteSizePx=58, LyricSizePx=58, MarginLeftPx=44, MarginRightPx=44,
+                    MarginTopPx=18, MarginBottomPx=18, HeaderGapPx=0, BandGapPx=6,
+                    LyricLineGapPx=60, NoteLyricGapPx=60, MaximumBandsPerPage=12,
+                    MaximumHorizontalExpansion=1.25f, CompactNoteLayout=true, NoteColumnGapPx=3,
+                    FontRoles=new() { Lyrics=new() {Weight="SemiBold"} }
+                };
+            }
             return new(){BasePresetId=id,Snapshot=snapshot};
         }
         public void Validate()
@@ -74,6 +112,10 @@ namespace ImageColorChanger.Services.OnlineScores
             if (SchemaVersion != 1 || BasePresetVersion != 1 || string.IsNullOrWhiteSpace(BasePresetId) || BasePresetId.Length > 100 || Snapshot == null)
                 throw new ScoreIntegrationException("排版方案版本或快照无效。未知版本保留原文件，不降级覆盖。");
             Snapshot.Validate();
+            if (!IsAdaptive && Snapshot.MaximumBandsPerPage > 8 || IsAdaptive && (Snapshot.PageWidth != 1280 || Snapshot.PageHeight != 960))
+                throw new ScoreIntegrationException("智能版使用1280×960画布；旧中字版上限8行。");
+            if (BasePresetId != "medium-print-4x3-v1" && !IsAdaptive && Snapshot.MaximumBandsPerPage > 5)
+                throw new ScoreIntegrationException("标准版、大字版及旧方案每页上限仍为1～5行。");
         }
     }
     [System.Reflection.Obfuscation(Exclude=true,ApplyToMembers=true)]
@@ -120,8 +162,8 @@ namespace ImageColorChanger.Services.OnlineScores
         }
         public void Validate()
         {
-            if (!StructuredScoreRenderStyle.IsCompatibleCanvas(PageWidth,PageHeight) || MaximumBandsPerPage is < 1 or > 5)
-                throw new ScoreIntegrationException("画布须为已登记的4:3、16:9、16:10分辨率，每页上限1～5行。");
+            if (!StructuredScoreRenderStyle.IsCompatibleCanvas(PageWidth,PageHeight) || MaximumBandsPerPage is < 1 or > 12)
+                throw new ScoreIntegrationException("画布须为已登记的4:3、16:9、16:10分辨率，智能版候选上限1～12行；仍须完整放入实际页高。");
             float unit=PageWidth/1920f;
             if (NoteColumnGapPx.HasValue) Range(NoteColumnGapPx.Value,0,50*unit,"音符列间隙");
             if (MaximumHorizontalExpansion != 0)

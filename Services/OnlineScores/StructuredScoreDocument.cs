@@ -36,7 +36,7 @@ namespace ImageColorChanger.Services.OnlineScores
         public int NotationType { get; set; }
         // 旧PNG中没有此字段，导入时必须刷新像素，不能沿用旧解析器生成的预览。
         public string RenderRevision { get; set; }
-        internal const string CurrentRenderRevision = "native-score-v2.53-corresponding-measure-alignment-chorus-link";
+        internal const string CurrentRenderRevision = "native-score-v2.56-adaptive-native-v1";
         /// <summary>按原谱与实际版式严格匹配的人工画布编辑；旧谱缺省保持自动排版。</summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public StructuredScoreCanvasEdits CanvasEdits { get; set; }
@@ -240,6 +240,8 @@ namespace ImageColorChanger.Services.OnlineScores
             // 页面不参与排版缓存；字体/排版实现变更必须提升此版本。
             renderStyle ??= EffectiveRenderStyle;
             var geometry=StructuredScoreRenderStyleResolver.GeometryKey(renderStyle);
+            if (renderStyle?.IsAdaptive == true)
+                geometry += "|" + AdaptiveScoreLayoutPlanner.CreatePlan(Notation, Layout, CancellationToken.None, chords ?? EffectiveRenderChords, renderStyle).Identity;
             if(renderStyle!=null||transparentSurface)background=SKColors.Transparent;
             var plan = Layout == StructuredScoreLayout.Paginated ? PageLines : Layout == StructuredScoreLayout.Combined && CombinedPageLines != null ? new[] { CombinedPageLines } : null;
             bool manual = Layout == StructuredScoreLayout.Paginated ? PageLinesManual == true : Layout == StructuredScoreLayout.Combined && CombinedPageLinesManual == true;
@@ -297,7 +299,7 @@ namespace ImageColorChanger.Services.OnlineScores
         internal static string ManualPaginationGeometryKey(string bands, bool chords, StructuredScoreRenderStyle style)
             => "layout:"+StructuredScoreRenderStyleResolver.GeometryKey(style)+"|chords="+chords+"|bands:"+bands;
         internal static bool ManualPaginationMatches(string stored,string bands,bool chords,StructuredScoreRenderStyle style)
-            => stored==null || stored=="bands:"+bands || stored==ManualPaginationGeometryKey(bands,chords,style);
+            => (style?.IsAdaptive != true && (stored==null || stored=="bands:"+bands)) || stored==ManualPaginationGeometryKey(bands,chords,style);
         internal void PreparePageLinesCore(CancellationToken ct,StructuredScoreRenderStyle renderStyle, bool renderChords)
         {
             Validate(); ct.ThrowIfCancellationRequested(); PaginationWasUpdated = false; PaginationNotice = null;
@@ -331,6 +333,10 @@ namespace ImageColorChanger.Services.OnlineScores
                 if(!sameGeometry || PaginationNotice==StructuredScoreLayoutRenderer.InvalidManualPlanNotice ||
                     storedGeometry?.StartsWith("bands:")==true && PaginationNotice!=null)
                 {
+                    // A newly selected adaptive template must not adopt unowned legacy numbers
+                    // just because their sum happens to fit. Retain the old cuts under their
+                    // recorded source-style profile before planning the new geometry.
+                    if (renderStyle?.IsAdaptive == true) StructuredScorePaginationProfiles.Collect(this, RenderSnapshot());
                     // 外来/失效人工切点不能阻断显示；内存中回到自动切点，打开流程可再单独保存规范化结果。
                     manual=false;storedGeometry=null;
                     if(Layout==StructuredScoreLayout.Paginated){PageLines=null;PageLinesManual=false;}

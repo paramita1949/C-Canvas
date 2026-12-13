@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -21,29 +22,42 @@ namespace ImageColorChanger.Services.Automation
         };
 
         private readonly Func<CanvasMcpToolCall, CancellationToken, Task<CanvasMcpToolResponse>> _executeToolAsync;
+        private readonly Func<IReadOnlyList<CanvasMcpToolDefinition>> _getTools;
 
-        public CanvasMcpJsonRpcRouter(Func<CanvasMcpToolCall, CancellationToken, Task<CanvasMcpToolResponse>> executeToolAsync)
+        public CanvasMcpJsonRpcRouter(Func<CanvasMcpToolCall, CancellationToken, Task<CanvasMcpToolResponse>> executeToolAsync,
+            Func<IReadOnlyList<CanvasMcpToolDefinition>> getTools = null)
         {
             _executeToolAsync = executeToolAsync ?? throw new ArgumentNullException(nameof(executeToolAsync));
+            _getTools = getTools ?? CanvasMcpToolCatalog.GetToolDefinitions;
         }
 
         public async Task<string> HandleAsync(string requestJson, CancellationToken cancellationToken)
         {
+            JsonElement id = default;
             try
             {
                 using var document = JsonDocument.Parse(requestJson);
                 var root = document.RootElement;
-                var id = root.TryGetProperty("id", out var idElement) ? idElement.Clone() : default;
+                if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("jsonrpc", out var version) || version.GetString() != "2.0")
+                    return WriteError(id, -32600, "JSON-RPC 请求无效。");
+                bool hasId = root.TryGetProperty("id", out var idElement);
+                id = hasId ? idElement.Clone() : default;
                 string method = root.TryGetProperty("method", out var methodElement)
                     ? methodElement.GetString()
                     : string.Empty;
 
+                if (!hasId) return null; // 通知不执行请求型工具，也不返回 JSON-RPC 响应。
+                if (method != "initialize" && method != "ping" && method != "tools/list" && method != "tools/call")
+                    return WriteError(id, -32601, $"不支持的 MCP 方法: {method}");
+
                 object result = await HandleMethodAsync(method, root, cancellationToken).ConfigureAwait(false);
                 return WriteResult(id, result);
             }
+            catch (JsonException ex) { return WriteError(id, -32700, ex.Message); }
+            catch (ArgumentException ex) { return WriteError(id, -32602, ex.Message); }
             catch (Exception ex)
             {
-                return WriteError(default, -32603, ex.Message);
+                return WriteError(id, -32603, ex.Message);
             }
         }
 
@@ -52,21 +66,26 @@ namespace ImageColorChanger.Services.Automation
             switch (method)
             {
                 case "initialize":
+                    string requestedVersion = root.TryGetProperty("params", out var init) && init.ValueKind == JsonValueKind.Object &&
+                        init.TryGetProperty("protocolVersion", out var protocol) ? protocol.GetString() : null;
                     return new
                     {
-                        protocolVersion = "2025-06-18",
+                        protocolVersion = requestedVersion is "2024-11-05" or "2025-03-26" or "2025-06-18" or "2025-11-25"
+                            ? requestedVersion : "2025-06-18",
                         capabilities = new { tools = new { } },
                         serverInfo = new
                         {
-                            name = "CanvasCast Local Control",
-                            version = "0.1.0"
+                            name = YongMuMcpIdentity.Name,
+                            version = "0.2.0"
                         }
                     };
+
+                case "ping": return new { };
 
                 case "tools/list":
                     return new
                     {
-                        tools = CanvasMcpToolCatalog.GetToolDefinitions()
+                        tools = _getTools()
                     };
 
                 case "tools/call":
@@ -74,14 +93,11 @@ namespace ImageColorChanger.Services.Automation
                     var response = await _executeToolAsync(call, cancellationToken).ConfigureAwait(false);
                     return new
                     {
-                        content = new[]
-                        {
-                            new
-                            {
-                                type = "text",
-                                text = JsonSerializer.Serialize(response, JsonOptions)
-                            }
-                        },
+                        content = response.Data is CanvasMcpPreviewImage image && response.Ok
+                            ? new object[] { new { type = "text", text = JsonSerializer.Serialize(new { response.Ok, response.Tool, response.Message, image.Width, image.Height,
+                                image.DraftId, image.Title, image.FolderId, image.Page, image.PageCount }, JsonOptions) },
+                                new { type = "image", mimeType = "image/png", data = image.Base64Png } }
+                            : new object[] { new { type = "text", text = JsonSerializer.Serialize(response, JsonOptions) } },
                         isError = !response.Ok
                     };
 

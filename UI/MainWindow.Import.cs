@@ -140,6 +140,7 @@ namespace ImageColorChanger.UI
             contextMenu.Items.Add(BuildThemeMenuItem());
             contextMenu.Items.Add(new Separator());
             contextMenu.Items.Add(BuildNdiSubMenu());
+            contextMenu.Items.Add(BuildCanvasMcpMenuItem());
 
             contextMenu.Items.Add(new Separator());
 

@@ -25,7 +25,7 @@ namespace ImageColorChanger.UI
         {
             this.scorePath = scorePath;
             original = IsFolderScoped ? Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(scorePath)
-                : StructuredScoreRenderStyle.ForCurrentEngine(value) ?? StructuredScoreRenderStyle.CreatePreset("standard-4x3-v1");
+                : StructuredScoreRenderStyle.ForCurrentEngine(value) ?? StructuredScoreRenderStyle.CreatePreset(StructuredScoreRenderStyle.DefaultPresetId);
             draft = original.Clone();
         }
         public bool Edit(Action<StructuredScoreRenderSnapshot> update,string field="general")
@@ -42,7 +42,7 @@ namespace ImageColorChanger.UI
             if (IsFolderScoped) Core.ConfigManager.Instance.SetStructuredScoreFolderRenderStyle(scorePath, style);
             Select(style);
         }
-        public void RestorePreset()=>Select(StructuredScoreRenderStyle.CreatePreset(StructuredScoreRenderStyle.Presets.Any(p=>p.Id==DisplayStyle.BasePresetId)?DisplayStyle.BasePresetId:"standard-4x3-v1"));
+        public void RestorePreset()=>Select(StructuredScoreRenderStyle.CreatePreset(StructuredScoreRenderStyle.Presets.Any(p=>p.Id==DisplayStyle.BasePresetId)?DisplayStyle.BasePresetId:StructuredScoreRenderStyle.DefaultPresetId));
         public void ReloadFolder()=>Select(Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(scorePath));
         public void SaveFolder()
         {

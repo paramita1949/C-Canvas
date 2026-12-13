@@ -18,7 +18,7 @@ namespace ImageColorChanger.Services.OnlineScores
     public static class StructuredScoreRenderStyleResolver
     {
         public static ResolvedScoreRenderStyle Resolve(StructuredScoreDocument song, StructuredScoreRenderStyle draft=null)
-            // 草稿/作业冻结优先，其余入口按文件夹解析；未设置的文件夹始终为标准版。
+            // 草稿/作业冻结优先，其余入口按文件夹解析；未设置的文件夹首选智能版，已有选择保持不变。
             => new(draft ?? Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(song.OriginPath));
         public static string GeometryKey(StructuredScoreRenderStyle style)
         {

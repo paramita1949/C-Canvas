@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -12,30 +13,36 @@ using System.Threading.Tasks;
 namespace ImageColorChanger.Services.Automation
 {
     /// <summary>
-    /// 只绑定 127.0.0.1 的轻量 HTTP/MCP 桥，避免额外 NuGet 依赖。
+    /// 手动授权的 HTTP/MCP 桥：只绑定所选私网 IPv4，全部端点均需 Bearer 令牌。
     /// </summary>
     public sealed class CanvasMcpLocalServer : IDisposable
     {
         private const int MaxHeaderBytes = 32 * 1024;
+        private const int MaxBodyBytes = 4 * 1024 * 1024;
         private readonly Func<CanvasMcpToolCall, CancellationToken, Task<CanvasMcpToolResponse>> _executeToolAsync;
         private readonly CanvasMcpServerOptions _options;
         private readonly CanvasMcpJsonRpcRouter _jsonRpcRouter;
+        private readonly Func<IReadOnlyList<CanvasMcpToolDefinition>> _getTools;
         private TcpListener _listener;
         private CancellationTokenSource _cancellationTokenSource;
         private Task _acceptLoopTask;
+        private readonly SemaphoreSlim _clientSlots = new(16, 16);
 
         public CanvasMcpLocalServer(
             Func<CanvasMcpToolCall, CancellationToken, Task<CanvasMcpToolResponse>> executeToolAsync,
-            CanvasMcpServerOptions options = null)
+            CanvasMcpServerOptions options = null,
+            Func<IReadOnlyList<CanvasMcpToolDefinition>> getTools = null)
         {
             _executeToolAsync = executeToolAsync ?? throw new ArgumentNullException(nameof(executeToolAsync));
             _options = options ?? CanvasMcpServerOptions.FromEnvironment();
-            _jsonRpcRouter = new CanvasMcpJsonRpcRouter(_executeToolAsync);
+            _getTools = getTools ?? CanvasMcpToolCatalog.GetToolDefinitions;
+            _jsonRpcRouter = new CanvasMcpJsonRpcRouter(_executeToolAsync, _getTools);
         }
 
         public bool IsRunning { get; private set; }
 
         public int Port { get; private set; }
+        public string Endpoint => IsRunning ? $"http://{_options.BindAddress}:{Port}/mcp" : null;
 
         public bool Start()
         {
@@ -44,11 +51,17 @@ namespace ImageColorChanger.Services.Automation
                 return false;
             }
 
-            _listener = new TcpListener(IPAddress.Loopback, _options.Port);
+            if (_options.BindAddress == null ||
+                !IPAddress.IsLoopback(_options.BindAddress) && !CanvasMcpServerOptions.IsPrivateAddress(_options.BindAddress))
+                throw new ArgumentException("MCP 只允许绑定本机或局域网 IPv4 地址。");
+            if (string.IsNullOrWhiteSpace(_options.AccessToken) || _options.AccessToken.Length < 32)
+                throw new ArgumentException("MCP 必须配置至少 32 字符的访问令牌。");
+            _listener = new TcpListener(_options.BindAddress, _options.Port);
             _listener.Start();
             Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
             _cancellationTokenSource = new CancellationTokenSource();
-            _acceptLoopTask = Task.Run(() => AcceptLoopAsync(_cancellationTokenSource.Token));
+            var cancellationToken = _cancellationTokenSource.Token;
+            _acceptLoopTask = Task.Run(() => AcceptLoopAsync(cancellationToken));
             IsRunning = true;
             return true;
         }
@@ -58,10 +71,15 @@ namespace ImageColorChanger.Services.Automation
             while (!cancellationToken.IsCancellationRequested)
             {
                 TcpClient client = null;
+                bool ownsSlot = false;
                 try
                 {
+                    await _clientSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    ownsSlot = true;
                     client = await _listener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
-                    _ = Task.Run(() => HandleClientAsync(client, cancellationToken), cancellationToken);
+                    var acceptedClient = client;
+                    _ = HandleClientSlotAsync(acceptedClient, cancellationToken);
+                    ownsSlot = false;
                 }
                 catch (OperationCanceledException)
                 {
@@ -77,29 +95,40 @@ namespace ImageColorChanger.Services.Automation
                 {
                     client?.Dispose();
                 }
+                finally { if (ownsSlot) _clientSlots.Release(); }
             }
+        }
+
+        private async Task HandleClientSlotAsync(TcpClient client, CancellationToken cancellationToken)
+        {
+            try { await HandleClientAsync(client, cancellationToken).ConfigureAwait(false); }
+            finally { _clientSlots.Release(); }
         }
 
         private async Task HandleClientAsync(TcpClient client, CancellationToken cancellationToken)
         {
             using (client)
             {
+                using var stream = client.GetStream();
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(TimeSpan.FromMinutes(2));
                 try
                 {
-                    using var stream = client.GetStream();
-                    var request = await ReadRequestAsync(stream, cancellationToken).ConfigureAwait(false);
-                    var (statusCode, responseJson) = await RouteAsync(request, cancellationToken).ConfigureAwait(false);
-                    await WriteResponseAsync(stream, statusCode, responseJson, cancellationToken).ConfigureAwait(false);
+                    var request = await ReadRequestAsync(stream, timeout.Token).ConfigureAwait(false);
+                    var (statusCode, responseJson) = await RouteAsync(request, timeout.Token).ConfigureAwait(false);
+                    await WriteResponseAsync(stream, statusCode, responseJson, timeout.Token).ConfigureAwait(false);
                 }
+                catch (OperationCanceledException) { }
                 catch (Exception ex)
                 {
                     try
                     {
-                        using var stream = client.GetStream();
                         string response = JsonSerializer.Serialize(
-                            CanvasMcpToolResponse.Failure("http", ex.Message, "http_error"),
+                            CanvasMcpToolResponse.Failure("http", ex is McpHttpException ? ex.Message : "MCP 请求处理失败。", "http_error"),
                             CanvasMcpJsonRpcRouter.JsonOptions);
-                        await WriteResponseAsync(stream, 500, response, CancellationToken.None).ConfigureAwait(false);
+                        using var errorTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                        await WriteResponseAsync(stream, ex is McpHttpException error ? error.StatusCode : 500,
+                            response, errorTimeout.Token).ConfigureAwait(false);
                     }
                     catch
                     {
@@ -115,7 +144,7 @@ namespace ImageColorChanger.Services.Automation
             if (request.Method == "GET" && request.Path == "/mcp/health")
             {
                 return (200, JsonSerializer.Serialize(
-                    CanvasMcpToolResponse.Success("health", "CanvasCast MCP 本机桥运行中", new
+                    CanvasMcpToolResponse.Success("health", "CanvasCast MCP 授权控制运行中", new
                     {
                         port = Port,
                         endpoints = new[] { "/mcp", "/mcp/tools", "/mcp/tools/call", "/mcp/health" }
@@ -126,14 +155,18 @@ namespace ImageColorChanger.Services.Automation
             if (request.Method == "GET" && request.Path == "/mcp/tools")
             {
                 return (200, JsonSerializer.Serialize(
-                    new { tools = CanvasMcpToolCatalog.GetToolDefinitions() },
+                    new { tools = _getTools() },
                     CanvasMcpJsonRpcRouter.JsonOptions));
             }
 
             if (request.Method == "POST" && request.Path == "/mcp")
             {
-                return (200, await _jsonRpcRouter.HandleAsync(request.Body, cancellationToken).ConfigureAwait(false));
+                var result = await _jsonRpcRouter.HandleAsync(request.Body, cancellationToken).ConfigureAwait(false);
+                return (result == null ? 202 : 200, result);
             }
+
+            // 无服务器推送与会话：Streamable HTTP 允许 GET 不提供 SSE。
+            if (request.Path == "/mcp") return (405, "{}");
 
             if (request.Method == "POST" && request.Path == "/mcp/tools/call")
             {
@@ -172,7 +205,7 @@ namespace ImageColorChanger.Services.Automation
             return new CanvasMcpToolCall(tool, arguments);
         }
 
-        private static async Task<CanvasMcpHttpRequest> ReadRequestAsync(
+        private async Task<CanvasMcpHttpRequest> ReadRequestAsync(
             NetworkStream stream,
             CancellationToken cancellationToken)
         {
@@ -192,6 +225,9 @@ namespace ImageColorChanger.Services.Automation
                     break;
                 }
             }
+
+            if (!EndsWithHeaderTerminator(headerBytes))
+                throw new McpHttpException(400, "HTTP 请求头不完整或过大。");
 
             string headerText = Encoding.ASCII.GetString(headerBytes.ToArray());
             var headerLines = headerText.Split(new[] { "\r\n" }, StringSplitOptions.None);
@@ -219,11 +255,28 @@ namespace ImageColorChanger.Services.Automation
                 headers[line.Substring(0, colonIndex).Trim()] = line.Substring(colonIndex + 1).Trim();
             }
 
+            string authority = $"{_options.BindAddress}:{Port}";
+            if (!headers.TryGetValue("Host", out string host) ||
+                !string.Equals(host, authority, StringComparison.OrdinalIgnoreCase) &&
+                !(IPAddress.IsLoopback(_options.BindAddress) && string.Equals(host, $"localhost:{Port}", StringComparison.OrdinalIgnoreCase)))
+                throw new McpHttpException(403, "MCP Host 不在允许列表中。");
+            if (headers.TryGetValue("Origin", out string origin) &&
+                !string.Equals(origin, $"http://{host}", StringComparison.OrdinalIgnoreCase))
+                throw new McpHttpException(403, "MCP Origin 不在允许列表中。");
+            var expected = Encoding.UTF8.GetBytes("Bearer " + _options.AccessToken);
+            if (!headers.TryGetValue("Authorization", out string authorization) ||
+                !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(authorization), expected))
+                throw new McpHttpException(401, "需要有效的 MCP 访问令牌。");
+            if (headers.ContainsKey("Transfer-Encoding"))
+                throw new McpHttpException(400, "请使用带 Content-Length 的 JSON 请求。");
+
             int contentLength = 0;
             if (headers.TryGetValue("Content-Length", out string contentLengthText))
             {
-                int.TryParse(contentLengthText, NumberStyles.Integer, CultureInfo.InvariantCulture, out contentLength);
+                if (!int.TryParse(contentLengthText, NumberStyles.None, CultureInfo.InvariantCulture, out contentLength) || contentLength < 0)
+                    throw new McpHttpException(400, "Content-Length 无效。");
             }
+            if (contentLength > MaxBodyBytes) throw new McpHttpException(413, "MCP 请求不得超过 4 MiB。");
 
             string body = string.Empty;
             if (contentLength > 0)
@@ -236,7 +289,7 @@ namespace ImageColorChanger.Services.Automation
                         .ConfigureAwait(false);
                     if (read <= 0)
                     {
-                        break;
+                        throw new McpHttpException(400, "HTTP 请求体不完整。");
                     }
 
                     offset += read;
@@ -284,16 +337,24 @@ namespace ImageColorChanger.Services.Automation
             string reason = statusCode switch
             {
                 200 => "OK",
+                202 => "Accepted",
+                400 => "Bad Request",
+                401 => "Unauthorized",
+                403 => "Forbidden",
                 404 => "Not Found",
+                405 => "Method Not Allowed",
+                413 => "Content Too Large",
                 _ => "Internal Server Error"
             };
 
-            byte[] bodyBytes = Encoding.UTF8.GetBytes(responseJson ?? "{}");
+            byte[] bodyBytes = Encoding.UTF8.GetBytes(responseJson ?? string.Empty);
             string header =
                 $"HTTP/1.1 {statusCode} {reason}\r\n" +
                 "Content-Type: application/json; charset=utf-8\r\n" +
                 $"Content-Length: {bodyBytes.Length}\r\n" +
                 "Cache-Control: no-store\r\n" +
+                (statusCode == 401 ? "WWW-Authenticate: Bearer realm=\"CanvasCast MCP\"\r\n" : "") +
+                (statusCode == 405 ? "Allow: POST\r\n" : "") +
                 "Connection: close\r\n" +
                 "\r\n";
             byte[] headerBytes = Encoding.ASCII.GetBytes(header);
@@ -332,6 +393,12 @@ namespace ImageColorChanger.Services.Automation
             public string Method { get; init; }
             public string Path { get; init; }
             public string Body { get; init; }
+        }
+
+        private sealed class McpHttpException : Exception
+        {
+            public int StatusCode { get; }
+            public McpHttpException(int statusCode, string message) : base(message) { StatusCode = statusCode; }
         }
     }
 }
