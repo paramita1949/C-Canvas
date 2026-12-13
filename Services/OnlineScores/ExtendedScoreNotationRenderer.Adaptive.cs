@@ -100,6 +100,7 @@ namespace ImageColorChanger.Services.OnlineScores
             public float MinimumWidth, IdealWidth;
             public List<(Time Start, int Order, float X, float Width)> IdealSlots = new();
             public List<float> MinimumCells = new(), IdealCells = new(), Weights = new(), LeftInk = new();
+            public List<bool> BarSlots = new();
         }
 
         private static AdaptiveSpringMeasure MeasureAdaptiveSprings(List<Note> notes, Dictionary<int, Voice> voices,
@@ -141,6 +142,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 float minimum = left + right + gap;
                 float ideal = minimum + (bar || anchor ? gap : size * .16f * weight);
                 result.MinimumCells.Add(minimum); result.IdealCells.Add(ideal); result.Weights.Add(weight);
+                result.BarSlots.Add(bar);
                 result.LeftInk.Add(left + gap / 2);
                 result.IdealSlots.Add((slot.Key.Start, slot.Key.Order, result.IdealWidth + left + gap / 2, ideal));
                 result.MinimumWidth += minimum; result.IdealWidth += ideal;
@@ -229,9 +231,14 @@ namespace ImageColorChanger.Services.OnlineScores
         {
             float minimum = 0, ideal = 0, weight = 0;
             for (int m = from; m < end; m++) { minimum += measures[m].MinimumWidth; ideal += measures[m].IdealWidth; weight += measures[m].Weights.Sum(); }
-            // A short terminal phrase closes naturally instead of creating an enormous trailing hole.
-            float target = Math.Min(capacity, ideal * Math.Min(1.25f, expansion));
-            if (!final || ideal / capacity >= .8f) target = Math.Min(capacity, ideal * expansion);
+            // Ordinary continuation rows justify to the common right boundary. A natural-width
+            // expansion cap belongs to short final phrases, not to continuation rows.
+            // Only a genuinely short final phrase retains natural, bounded expansion.
+            bool justify = !final || ideal / capacity >= .8f;
+            float target = justify ? capacity : Math.Min(capacity, ideal * Math.Min(1.25f, expansion));
+            var tail = measures[end - 1]; int lastSlot = tail.IdealSlots.Count - 1;
+            bool rigidTailBar = justify && lastSlot >= 0 && tail.BarSlots[lastSlot];
+            if (rigidTailBar) weight -= tail.Weights[lastSlot];
             float compression = ideal > target ? (target - minimum) / Math.Max(.001f, ideal - minimum) : 1;
             float extra = Math.Max(0, target - ideal);
             for (int m = from; m < end; m++)
@@ -241,7 +248,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 {
                     var original = measure.IdealSlots[i];
                     float cell = measure.MinimumCells[i] + (measure.IdealCells[i] - measure.MinimumCells[i]) * Math.Max(0, compression) +
-                        extra * measure.Weights[i] / Math.Max(.001f, weight);
+                        extra * (rigidTailBar && m == end - 1 && i == lastSlot ? 0 : measure.Weights[i]) / Math.Max(.001f, weight);
                     float center = x + measure.LeftInk[i] + Math.Max(0, cell - measure.MinimumCells[i]) / 2;
                     values.Add((original.Start, original.Order, center, cell)); x += cell;
                 }
