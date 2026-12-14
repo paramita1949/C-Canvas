@@ -31,7 +31,9 @@ namespace ImageColorChanger.Services.OnlineScores
                     var legacy = style.Clone();
                     // The prior engine rendered valid manual cuts with v1.7 geometry,
                     // even when its document revision had already advanced to v2.65.
-                    legacy.AdaptiveLegacyRepeatLabels = true;
+                    if (song.RenderRevision == "native-score-v2.67-adaptive-annotation-arc-clearance")
+                        legacy.AdaptiveLegacyAnnotationSpace = true;
+                    else legacy.AdaptiveLegacyRepeatLabels = true;
                     style = legacy;
                 }
                 else if (song.CanvasEdits?.Portable == null && song.CanvasEdits?.Profiles.Values.Any(p => p.Count > 0) == true)
@@ -42,6 +44,11 @@ namespace ImageColorChanger.Services.OnlineScores
                     {
                         legacy = style.Clone(); legacy.AdaptiveLegacyAnnotationLayout = true;
                         if (song.CanvasEdits.HasEdits(StructuredScoreCanvasEdits.Key(song, legacy))) style = legacy;
+                        else
+                        {
+                            legacy = style.Clone(); legacy.AdaptiveLegacyAnnotationSpace = true;
+                            if (song.CanvasEdits.HasEdits(StructuredScoreCanvasEdits.Key(song, legacy))) style = legacy;
+                        }
                     }
                 }
             }

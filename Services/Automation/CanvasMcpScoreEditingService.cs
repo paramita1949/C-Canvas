@@ -151,6 +151,30 @@ namespace ImageColorChanger.Services.Automation
             var expected = CanvasMcpArguments.GetRequiredString(arguments, "expectedStateSha256");
             var document = GetDocument(current, expected, CanvasMcpArguments.GetOptionalString(arguments, "draftId"));
             document.PreparePageLines(ct); document.CanvasEdits ??= new();
+            if (arguments.TryGetProperty("pageGroups", out var grouping))
+            {
+                if (arguments.TryGetProperty("operations", out _)) throw new ArgumentException("合页分组与元素操作请分别预览。");
+                if (grouping.ValueKind != JsonValueKind.Array) throw new ArgumentException("pageGroups 须为完整页面分组数组。");
+                int[][] groups;
+                try { groups = JsonSerializer.Deserialize<int[][]>(grouping.GetRawText()); }
+                catch (JsonException) { throw new ArgumentException("pageGroups 须为整数页码的二维分组数组，如[[1,2],[3,4]]。"); }
+                float minimum = arguments.TryGetProperty("minimumScale", out _) ? (float)CanvasMcpArguments.GetRequiredDouble(arguments, "minimumScale") : .9f;
+                var original = document.CreateCanvas(SKColors.Black, ct);
+                IReadOnlyList<StructuredScoreCanvasPage> arranged = null;
+                try
+                {
+                    arranged = StructuredScoreCanvasPage.LayoutPages(original, groups, minimum, ct);
+                    string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("canvas-layout|" +
+                        document.CanvasProfileKey() + "|" + grouping.GetRawText() + "|" + minimum.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+                    document.CanvasEdits.CapturePortable(document, arranged, SKColors.White, ct);
+                    document.CanvasEdits.Portable.ProfileKey = key;
+                    document.CanvasEdits.Profiles[key] = new(StringComparer.Ordinal);
+                    document.CanvasEdits.Validate();
+                }
+                finally { if (arranged != null) foreach (var p in arranged) p.Dispose(); foreach (var p in original) p.Dispose(); }
+                return StorePreview(current, document, Page(arguments), ct);
+            }
+            if (!arguments.TryGetProperty("operations", out _)) throw new ArgumentException("请指定pageGroups或operations后再预览。");
             var pages = document.CreateCanvas(SKColors.Black, ct);
             try
             {

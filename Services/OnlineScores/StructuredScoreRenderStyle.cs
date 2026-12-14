@@ -19,13 +19,15 @@ namespace ImageColorChanger.Services.OnlineScores
         [JsonIgnore] internal int AdaptiveLineVariant { get; set; }
         [JsonIgnore] internal bool AdaptiveLegacyRepeatLabels { get; set; }
         [JsonIgnore] internal bool AdaptiveLegacyAnnotationLayout { get; set; }
+        [JsonIgnore] internal bool AdaptiveLegacyAnnotationSpace { get; set; }
         [JsonIgnore] internal bool IsAdaptive => BasePresetId == "adaptive-4x3-v1";
         public StructuredScoreRenderStyle Clone()
         {
             var copy = JsonSerializer.Deserialize<StructuredScoreRenderStyle>(JsonSerializer.Serialize(this));
             copy.AdaptiveResolved = AdaptiveResolved; copy.AdaptiveLineVariant = AdaptiveLineVariant;
             copy.AdaptiveLegacyRepeatLabels = AdaptiveLegacyRepeatLabels;
-            copy.AdaptiveLegacyAnnotationLayout = AdaptiveLegacyAnnotationLayout; return copy;
+            copy.AdaptiveLegacyAnnotationLayout = AdaptiveLegacyAnnotationLayout;
+            copy.AdaptiveLegacyAnnotationSpace = AdaptiveLegacyAnnotationSpace; return copy;
         }
         public sealed record PresetDefinition(string Id,string Name,int Width,int Height);
         // 已移除的比例仍可读取旧文件，但不再列为可选方案。

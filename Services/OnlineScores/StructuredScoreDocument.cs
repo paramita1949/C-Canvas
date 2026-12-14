@@ -36,7 +36,7 @@ namespace ImageColorChanger.Services.OnlineScores
         public int NotationType { get; set; }
         // 旧PNG中没有此字段，导入时必须刷新像素，不能沿用旧解析器生成的预览。
         public string RenderRevision { get; set; }
-        internal const string CurrentRenderRevision = "native-score-v2.67-adaptive-annotation-arc-clearance";
+        internal const string CurrentRenderRevision = "native-score-v2.68-adaptive-annotation-ink-space";
         /// <summary>按原谱与实际版式严格匹配的人工画布编辑；旧谱缺省保持自动排版。</summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public StructuredScoreCanvasEdits CanvasEdits { get; set; }
@@ -392,7 +392,8 @@ namespace ImageColorChanger.Services.OnlineScores
             }
             // Keep the provenance of valid legacy manual geometry. Advancing this marker
             // would select the new automatic annotation placement on the next reopen.
-            if (!manual || renderStyle?.AdaptiveLegacyRepeatLabels != true && renderStyle?.AdaptiveLegacyAnnotationLayout != true)
+            if (!manual || renderStyle?.AdaptiveLegacyRepeatLabels != true && renderStyle?.AdaptiveLegacyAnnotationLayout != true &&
+                renderStyle?.AdaptiveLegacyAnnotationSpace != true)
                 RenderRevision = CurrentRenderRevision;
         }
 

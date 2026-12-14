@@ -442,6 +442,9 @@ namespace ImageColorChanger.Services.OnlineScores
         internal SKRect Clip;
         internal SKPicture Picture;
         internal float X, Y, OutputScale;
+        // Native row ownership for explicit canvas layout only; not inferred from IDs or pixels.
+        internal float LayoutAnchorY = float.NaN;
+        internal bool LayoutHeader;
         internal List<(string Id, SKRect Bounds)> LegacyParents;
         public void Dispose() => Picture?.Dispose();
         public SKRect Bounds(StructuredScoreCanvasEdit edit)
@@ -512,6 +515,110 @@ namespace ImageColorChanger.Services.OnlineScores
         }
         internal void BindExisting(int page, Dictionary<string, StructuredScoreCanvasEdit> profile) { PageIndex = page; edits = profile; IndexElements(); Revision++; }
         internal void Rebind(Dictionary<string, StructuredScoreCanvasEdit> profile) { edits = profile; Revision++; }
+        private sealed class LayoutRow
+        {
+            internal StructuredScoreCanvasPage Page;
+            internal List<StructuredScoreCanvasElement> Items;
+            internal SKRect Ink;
+        }
+        internal static IReadOnlyList<StructuredScoreCanvasPage> LayoutPages(
+            IReadOnlyList<StructuredScoreCanvasPage> source, int[][] pageGroups, float minimumScale, CancellationToken ct)
+        {
+            if (source == null || source.Count == 0 || pageGroups == null || pageGroups.Length == 0 ||
+                pageGroups.Any(g => g == null || g.Length is < 1 or > 4) ||
+                !pageGroups.SelectMany(g => g).SequenceEqual(Enumerable.Range(1, source.Count)) ||
+                !float.IsFinite(minimumScale) || minimumScale is < .85f or > 1)
+                throw new ScoreIntegrationException("画布合页须按原顺序完整分组，每组1～4页，最小比例85%～100%。");
+            ct.ThrowIfCancellationRequested();
+            if (source.Any(p => p.Elements.Any(e => !float.IsFinite(e.LayoutAnchorY))))
+                throw new ScoreIntegrationException("已保存画布没有原生谱行归属，请保留原布局，使用框选调整；未自动合页。");
+            var output = new List<StructuredScoreCanvasPage>();
+            try
+            {
+                foreach (var group in pageGroups)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var first = source[group[0] - 1];
+                    if (group.Any(i => source[i - 1].Width != first.Width || source[i - 1].Height != first.Height))
+                        throw new ScoreIntegrationException("不同尺寸的画布不能合页。");
+                    var rows = new List<LayoutRow>();
+                    var header = first.Elements.Where(e => e.LayoutHeader).ToList();
+                    var headerInk = LayoutInk(first, header, ct);
+                    string HeaderIdentity(StructuredScoreCanvasPage p) => string.Join("|", p.Elements.Where(e => e.LayoutHeader)
+                        .Select(e => e.Kind + ":" + e.Label + ":" + e.OriginalBounds + ":" + JsonSerializer.Serialize(p.GetEdit(e.Id))));
+                    string identity = HeaderIdentity(first);
+                    foreach (int number in group)
+                    {
+                        var page = source[number - 1];
+                        bool repeatHeader = HeaderIdentity(page) == identity;
+                        foreach (var anchor in page.Elements.Where(e => !e.LayoutHeader || number != group[0] && !repeatHeader)
+                            .Where(e => !page.GetEdit(e.Id).Deleted).GroupBy(e => e.LayoutAnchorY).OrderBy(g => g.Key))
+                        {
+                            var items = anchor.ToList(); var ink = LayoutInk(page, items, ct);
+                            // Blank recorded objects are retained with their owning group.
+                            var preceding = rows.LastOrDefault();
+                            if (preceding != null && ReferenceEquals(preceding.Page, page) && ink.Top <= preceding.Ink.Bottom)
+                            {
+                                preceding.Items.AddRange(items);
+                                preceding.Ink = SKRect.Union(preceding.Ink, ink);
+                            }
+                            else rows.Add(new() { Page = page, Items = items, Ink = ink });
+                        }
+                    }
+                    const float margin = 18, gap = 8;
+                    float top = Math.Max(margin, headerInk.Bottom + gap);
+                    float natural = rows.Sum(r => r.Ink.Height) + Math.Max(0, rows.Count - 1) * gap;
+                    float scale = natural <= 0 ? 1 : Math.Min(1, (first.Height - margin - top) / natural);
+                    if (scale < minimumScale)
+                        throw new ScoreIntegrationException($"第{group[0]}～{group[^1]}页合并需缩至{scale:P0}，低于允许的{minimumScale:P0}；请减少每组页数或保留分页，未保存。");
+                    var target = new StructuredScoreCanvasPage(first.Width, first.Height); output.Add(target);
+                    foreach (var element in header) LayoutCopy(first, element, target, 1, 0, 0);
+                    float y = top;
+                    foreach (var row in rows)
+                    {
+                        float dx = first.Width * (1 - scale) / 2, dy = y - row.Ink.Top * scale;
+                        foreach (var element in row.Items) LayoutCopy(row.Page, element, target, scale, dx, dy);
+                        y += (row.Ink.Height + gap) * scale;
+                    }
+                    target.BindExisting(output.Count - 1, new(StringComparer.Ordinal));
+                    var audit = StructuredScoreInkAuditor.Analyze(target, ct);
+                    if (!audit.Complete || audit.Collisions.Count > 0)
+                        throw new ScoreIntegrationException("画布布局仍有墨迹接触或检查不完整，请保留分页或手动调整；未保存。");
+                }
+                return output;
+            }
+            catch { foreach (var page in output) page.Dispose(); throw; }
+        }
+        private static SKRect LayoutInk(StructuredScoreCanvasPage page, List<StructuredScoreCanvasElement> items, CancellationToken ct)
+        {
+            if (items.Count == 0) return new(0, 0, 0, 0);
+            using var bitmap = new SKBitmap(page.Width, page.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            using (var canvas = new SKCanvas(bitmap))
+            { canvas.Clear(SKColors.Transparent); foreach (var element in items) element.Draw(canvas, page.GetEdit(element.Id)); }
+            var pixels = bitmap.Pixels; int left = page.Width, top = page.Height, right = -1, bottom = -1;
+            for (int y = 0; y < page.Height; y++)
+            {
+                if ((y & 31) == 0) ct.ThrowIfCancellationRequested();
+                for (int x = 0; x < page.Width; x++) if (pixels[y * page.Width + x].Alpha > 0)
+                { left = Math.Min(left, x); right = Math.Max(right, x); top = Math.Min(top, y); bottom = Math.Max(bottom, y); }
+            }
+            return right < left ? new(0, 0, 0, 0) : new(left, top, right + 1, bottom + 1);
+        }
+        private static void LayoutCopy(StructuredScoreCanvasPage source, StructuredScoreCanvasElement element,
+            StructuredScoreCanvasPage target, float scale, float dx, float dy)
+        {
+            using var recorder = new SKPictureRecorder();
+            var canvas = recorder.BeginRecording(new SKRect(0, 0, source.Width, source.Height));
+            element.Draw(canvas, source.GetEdit(element.Id));
+            // Keep the exact selected appearance. Existing page/element IDs remain
+            // unique even after pages are grouped; old profiles are not overwritten.
+            var b = element.Bounds(source.GetEdit(element.Id));
+            target.Elements.Add(new() { Id = element.Id, Kind = element.Kind, Label = element.Label,
+                ChorusLink = element.ChorusLink, OriginalBounds = new(b.Left * scale + dx, b.Top * scale + dy,
+                    b.Right * scale + dx, b.Bottom * scale + dy), Picture = recorder.EndRecording(),
+                X = dx, Y = dy, OutputScale = scale, Clip = new(0, 0, target.Width, target.Height),
+                LayoutAnchorY = element.LayoutAnchorY * scale + dy, LayoutHeader = element.LayoutHeader });
+        }
         public StructuredScoreCanvasEdit GetEdit(string id) => edits.TryGetValue(id, out var value) ? value.Clone() : new();
         public void SetEdit(string id, StructuredScoreCanvasEdit value)
         {
@@ -637,13 +744,13 @@ namespace ImageColorChanger.Services.OnlineScores
             foreach (var element in Elements) element.Draw(canvas, edits.TryGetValue(element.Id, out var value) ? value : null);
             canvas.Restore();
         }
-        internal void Add(ScoreCanvasRecording source, string prefix, float x, float y, float scale, SKRect clip)
+        internal void Add(ScoreCanvasRecording source, string prefix, float x, float y, float scale, SKRect clip, bool layoutHeader = false)
         {
             if (source.Children?.Count > 0)
             {
                 foreach (var child in source.Children)
                 {
-                    int first = Elements.Count; Add(child, prefix + source.Id + ":", x, y, scale, clip);
+                    int first = Elements.Count; Add(child, prefix + source.Id + ":", x, y, scale, clip, layoutHeader);
                     var legacy = new SKRect(source.Bounds.Left * scale + x, source.Bounds.Top * scale + y, source.Bounds.Right * scale + x, source.Bounds.Bottom * scale + y);
                     for (int i = first; i < Elements.Count; i++)
                     { Elements[i].LegacyParents ??= new(); Elements[i].LegacyParents.Add((prefix + source.Id, legacy)); }
@@ -657,6 +764,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 ChorusLink = source.ChorusLink,
                 OriginalBounds = new(bounds.Left * scale + x, bounds.Top * scale + y, bounds.Right * scale + x, bounds.Bottom * scale + y),
                 Picture = recorder.EndRecording(), X = x, Y = y, OutputScale = scale,
+                LayoutAnchorY = source.AnchorY * scale + y, LayoutHeader = layoutHeader,
                 // Caption ink can extend above its anchor band (ending text crosses the header).
                 // Preserve the recorded ink, still clipped by the page, rather than cropping glyph tops.
                 Clip = new SKRect(clip.Left, Math.Min(clip.Top, bounds.Top * scale + y), clip.Right, Math.Max(clip.Bottom, bounds.Bottom * scale + y)) });

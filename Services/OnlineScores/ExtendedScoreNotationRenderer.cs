@@ -103,6 +103,7 @@ namespace ImageColorChanger.Services.OnlineScores
             public bool StandardLyricPunctuation;
             public bool SafeRepeatLabels;
             public bool SafeAnnotationLayout;
+            public bool CompactAnnotationSpace;
             public string Key = "", Beat = "", Tempo = ""; public int Beats = 4, BeatType = 4;
             public List<(string Tag, string Text)> Header = new(), Footer = new();
             public Dictionary<string, float> TextOffsets = new(StringComparer.Ordinal);
@@ -658,6 +659,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 section.StandardLyricPunctuation = renderStyle?.IsAdaptive == true;
                 section.SafeRepeatLabels = renderStyle?.IsAdaptive == true && !renderStyle.AdaptiveLegacyRepeatLabels;
                 section.SafeAnnotationLayout = section.SafeRepeatLabels && !renderStyle.AdaptiveLegacyAnnotationLayout;
+                section.CompactAnnotationSpace = section.SafeAnnotationLayout && !renderStyle.AdaptiveLegacyAnnotationSpace;
                 foreach (var cell in section.Blocks.OfType<SystemRow>().SelectMany(row => row.Voices.Concat(row.Segments.Select(s => s.Voice)))
                     .SelectMany(voice => voice.Lyrics).SelectMany(verse => verse.Cells))
                     cell.AdaptiveInkHead = section.StandardLyricPunctuation;
@@ -2519,6 +2521,51 @@ namespace ImageColorChanger.Services.OnlineScores
             return AnnotationBaseDistance(authored, Math.Max(note.AnnotationNoteTop, NoteAboveInk(note, section)), bottom);
         }
 
+        private static float AnnotationMarkInkTop(string mark, SKFont font)
+        {
+            float graphicalTop = mark switch
+            {
+                "yc" => 18, "bc" => 0, "zy" => 8, "dy" => 10,
+                "shy" or "xhy" => 10, "sby" or "sby+" or "xby" or "xby+" => 17,
+                "ty" => 22, "hs" => 24, _ => -1
+            };
+            if (graphicalTop >= 0) return graphicalTop + 3;
+            font.MeasureText(mark switch { "hx" => "’", "cy" or "cy+" => "tr" + (mark.EndsWith('+') ? "+" : ""),
+                "ds" => "D.S.", "dc" => "D.C.", "fine" => "Fine", _ => mark }, out var ink);
+            return Math.Max(0, -ink.Top - 6) + 3;
+        }
+
+        private static float AnnotationInkTop(Note note, Section section, SKFont font, bool excludeChorusLabel)
+        {
+            // Mirror DrawAnnotations' baselines and stack steps, not a whole unused
+            // line after every last glyph. Placement and its 8px clearance stay unchanged.
+            float distance = AnnotationDistance(note, section), top = 0;
+            font.Size = 43.2f * section.Ratio("zs");
+            foreach (var mark in note.Marks.Where(m => m is not ("zkh" or "ykh")))
+            {
+                top = Math.Max(top, distance + AnnotationMarkInkTop(mark, font));
+                distance += 40;
+            }
+            foreach (var annotation in AnnotationTexts(note, section))
+            {
+                bool chorus = annotation.Text == note.Comment && note.Comment.Contains("副歌");
+                font.Size = 43.2f * section.Ratio(annotation.Tag);
+                var lines = WrapAnnotation(annotation.Text, font, AnnotationWidth(section), annotation.Tag == "hx");
+                float step = Math.Max(39, font.Size * 1.2f);
+                if (annotation.Text == note.Comment && note.ChorusLabelClearance > 0)
+                    distance = Math.Max(distance, note.ChorusLabelClearance);
+                for (int i = 0; i < lines.Count; i++)
+                {
+                    if (excludeChorusLabel && chorus) continue;
+                    font.MeasureText(lines[i], out var ink);
+                    float inkTop = annotation.Tag == "hx" ? Math.Max(-ink.Top, font.Size * 1.5f) : -ink.Top;
+                    top = Math.Max(top, distance + (lines.Count - 1 - i) * step + inkTop + 3);
+                }
+                distance += lines.Count * step;
+            }
+            return top;
+        }
+
         private static float TopSpace(List<Note> notes, Section section, bool excludeChorusLabel = false, bool measureNoteInk = false, bool includeRepeatLabels = true)
         {
             using var lease=section.AnnotationFace==null ? StructuredScoreRenderFontResolver.Acquire(null) : null;
@@ -2558,7 +2605,9 @@ namespace ImageColorChanger.Services.OnlineScores
                     font.Size = 43.2f * section.Ratio(annotation.Tag); height += WrapAnnotation(annotation.Text, font, AnnotationWidth(section), annotation.Tag == "hx").Count * Math.Max(39, font.Size * 1.2f); }
                 if (section.SafeAnnotationLayout && (n.Marks.Any(m => m is not ("zkh" or "ykh")) ||
                     AnnotationTexts(n, section).Any(a => !excludeChorusLabel || a.Text != n.Comment || !n.Comment.Contains("副歌"))))
-                    height += AnnotationDistance(n, section) - (72 + Math.Max(0, n.Octave) * 10 + n.Height * 8);
+                    height = section.CompactAnnotationSpace
+                        ? Math.Max(NoteAboveInk(n, section) + n.Height * 8, AnnotationInkTop(n, section, font, excludeChorusLabel))
+                        : height + AnnotationDistance(n, section) - (72 + Math.Max(0, n.Octave) * 10 + n.Height * 8);
                 return height;
             });
             if (includeRepeatLabels && section.SafeRepeatLabels && notes.Any(n => n.Repeat.Length > 0))

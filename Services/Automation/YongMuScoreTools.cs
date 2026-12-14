@@ -28,12 +28,17 @@ namespace ImageColorChanger.Services.Automation
         private static CanvasMcpToolDefinition CanvasEditTool()
         {
             var p = EditProperties();
+            p["pageGroups"] = new Dictionary<string, object> { ["type"] = "array", ["minItems"] = 1,
+                ["description"] = "常规排版仍不合适时，明确指定画布合页分组，如[[1,2],[3,4]]；全部原页按顺序覆盖，每组1～4页。与operations互斥，只预览。",
+                ["items"] = new Dictionary<string, object> { ["type"] = "array", ["minItems"] = 1, ["maxItems"] = 4,
+                    ["items"] = new Dictionary<string, object> { ["type"] = "integer", ["minimum"] = 1 } } };
+            p["minimumScale"] = NumberProperty("画布合页最小整体比例，0.85～1，默认0.9；放不下时拒绝，不强行缩小");
             p["operations"] = new Dictionary<string, object> { ["type"] = "array", ["minItems"] = 1, ["maxItems"] = 100,
                 ["items"] = new Dictionary<string, object> { ["type"] = "object", ["properties"] = new Dictionary<string, object> {
                     ["elementIds"] = new Dictionary<string, object> { ["type"] = "array", ["minItems"] = 1, ["maxItems"] = 1000, ["items"] = new Dictionary<string, object> { ["type"] = "string" } },
                     ["dx"] = NumberProperty("横向相对位移，页面px"), ["dy"] = NumberProperty("纵向相对位移，页面px"),
                     ["scale"] = NumberProperty("围绕所选组中心整体缩放，默认1，0.1～5") }, ["required"] = new[] { "elementIds", "dx", "dy" } } };
-            return Tool("preview_structured_score_canvas_edit", "按读取到的真实元素id，批量平移/组缩放音符、歌词、连线；同一组同页、元素不重复、超出页面拒绝。只生成草稿，不改音乐谱文，不保存。整行移动应包含其音符、歌词及连线。", p, new[] { "id", "expectedStateSha256", "operations" });
+            return Tool("preview_structured_score_canvas_edit", "常规排版不合适时可用pageGroups预览画布合页：完整谱行成组收紧间距，必要时有限整体缩放，保留音乐内容；已保存画布无原生归属时不猜测。或用operations按真实元素id同页平移/组缩放；两种方式互斥。只生成草稿，确认后通过原有commit工具保存，可撤销。", p, new[] { "id", "expectedStateSha256" });
         }
 
         public static IReadOnlyList<CanvasMcpToolDefinition> GetDefinitions() => new[]

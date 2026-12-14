@@ -568,7 +568,8 @@ namespace ImageColorChanger.Services.OnlineScores
             if (scene != null && score.Elements != null)
                 foreach (var element in score.Elements.Where(e => e.AnchorY >= top && e.AnchorY < bottom))
                     scene.Add(element, score.CanvasPrefix, horizontal * outputScale, (y - top) * outputScale, outputScale,
-                        new SKRect(0, y * outputScale, 1800 * outputScale, (y + bottom - top) * outputScale));
+                        new SKRect(0, y * outputScale, 1800 * outputScale, (y + bottom - top) * outputScale),
+                        layoutHeader: top == 0 && bottom <= score.HeaderHeight);
             canvas.Save(); canvas.ClipRect(new SKRect(0, y, 1800, y + bottom - top));
             canvas.Translate(horizontal, y - top); canvas.DrawPicture(score.Picture); canvas.Restore();
         }
