@@ -33,7 +33,7 @@ namespace ImageColorChanger.Services.OnlineScores
         private static string Category(string first, string second)
         {
             bool Glyph(string kind) => kind is "note" or "lyric" or "text" or "label" or "signature" or
-                "accidental" or "octave" or "dot" or "grace";
+                "accidental" or "octave" or "dot" or "grace" or "annotation";
             bool Line(string kind) => kind is "arc" or "bar" or "beams" or "line" or "bracket";
             if (Glyph(first) && Glyph(second)) return "glyph-glyph";
             if (Glyph(first) && Line(second) || Glyph(second) && Line(first)) return "glyph-line";

@@ -36,7 +36,7 @@ namespace ImageColorChanger.Services.OnlineScores
         public int NotationType { get; set; }
         // 旧PNG中没有此字段，导入时必须刷新像素，不能沿用旧解析器生成的预览。
         public string RenderRevision { get; set; }
-        internal const string CurrentRenderRevision = "native-score-v2.63-adaptive-row-justification";
+        internal const string CurrentRenderRevision = "native-score-v2.67-adaptive-annotation-arc-clearance";
         /// <summary>按原谱与实际版式严格匹配的人工画布编辑；旧谱缺省保持自动排版。</summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public StructuredScoreCanvasEdits CanvasEdits { get; set; }
@@ -390,7 +390,10 @@ namespace ImageColorChanger.Services.OnlineScores
                 string identity=manual ? ManualPaginationGeometryKey(bandIdentity,renderChords,renderStyle) : geometry;
                 if(Layout==StructuredScoreLayout.Paginated)PageLinesGeometryKey=identity;else CombinedPageLinesGeometryKey=identity;
             }
-            RenderRevision = CurrentRenderRevision;
+            // Keep the provenance of valid legacy manual geometry. Advancing this marker
+            // would select the new automatic annotation placement on the next reopen.
+            if (!manual || renderStyle?.AdaptiveLegacyRepeatLabels != true && renderStyle?.AdaptiveLegacyAnnotationLayout != true)
+                RenderRevision = CurrentRenderRevision;
         }
 
         /// <summary>主显示与编辑器共用：同旋律不同歌词，最多5个谱行且正常字号下完整放进标准单页。</summary>

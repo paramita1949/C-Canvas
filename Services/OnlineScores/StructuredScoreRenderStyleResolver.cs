@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -18,8 +19,34 @@ namespace ImageColorChanger.Services.OnlineScores
     public static class StructuredScoreRenderStyleResolver
     {
         public static ResolvedScoreRenderStyle Resolve(StructuredScoreDocument song, StructuredScoreRenderStyle draft=null)
-            // 草稿/作业冻结优先，其余入口按文件夹解析；未设置的文件夹首选智能版，已有选择保持不变。
-            => new(draft ?? Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(song.OriginPath));
+        {
+            // 草稿/作业冻结优先；旧人工几何仍由同一原生链路精确重现，不搬旧坐标。
+            var style = draft ?? Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(song.OriginPath);
+            if (style?.IsAdaptive == true)
+            {
+                bool manual = song.Layout == StructuredScoreLayout.Paginated && song.PageLinesManual == true ||
+                    song.Layout == StructuredScoreLayout.Combined && song.CombinedPageLinesManual == true;
+                if (manual && song.RenderRevision != StructuredScoreDocument.CurrentRenderRevision)
+                {
+                    var legacy = style.Clone();
+                    // The prior engine rendered valid manual cuts with v1.7 geometry,
+                    // even when its document revision had already advanced to v2.65.
+                    legacy.AdaptiveLegacyRepeatLabels = true;
+                    style = legacy;
+                }
+                else if (song.CanvasEdits?.Portable == null && song.CanvasEdits?.Profiles.Values.Any(p => p.Count > 0) == true)
+                {
+                    var legacy = style.Clone(); legacy.AdaptiveLegacyRepeatLabels = true;
+                    if (song.CanvasEdits.HasEdits(StructuredScoreCanvasEdits.Key(song, legacy))) style = legacy;
+                    else
+                    {
+                        legacy = style.Clone(); legacy.AdaptiveLegacyAnnotationLayout = true;
+                        if (song.CanvasEdits.HasEdits(StructuredScoreCanvasEdits.Key(song, legacy))) style = legacy;
+                    }
+                }
+            }
+            return new(style);
+        }
         public static string GeometryKey(StructuredScoreRenderStyle style)
         {
             if(style==null)return "legacy-1440-v1";style.Validate();

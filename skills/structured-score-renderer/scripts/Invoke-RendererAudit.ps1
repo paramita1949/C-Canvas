@@ -34,17 +34,141 @@ $corpusResults=[Collections.Generic.List[object]]::new()
 $failures=[Collections.Generic.List[object]]::new()
 $warnings=[Collections.Generic.List[object]]::new()
 $inkPages=[Collections.Generic.List[object]]::new()
+$inkFixtures=[Collections.Generic.List[object]]::new()
+$inkFixtureExpected=0
 $inkType=$assembly.GetType('ImageColorChanger.Services.OnlineScores.StructuredScoreInkAuditor')
 if($InkAudit){"INK_AUDIT_AVAILABLE=$($null -ne $inkType)"}
 $watch=[Diagnostics.Stopwatch]::StartNew()
+
+function New-InkPage([int]$width=64,[int]$height=64){
+    $type=$assembly.GetType('ImageColorChanger.Services.OnlineScores.StructuredScoreCanvasPage')
+    $ctor=$type.GetConstructor($instance,$null,[Type[]]@([int],[int]),$null)
+    return $ctor.Invoke(@($width,$height))
+}
+
+function New-InkStub([string]$id,[string]$kind,[SkiaSharp.SKRect]$bounds){
+    $type=$assembly.GetType('ImageColorChanger.Services.OnlineScores.StructuredScoreCanvasElement')
+    $element=[Activator]::CreateInstance($type)
+    $type.GetProperty('Id').SetValue($element,$id)
+    $type.GetProperty('Kind').SetValue($element,$kind)
+    $type.GetProperty('Label').SetValue($element,'synthetic ink control')
+    $type.GetProperty('OriginalBounds').SetValue($element,$bounds)
+    $type.GetField('Clip',$instance).SetValue($element,$bounds)
+    $type.GetField('OutputScale',$instance).SetValue($element,[single]1)
+    return $element
+}
+
+function New-InkElement([string]$id,[string]$kind,[SkiaSharp.SKRect]$bounds,
+    [SkiaSharp.SKRect]$painted,[byte]$alpha=255){
+    $element=New-InkStub $id $kind $bounds
+    $recorder=[SkiaSharp.SKPictureRecorder]::new()
+    $paint=[SkiaSharp.SKPaint]::new()
+    try{
+        $canvas=$recorder.BeginRecording($bounds)
+        $paint.Color=[SkiaSharp.SKColor]::new(255,255,255,$alpha);$paint.IsAntialias=$false
+        $canvas.DrawRect($painted,$paint)
+        $element.GetType().GetField('Picture',$instance).SetValue($element,$recorder.EndRecording())
+        return $element
+    }catch{$element.Dispose();throw}finally{$paint.Dispose();$recorder.Dispose()}
+}
+
+function Add-InkFixture([string]$name,$result){
+    $inkFixtures.Add([pscustomobject]@{Name=$name;Pass=$true;Complete=$result.Complete;
+        Collisions=$result.Collisions.Count;BoxCandidates=$result.BoxCandidates;BoxOnlyPairs=$result.BoxOnlyPairs;
+        RasterPixels=$result.RasterPixels;LimitReason=$result.LimitReason})
+}
+
+# The detector must prove its own sensitivity and limits even in Fixtures-only mode.
+# These controls use the owning assembly's page, recording, drawing and Analyze path.
+if($InkAudit){
+    $inkFixtureExpected=15
+    if(!$inkType -or !$inkType.GetMethod('Analyze')){
+        $failures.Add([pscustomobject]@{Kind='ink-interface-missing';Error='请求墨迹审计但程序集不提供Analyze；不能跳过后报告成功。'})
+    }else{
+        $bounds=[SkiaSharp.SKRect]::new(0,0,64,64)
+        $square=[SkiaSharp.SKRect]::new(10,10,30,30)
+        $controls=@(
+            @{Name='ink-glyph-positive';First='note';Second='lyric';Edges=1;Pixels=400},
+            @{Name='ink-annotation-glyph-positive';First='note';Second='annotation';Edges=1;Pixels=400},
+            @{Name='ink-annotation-line-positive';First='annotation';Second='line';Edges=1;Pixels=400},
+            @{Name='ink-annotation-pair-positive';First='annotation';Second='annotation';Edges=1;Pixels=400},
+            @{Name='ink-box-only-negative';First='note';Second='annotation';Edges=0;Paint=[SkiaSharp.SKRect]::new(35,10,55,30)},
+            @{Name='ink-alpha-negative';First='note';Second='lyric';Edges=0;Alpha=127},
+            @{Name='ink-minimum-overlap-negative';First='note';Second='lyric';Edges=0;Paint=[SkiaSharp.SKRect]::new(10,10,11,12)},
+            @{Name='ink-line-join-excluded';First='line';Second='arc';Edges=0},
+            @{Name='ink-deleted-negative';First='note';Second='lyric';Edges=0;Deleted=$true}
+        )
+        foreach($spec in $controls){
+            $page=New-InkPage
+            try{
+                $painted=if($spec.ContainsKey('Paint')){$spec.Paint}else{$square}
+                $alpha=if($spec.ContainsKey('Alpha')){[byte]$spec.Alpha}else{[byte]255}
+                $page.Elements.Add((New-InkElement 'first' $spec.First $bounds $square))
+                $page.Elements.Add((New-InkElement 'second' $spec.Second $bounds $painted $alpha))
+                if($spec.Deleted){
+                    $edit=[Activator]::CreateInstance($assembly.GetType('ImageColorChanger.Services.OnlineScores.StructuredScoreCanvasEdit'))
+                    $edit.Deleted=$true;$page.SetEdit('second',$edit)
+                }
+                $result=$inkType.GetMethod('Analyze').Invoke($null,@($page,$ct))
+                if(!$result.Complete -or $result.Collisions.Count -ne $spec.Edges){throw '墨迹阳性/阴性控制不符合预期。'}
+                if($spec.ContainsKey('Pixels') -and $result.Collisions[0].Pixels -ne $spec.Pixels){throw '实际重叠像素计数错误。'}
+                if($spec.Name -eq 'ink-box-only-negative' -and $result.BoxOnlyPairs -ne 1){throw '矩形空白交叠未被排除。'}
+                Add-InkFixture $spec.Name $result
+            }catch{$failures.Add([pscustomobject]@{Kind='ink-fixture';Name=$spec.Name;Error=$_.Exception.Message})}
+            finally{$page.Dispose()}
+        }
+        foreach($spec in @(
+            @{Name='ink-element-budget';Limit='element-budget'},
+            @{Name='ink-neighbor-budget';Limit='neighbor-pair-budget'},
+            @{Name='ink-raster-budget';Limit='raster-pixel-budget'},
+            @{Name='ink-duplicate-id';Limit='duplicate-element-id'},
+            @{Name='ink-invalid-bounds';Limit='invalid-element-bounds'}
+        )){
+            $page=if($spec.Name -eq 'ink-raster-budget'){New-InkPage 4096 4096}else{New-InkPage}
+            try{
+                switch($spec.Name){
+                    'ink-element-budget' {foreach($i in 0..12000){$page.Elements.Add((New-InkStub "e$i" 'note' $bounds))}}
+                    'ink-neighbor-budget' {
+                        $tiny=[SkiaSharp.SKRect]::new(10,10,12,12)
+                        foreach($i in 0..201){$page.Elements.Add((New-InkElement "e$i" 'note' $tiny $tiny))}
+                    }
+                    'ink-raster-budget' {
+                        $large=[SkiaSharp.SKRect]::new(0,0,4096,4096)
+                        $page.Elements.Add((New-InkStub 'first' 'note' $large));$page.Elements.Add((New-InkStub 'second' 'lyric' $large))
+                    }
+                    'ink-duplicate-id' {$page.Elements.Add((New-InkStub 'same' 'note' $bounds));$page.Elements.Add((New-InkStub 'same' 'lyric' $bounds))}
+                    'ink-invalid-bounds' {$page.Elements.Add((New-InkStub 'invalid' 'note' ([SkiaSharp.SKRect]::new([single]::NaN,0,10,10))))}
+                }
+                $result=$inkType.GetMethod('Analyze').Invoke($null,@($page,$ct))
+                if($result.Complete -or $result.LimitReason -ne $spec.Limit){throw '预算/无效输入未返回对应的不完整结果。'}
+                Add-InkFixture $spec.Name $result
+            }catch{$failures.Add([pscustomobject]@{Kind='ink-fixture';Name=$spec.Name;Error=$_.Exception.Message})}
+            finally{$page.Dispose()}
+        }
+        $page=New-InkPage;$cancel=[Threading.CancellationTokenSource]::new()
+        try{
+            $cancel.Cancel();$canceled=$false
+            try{$null=$inkType.GetMethod('Analyze').Invoke($null,@($page,$cancel.Token))}
+            catch{
+                $errorCause=$_.Exception
+                while($errorCause.InnerException){$errorCause=$errorCause.InnerException}
+                if($errorCause -is [OperationCanceledException]){$canceled=$true}else{throw}
+            }
+            if(!$canceled){throw '取消请求未终止墨迹审计。'}
+            $inkFixtures.Add([pscustomobject]@{Name='ink-canceled';Pass=$true;Canceled=$true})
+        }catch{$failures.Add([pscustomobject]@{Kind='ink-fixture';Name='ink-canceled';Error=$_.Exception.Message})}
+        finally{$page.Dispose();$cancel.Dispose()}
+    }
+    "INK_FIXTURES=$($inkFixtures.Count) EXPECTED=$inkFixtureExpected"
+}
 
 function Assert-CandidateCertificate($plan){
     $property=$plan.GetType().GetProperty('Candidates')
     if(!$property){return $false}
     $table=$plan.Candidates
     if(!$table.Count -or $table.Count -gt $plan.CandidatesMeasured){throw '候选质量表缺失或计数矛盾。'}
-    if(@($table|Where-Object{$_.PageCount -lt $plan.PageCount -or
-        $_.PageCount -eq $plan.PageCount -and $_.SemanticBreaks -lt $plan.SemanticBreaks}).Count){
+    if(@($table|Where-Object{($_.PageCount -lt $plan.PageCount) -or
+        ($_.PageCount -eq $plan.PageCount -and $_.SemanticBreaks -lt $plan.SemanticBreaks)}).Count){
         throw '所选计划被同页数更少语义拆分或更少页数的合法候选支配。'
     }
     foreach($candidate in $table){if(![double]::IsFinite($candidate.Badness) -or $candidate.SemanticBreaks -lt 0){throw '候选质量数值无效。'}}
@@ -57,6 +181,85 @@ function New-Plan([string]$source){
 }
 
 if($Mode -in @('Fixtures','All')){
+    # PowerShell -and/-or must not weaken the page-count-first certificate.
+    Add-Type -TypeDefinition 'public sealed class RendererCertificateControl { public object[] Candidates {get;set;} public int CandidatesMeasured {get;set;} public int PageCount {get;set;} public int SemanticBreaks {get;set;} }'
+    foreach($spec in @(
+        @{Name='certificate-fewer-pages-more-breaks';Pages=2;Breaks=0;OtherPages=1;OtherBreaks=5;Reject=$true},
+        @{Name='certificate-same-pages-fewer-breaks';Pages=2;Breaks=1;OtherPages=2;OtherBreaks=0;Reject=$true},
+        @{Name='certificate-more-pages-fewer-breaks';Pages=1;Breaks=5;OtherPages=2;OtherBreaks=0;Reject=$false}
+    )){
+        try{
+            $control=[RendererCertificateControl]::new();$control.PageCount=$spec.Pages;$control.SemanticBreaks=$spec.Breaks
+            $control.CandidatesMeasured=1;$control.Candidates=@([pscustomobject]@{PageCount=$spec.OtherPages;SemanticBreaks=$spec.OtherBreaks;Badness=0.0})
+            $rejected=$false;try{$null=Assert-CandidateCertificate $control}catch{
+                if($_.Exception.Message -notlike '所选计划被*'){throw};$rejected=$true
+            }
+            if($rejected -ne $spec.Reject){throw '候选证书未遵守最少页数优先。'}
+            $fixtureResults.Add([pscustomobject]@{Name=$spec.Name;Kind='certificate-control';Pass=$true})
+        }catch{$failures.Add([pscustomobject]@{Kind='certificate-control';Name=$spec.Name;Error=$_.Exception.Message})}
+    }
+    if($InkAudit -and $inkType){foreach($spec in @(
+        @{Name='repeat-label-with-lyrics';Body="Q:1234|||`"ff:Fine`"`nC:主恩常在`nQ:5671|`nC:因主得福"},
+        @{Name='repeat-label-without-lyrics';Body="Q:1234|||`"ff:Fine`""},
+        @{Name='repeat-label-neighbor-signature';Body="Q:1234|5671|2---`"d:D`"|`"ff:D.S.`"`nC:主恩常在因主得福爱///";CheckAnnotationPairs=$true}
+    )){
+        $pages=$null
+        try{
+            $draft=[ImageColorChanger.Services.OnlineScores.StructuredScoreDocument]::new()
+            $draft.Notation="T:重复文字反例`n1=C4/4`n"+$spec.Body;$original=$draft.Notation
+            $draft.GetType().GetProperty('RenderStyleOverride',$instance).SetValue($draft,$style.Clone())
+            $draft.GetType().GetProperty('RenderChordsOverride',$instance).SetValue($draft,$false)
+            $draft.Layout=[ImageColorChanger.Services.OnlineScores.StructuredScoreLayout]::Paginated
+            $pages=$draft.CreateCanvas([SkiaSharp.SKColors]::Black,$ct);$letters=0
+            foreach($page in $pages){
+                $letters+=@($page.Elements|Where-Object Kind -eq 'annotation').Count
+                $ink=$inkType.GetMethod('Analyze').Invoke($null,@($page,$ct))
+                if(!$ink.Complete -or @($ink.Collisions|Where-Object {
+                    ($_.FirstKind -eq 'annotation' -and $_.SecondKind -eq 'lyric') -or
+                    ($_.SecondKind -eq 'annotation' -and $_.FirstKind -eq 'lyric')
+                }).Count){throw '反复文字仍压到歌词或审计不完整。'}
+                if($spec.CheckAnnotationPairs -and @($ink.Collisions|Where-Object {
+                    $_.FirstKind -eq 'annotation' -and $_.SecondKind -eq 'annotation'
+                }).Count){throw '反复文字仍与邻近调号注释接触。'}
+            }
+            if($letters -lt 4 -or $draft.Notation -ne $original){throw '反复文字或原谱内容丢失。'}
+            $fixtureResults.Add([pscustomobject]@{Name=$spec.Name;Kind='repeat-label';Pass=$true;AnnotationLetters=$letters})
+        }catch{$failures.Add([pscustomobject]@{Kind='repeat-label';Name=$spec.Name;Error=$_.Exception.Message})}
+        finally{if($pages){foreach($page in $pages){$page.Dispose()}}}
+    }}
+    if($InkAudit -and $inkType){
+        $annotationControls=@(
+            @{Name='annotation-fermata-high-octave';Body='Q:1g"yc:"---|2gg---|';Letters=1},
+            @{Name='annotation-chorus-high-octave';Body='Q:1g"副歌"---|2gg---|';Letters=2},
+            @{Name='annotation-coda-bar';Body='Q:1234|&ty5671|';Letters=1},
+            @{Name='annotation-key-meter-bar';Body='Q:1234|5g"d:D""p:6/8"---|';Letters=4},
+            @{Name='annotation-arc-meter';Body='Q:(1g"p:6/8"---|2gg)---|';Letters=3},
+            @{Name='annotation-arc-adjacent-bar-meter';Body='Q:1234|"p:4/4"(5g---|6gg)---|';Letters=3},
+            @{Name='annotation-recorded-generic-mark';Body='Q:1g&fine---|2g&cy---|';Letters=2},
+            @{Name='annotation-multi-voice';Body="Q:1g`"副歌`"---|2gg---|`nC:主/爱/`nQ2:3g---|4gg---|`nC:恩/常/";Letters=2}
+        )
+        foreach($spec in $annotationControls){
+            $pages=$null
+            try{
+                $draft=[ImageColorChanger.Services.OnlineScores.StructuredScoreDocument]::new()
+                $draft.Notation="T:注释墨迹反例`n1=C4/4`n"+$spec.Body;$original=$draft.Notation
+                $draft.GetType().GetProperty('RenderStyleOverride',$instance).SetValue($draft,$style.Clone())
+                $draft.GetType().GetProperty('RenderChordsOverride',$instance).SetValue($draft,$false)
+                $draft.Layout=[ImageColorChanger.Services.OnlineScores.StructuredScoreLayout]::Paginated
+                $pages=$draft.CreateCanvas([SkiaSharp.SKColors]::Black,$ct);$letters=0
+                foreach($page in $pages){
+                    $letters+=@($page.Elements|Where-Object Kind -eq 'annotation').Count
+                    $ink=$inkType.GetMethod('Analyze').Invoke($null,@($page,$ct))
+                    if(!$ink.Complete -or @($ink.Collisions|Where-Object {
+                        $_.FirstKind -eq 'annotation' -or $_.SecondKind -eq 'annotation'
+                    }).Count){throw '共享注释仍碰到正文、线条或其它注释。'}
+                }
+                if($letters -lt $spec.Letters -or $draft.Notation -ne $original){throw '注释未录入或原谱内容丢失。'}
+                $fixtureResults.Add([pscustomobject]@{Name=$spec.Name;Kind='annotation-clearance';Pass=$true;AnnotationElements=$letters})
+            }catch{$failures.Add([pscustomobject]@{Kind='annotation-clearance';Name=$spec.Name;Error=$_.Exception.Message})}
+            finally{if($pages){foreach($page in $pages){$page.Dispose()}}}
+        }
+    }
     # Interior placement is important: a tail-only regression would miss the global scoring defect.
     foreach($prefix in 1..12){foreach($suffix in 1..8){foreach($kind in @('tie','tuplet')){
         $name="$kind-$prefix-$suffix"
@@ -196,6 +399,8 @@ $result=[pscustomobject]@{Assembly=$AssemblyPath;AssemblySHA256=(Get-FileHash -L
     Corpus=$CorpusPath;RenderCorpus=[bool]$RenderCorpus;Milliseconds=$watch.Elapsed.TotalMilliseconds;
     Fixtures=$fixtureResults.ToArray();CorpusResults=$corpusResults.ToArray();Failures=$failures.ToArray();Warnings=$warnings.ToArray();
     InkAuditRequested=[bool]$InkAudit;InkAuditAvailable=$null -ne $inkType;InkPages=$inkPages.ToArray();
+    InkFixtures=$inkFixtures.ToArray();InkSelfTestsExpected=$inkFixtureExpected;
+    InkSelfTestsComplete=[bool]($InkAudit -and $inkFixtures.Count -eq $inkFixtureExpected);
     Limits='Defined finite fixtures/current corpus only; alpha overlaps are measured review findings, not automatic music/layout correction or visual/projection acceptance. Line-line joins excluded, glyph/line bounds constrain masks, threshold128 and minimum3px; manual/Portable and non-smart paths require separate compatibility regression.'}
 $report=Join-Path $output 'audit.json';$result|ConvertTo-Json -Depth 14|Set-Content -LiteralPath $report -Encoding utf8
 "FAILURES=$($failures.Count) REPORT=$report REPORT_SHA256=$((Get-FileHash -LiteralPath $report).Hash)"

@@ -83,7 +83,7 @@ namespace ImageColorChanger.Services.OnlineScores
             public List<string> Marks = new(); public List<Note> Grace = new(); public bool GraceAfter;
             public int SourceSystemIndex = -1, SourceNoteIndex = -1;
             public int Octave, Dots, Beams, Height, HeightWithoutChords, Measure, Ordinal, Voice, BeatCount = 4, BeatUnit = 4, RowIndex = -1, LyricIndex = -1;
-            public float X, Y, ChorusLabelClearance;
+            public float X, Y, ChorusLabelClearance, AnnotationNoteTop;
             public bool NoSplit, StopHairpin, HideBeat, PlayStart, Accompaniment;
             public char BeamTag, Hairpin;
             public Time Duration = Time.Zero, Start = Time.Zero;
@@ -101,6 +101,8 @@ namespace ImageColorChanger.Services.OnlineScores
             public Section Copy() => (Section)MemberwiseClone();
             // Runtime layout policy only; never written back to the authored notation or snapshot.
             public bool StandardLyricPunctuation;
+            public bool SafeRepeatLabels;
+            public bool SafeAnnotationLayout;
             public string Key = "", Beat = "", Tempo = ""; public int Beats = 4, BeatType = 4;
             public List<(string Tag, string Text)> Header = new(), Footer = new();
             public Dictionary<string, float> TextOffsets = new(StringComparer.Ordinal);
@@ -654,6 +656,8 @@ namespace ImageColorChanger.Services.OnlineScores
             foreach (var section in score.Sections)
             {
                 section.StandardLyricPunctuation = renderStyle?.IsAdaptive == true;
+                section.SafeRepeatLabels = renderStyle?.IsAdaptive == true && !renderStyle.AdaptiveLegacyRepeatLabels;
+                section.SafeAnnotationLayout = section.SafeRepeatLabels && !renderStyle.AdaptiveLegacyAnnotationLayout;
                 foreach (var cell in section.Blocks.OfType<SystemRow>().SelectMany(row => row.Voices.Concat(row.Segments.Select(s => s.Voice)))
                     .SelectMany(voice => voice.Lyrics).SelectMany(verse => verse.Cells))
                     cell.AdaptiveInkHead = section.StandardLyricPunctuation;
@@ -844,6 +848,9 @@ namespace ImageColorChanger.Services.OnlineScores
                 words.Size = (compact ? ProjectionBodySize : LyricSize) * row.Section.Ratio("c", 1.1f);
                 annotations.Size = (compact ? 43.2f : LyricSize) * row.Section.Ratio("zs");
                 int rowBeamDepth = row.Notes.Max(n => n.Beams);
+                float repeatClearTop = row.Section.SafeRepeatLabels
+                    ? TopSpace(row.Notes, row.Section, includeRepeatLabels: false) : 0;
+                float repeatTopSpace = row.Section.SafeRepeatLabels ? TopSpace(row.Notes, row.Section) : 0;
                 foreach (var n in row.Notes)
                 {
                     float em = numbers.Size * noteFactor * (n.Accompaniment ? .8f : 1);
@@ -863,8 +870,8 @@ namespace ImageColorChanger.Services.OnlineScores
                     else DrawNote(target, n, numbers, words, paint, stroke, config?.CompactNoteLayout == true, rowBeamDepth, parts, legacyLowDotLayout);
                     });
                     if (n.Marks.Any(m => m is not ("zkh" or "ykh")) || AnnotationTexts(n, row.Section).Any() || n.Repeat.Length > 0 || n.Grace.Count > 0 || n.Dynamics.Length > 0)
-                    ScoreCanvasRecording.Split(canvas, elements, "annotation", "音符注释", new SKRect(n.X - AnnotationWidth(row.Section) / 2, n.Y - Math.Max(100, TopSpace(new List<Note> { n }, row.Section)), n.X + AnnotationWidth(row.Section) / 2, n.Y + (n.Repeat.Length > 0 ? 85 : -em)), row.Baseline,
-                        (target, parts) => DrawAnnotations(target, n, row.Section, annotations, paint, stroke, parts, row.Baseline));
+                    ScoreCanvasRecording.Split(canvas, elements, "annotation", "音符注释", new SKRect(n.X - AnnotationWidth(row.Section) / 2, n.Y - Math.Max(100, row.Section.SafeRepeatLabels && n.Repeat.Length > 0 ? repeatTopSpace : TopSpace(new List<Note> { n }, row.Section)), n.X + AnnotationWidth(row.Section) / 2, n.Y + (n.Repeat.Length > 0 ? 85 : -em)), row.Baseline,
+                        (target, parts) => DrawAnnotations(target, n, row.Section, annotations, paint, stroke, parts, row.Baseline, repeatClearTop));
                     if (n.FloatingChorus)
                     {
                         using var cue = new SKFont(words.Typeface, em * .36f);
@@ -921,7 +928,7 @@ namespace ImageColorChanger.Services.OnlineScores
                     float clearance = row.ArcClearance > 0 ? row.ArcClearance : TopSpace(row.Notes, row.Section);
                     if (compact && !legacyArcLayout)
                     {
-                        var covered = renderStyle?.IsAdaptive == true ? ArcCoveredNotes(row.Notes, arc)
+                        var covered = renderStyle?.IsAdaptive == true ? ArcCoveredNotes(row.Notes, arc, row.Section)
                             : row.Notes.Where(n => !n.Bar && n.X >= x1 && n.X <= x2).ToList();
                         if (covered.Count > 0) clearance = TopSpace(covered, row.Section, excludeChorusLabel: true, measureNoteInk: true);
                     }
@@ -1501,11 +1508,18 @@ namespace ImageColorChanger.Services.OnlineScores
             return (left, right);
         }
         private static float ArcDepthOffset(Arc arc) => arc.Depth * 17;
-        private static List<Note> ArcCoveredNotes(List<Note> notes, Arc arc)
+        private static List<Note> ArcCoveredNotes(List<Note> notes, Arc arc, Section section = null)
         {
             int start = notes.IndexOf(arc.Start), end = notes.IndexOf(arc.End);
             start = start < 0 ? 0 : start; end = end < 0 ? notes.Count - 1 : end;
-            return notes.Skip(start).Take(Math.Max(0, end - start + 1)).Where(note => !note.Bar).ToList();
+            bool Annotation(Note note) => section?.SafeAnnotationLayout == true &&
+                !note.Comment.Contains("副歌") && (note.Marks.Any(m => m is not ("zkh" or "ykh")) || AnnotationTexts(note, section).Any());
+            // A key/meter attached to the adjacent bar may extend over the arc's first/last
+            // note even though that bar is outside the musical endpoints. It affects ink
+            // clearance only, never the authored arc or its source mapping.
+            if (start > 0 && Annotation(notes[start - 1])) start--;
+            if (end + 1 < notes.Count && Annotation(notes[end + 1])) end++;
+            return notes.Skip(start).Take(Math.Max(0, end - start + 1)).Where(note => !note.Bar || Annotation(note)).ToList();
         }
         private static Layout PositionCore(Score score, SKFont words, CancellationToken ct, bool compact, TextMetrics metrics, StructuredScoreRenderSnapshot config = null, SKFont noteFont = null,SKTypeface titleFace=null, bool legacyEndingLayout = false, bool legacyLowDotLayout = false, bool legacyLyricPunctuation = false, bool legacyArcLayout = false, bool compactPageLayout = false, bool adaptive = false, int adaptiveVariant = 0)
         {
@@ -1784,6 +1798,11 @@ namespace ImageColorChanger.Services.OnlineScores
                         {
                             if (voice.Hidden) continue;
                             var notes = voice.Notes.Where(n => n.Measure >= from && n.Measure < to).ToList(); if (notes.Count == 0) continue;
+                            if (section.SafeAnnotationLayout)
+                            {
+                                float noteTop = notes.Max(n => NoteAboveInk(n, section));
+                                foreach (var note in notes) note.AnnotationNoteTop = noteTop;
+                            }
                             var segments = system.Segments.Where(t => t.Anchor.Voice == voice.Id && t.Voice.Notes.Any(n => n.Measure >= from && n.Measure < to)).ToList();
                             float above = segments.Where(t => !t.Below).Sum(t => 135 + Math.Max(0, t.Height) * 8 + TopSpace(t.Voice.Notes, section) * .3f);
                             float below = segments.Where(t => t.Below).Sum(t => 135 + Math.Max(0, t.Height) * 8);
@@ -1807,7 +1826,7 @@ namespace ImageColorChanger.Services.OnlineScores
                                     // must not be stacked below every arc's maximum nesting depth.
                                     adaptiveArcTop = rowArcs.Max(a =>
                                     {
-                                        var covered = ArcCoveredNotes(notes, a);
+                                        var covered = ArcCoveredNotes(notes, a, section);
                                         float clearance = covered.Count > 0
                                             ? TopSpace(covered, section, excludeChorusLabel: true, measureNoteInk: true) : arcClearance;
                                         return clearance + 8 + ArcDepthOffset(a) + Math.Max(22.75f,
@@ -2455,12 +2474,57 @@ namespace ImageColorChanger.Services.OnlineScores
             if (n.Comment.Length > 0 && !n.FloatingChorus) yield return (n.Comment, "zs");
         }
         private static float AnnotationWidth(Section section) => Math.Min(520, Width - section.LeftMargin - section.RightMargin);
-        private static float TopSpace(List<Note> notes, Section section, bool excludeChorusLabel = false, bool measureNoteInk = false)
+        private static float RepeatAnnotationBaseline(float noteY, float clearTop, float inkBottom)
+            => noteY - clearTop - 10 - inkBottom;
+
+        private static float AnnotationBaseDistance(float authoredDistance, float protectedTop, float inkBottom)
+            => Math.Max(authoredDistance, protectedTop + 8 + inkBottom);
+
+        private static float NoteAboveInk(Note note, Section section)
+        {
+            float scale = (section.RenderConfig?.NoteSizePx / (1920f / 1800f) ?? ProjectionBodySize) / Size *
+                section.Ratio("q", 1.1f) * (note.Accompaniment ? .8f : 1);
+            using var lease = section.NoteFace == null ? StructuredScoreRenderFontResolver.Acquire(new() { Family = "Arial", Weight = "Bold" }) : null;
+            using var font = new SKFont(section.NoteFace ?? lease.Face, Size);
+            font.MeasureText(note.Symbol, out var bounds);
+            float top = note.Invisible ? 0 : Math.Max(0, -bounds.Top) * scale + 3;
+            if (note.Bar) top = Size * scale + 3;
+            if (note.Accidental.Length > 0) top = Math.Max(top, 35 * scale + 3);
+            if (note.Marks.Any(m => m is "zkh" or "ykh")) top = Math.Max(top, 45 * scale + 3);
+            if (note.Octave > 0) top = Math.Max(top, (55 + (note.Octave - 1) * 10) * scale + 3);
+            if (note.Grace.Count > 0) top = Math.Max(top, 100);
+            if (note.Hairpin != '\0' || note.StopHairpin) top = Math.Max(top, 110);
+            return top;
+        }
+
+        private static float AnnotationDistance(Note note, Section section)
+        {
+            float authored = 72 + Math.Max(0, note.Octave) * 10 + note.Height * 8;
+            if (!section.SafeAnnotationLayout) return authored;
+            using var lease = section.AnnotationFace == null ? StructuredScoreRenderFontResolver.Acquire(null) : null;
+            using var font = new SKFont(section.AnnotationFace ?? lease.Face, 43.2f * section.Ratio("zs"));
+            float bottom = note.Marks.Any(m => m is not ("zkh" or "ykh")) ? 23.2f : 0;
+            foreach (var mark in note.Marks.Where(m => m is not ("zkh" or "ykh")))
+            {
+                font.MeasureText(mark switch { "hx" => "’", "cy" or "cy+" => "tr" + (mark.EndsWith('+') ? "+" : ""),
+                    "ds" => "D.S.", "dc" => "D.C.", "fine" => "Fine", _ => mark }, out var ink);
+                bottom = Math.Max(bottom, ink.Bottom + 6);
+            }
+            foreach (var annotation in AnnotationTexts(note, section))
+            {
+                font.Size = 43.2f * section.Ratio(annotation.Tag);
+                foreach (string text in WrapAnnotation(annotation.Text, font, AnnotationWidth(section), annotation.Tag == "hx"))
+                { font.MeasureText(text, out var ink); bottom = Math.Max(bottom, ink.Bottom); }
+            }
+            return AnnotationBaseDistance(authored, Math.Max(note.AnnotationNoteTop, NoteAboveInk(note, section)), bottom);
+        }
+
+        private static float TopSpace(List<Note> notes, Section section, bool excludeChorusLabel = false, bool measureNoteInk = false, bool includeRepeatLabels = true)
         {
             using var lease=section.AnnotationFace==null ? StructuredScoreRenderFontResolver.Acquire(null) : null;
             var face=section.AnnotationFace ?? lease.Face;
             using var font = new SKFont(face, 43.2f);
-            return notes.Max(n =>
+            float result = notes.Max(n =>
             {
                 float factor=section.RenderConfig?.NoteSizePx/63.36f ?? 1;
                 float height = 72*factor + Math.Max(0, n.Octave) * 10 + n.Height * 8 + n.Marks.Count(m => m is not ("zkh" or "ykh")) * 40;
@@ -2492,8 +2556,20 @@ namespace ImageColorChanger.Services.OnlineScores
                         height = Math.Max(height, n.ChorusLabelClearance);
                     }
                     font.Size = 43.2f * section.Ratio(annotation.Tag); height += WrapAnnotation(annotation.Text, font, AnnotationWidth(section), annotation.Tag == "hx").Count * Math.Max(39, font.Size * 1.2f); }
+                if (section.SafeAnnotationLayout && (n.Marks.Any(m => m is not ("zkh" or "ykh")) ||
+                    AnnotationTexts(n, section).Any(a => !excludeChorusLabel || a.Text != n.Comment || !n.Comment.Contains("副歌"))))
+                    height += AnnotationDistance(n, section) - (72 + Math.Max(0, n.Octave) * 10 + n.Height * 8);
                 return height;
             });
+            if (includeRepeatLabels && section.SafeRepeatLabels && notes.Any(n => n.Repeat.Length > 0))
+            {
+                // A repeat text sits above every decoration in the displayed row, not merely
+                // above its own bar. Measuring and recording consume this same safe band.
+                font.Size = 43.2f * section.Ratio("zs");
+                result += 10 + notes.Where(n => n.Repeat.Length > 0).Max(n =>
+                { font.MeasureText(n.Repeat, out var ink); return ink.Height; });
+            }
+            return result;
         }
         private static void DrawNote(SKCanvas c, Note n, SKFont font, SKFont text, SKPaint ink, SKPaint line, bool compactLayout = false, int rowBeamDepth = -1, List<ScoreCanvasRecording> parts = null, bool legacyLowDotLayout = false)
         {
@@ -2563,9 +2639,9 @@ namespace ImageColorChanger.Services.OnlineScores
             else if (value.Contains('♮')) { c.DrawLine(x - 5, y - 23, x - 5, y + 6, line); c.DrawLine(x + 5, y - 9, x + 5, y + 22, line); c.DrawLine(x - 5, y - 7, x + 5, y - 11, line); c.DrawLine(x - 5, y + 8, x + 5, y + 4, line); }
             else { c.DrawLine(x - 6, y - 23, x - 8, y + 15, line); c.DrawLine(x + 6, y - 25, x + 4, y + 13, line); c.DrawLine(x - 13, y - 8, x + 13, y - 13, line); c.DrawLine(x - 13, y + 7, x + 13, y + 2, line); }
         }
-        private static void DrawAnnotations(SKCanvas c, Note n, Section section, SKFont font, SKPaint ink, SKPaint line, List<ScoreCanvasRecording> parts = null, float anchor = 0)
+        private static void DrawAnnotations(SKCanvas c, Note n, Section section, SKFont font, SKPaint ink, SKPaint line, List<ScoreCanvasRecording> parts = null, float anchor = 0, float repeatClearTop = 0)
         {
-            float y = n.Y - 72 - Math.Max(0, n.Octave) * 10 - n.Height * 8;
+            float y = n.Y - AnnotationDistance(n, section);
             foreach (var mark in n.Marks)
             {
                 if (mark is "zkh" or "ykh") continue;
@@ -2581,7 +2657,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 { using var wave = new SKPath(); wave.MoveTo(n.X - 24, y); for (int i = 0; i < 4; i++) wave.LineTo(n.X - 16 + i * 12, y + (i % 2 == 0 ? -8 : 8)); target.DrawPath(wave, line); if (mark.StartsWith("x") || mark.EndsWith('+')) target.DrawLine(n.X, y - 17, n.X, y + 17, line); }
                 else if (mark == "ty") { target.DrawCircle(n.X, y, 14, line); target.DrawLine(n.X - 22, y, n.X + 22, y, line); target.DrawLine(n.X, y - 22, n.X, y + 22, line); }
                 else if (mark == "hs") { using var s = new SKPath(); s.MoveTo(n.X + 11, y - 14); s.CubicTo(n.X - 17, y - 24, n.X - 18, y - 2, n.X, y); s.CubicTo(n.X + 18, y + 2, n.X + 17, y + 24, n.X - 11, y + 14); target.DrawPath(s, line); target.DrawLine(n.X - 18, y + 19, n.X + 18, y - 19, line); target.DrawCircle(n.X - 17, y - 8, 2.5f, ink); target.DrawCircle(n.X + 17, y + 8, 2.5f, ink); }
-                else Text(c, mark switch { "hx" => "’", "cy" or "cy+" => "tr" + (mark.EndsWith('+') ? "+" : ""), "ds" => "D.S.", "dc" => "D.C.", "fine" => "Fine", "zkh" => "(", "ykh" => ")", _ => mark }, n.X, y + 6, font, ink, 0);
+                else Text(section.SafeAnnotationLayout ? target : c, mark switch { "hx" => "’", "cy" or "cy+" => "tr" + (mark.EndsWith('+') ? "+" : ""), "ds" => "D.S.", "dc" => "D.C.", "fine" => "Fine", "zkh" => "(", "ykh" => ")", _ => mark }, n.X, y + 6, font, ink, 0);
                 }, inheritTransform: true);
                 y -= 40;
             }
@@ -2605,7 +2681,17 @@ namespace ImageColorChanger.Services.OnlineScores
                 }
                 y -= lines.Count * step;
             }
-            if (n.Repeat.Length > 0) CanvasText(c, parts, n.Repeat, n.X, n.Y + 68, font, ink, 0, anchor, "annotation");
+            if (n.Repeat.Length > 0)
+            {
+                float repeatY = n.Y + 68;
+                if (section.SafeRepeatLabels)
+                {
+                    font.MeasureText(n.Repeat, out var repeatInk);
+                    float clearTop = Math.Max(repeatClearTop, TopSpace(new List<Note> { n }, section, includeRepeatLabels: false));
+                    repeatY = RepeatAnnotationBaseline(n.Y, clearTop, repeatInk.Bottom);
+                }
+                CanvasText(c, parts, n.Repeat, n.X, repeatY, font, ink, 0, anchor, "annotation");
+            }
             if (n.Grace.Count > 0)
             {
                 using var small = new SKFont(font.Typeface, 25); float x = n.GraceAfter ? n.X + 32 : n.X - n.Grace.Count * 32;
