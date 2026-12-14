@@ -392,21 +392,29 @@ namespace ImageColorChanger.UI.Controls
             }
         }
 
+        private static System.Windows.Media.Brush GetReadableSwatchBrush(System.Windows.Media.Brush chipBrush)
+        {
+            var solid = chipBrush as SolidColorBrush;
+            var gradient = chipBrush as GradientBrush;
+            var color = solid != null ? solid.Color
+                : gradient != null && gradient.GradientStops.Count > 0
+                    ? gradient.GradientStops[0].Color : System.Windows.Media.Colors.Black;
+            var surface = System.Windows.Application.Current == null ? null
+                : System.Windows.Application.Current.TryFindResource("BrushControlPanelCardBackground") as SolidColorBrush;
+            var background = surface != null ? surface.Color : System.Windows.Media.Colors.White;
+            double alpha = color.A / 255d;
+            Func<double, double> linearize = value => value <= 0.04045
+                ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
+            double luminance = 0.2126 * linearize((color.R * alpha + background.R * (1 - alpha)) / 255d)
+                + 0.7152 * linearize((color.G * alpha + background.G * (1 - alpha)) / 255d)
+                + 0.0722 * linearize((color.B * alpha + background.B * (1 - alpha)) / 255d);
+            return luminance > 0.179128784747792
+                ? System.Windows.Media.Brushes.Black : System.Windows.Media.Brushes.White;
+        }
+
         private static UIElement BuildCheckmarkVisual(System.Windows.Media.Brush chipBrush)
         {
-            WpfColor color = WpfColor.FromRgb(0, 0, 0);
-            if (chipBrush is SolidColorBrush solid)
-            {
-                color = solid.Color;
-            }
-            else if (chipBrush is GradientBrush gradient && gradient.GradientStops?.Count > 0)
-            {
-                color = gradient.GradientStops[0].Color;
-            }
-            double luminance = (0.299 * color.R) + (0.587 * color.G) + (0.114 * color.B);
-            var markBrush = luminance > 160
-                ? new SolidColorBrush(WpfColor.FromRgb(20, 20, 20))
-                : new SolidColorBrush(WpfColor.FromRgb(255, 255, 255));
+            var markBrush = GetReadableSwatchBrush(chipBrush);
 
             return new Viewbox
             {

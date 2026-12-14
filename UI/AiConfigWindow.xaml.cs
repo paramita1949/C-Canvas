@@ -125,8 +125,8 @@ namespace ImageColorChanger.UI
             LoadProviderCredentials(provider);
             TriggerTencentCustomizationSyncIfNeeded(provider);
             PopulateDoubaoHotwordOptions(_draftDoubaoBoostingTableId, _draftDoubaoBoostingTableName);
-            DoubaoHotwordAkTextBox.Text = _draftDoubaoHotwordOpenApiAk;
-            DoubaoHotwordSkTextBox.Text = _draftDoubaoHotwordOpenApiSk;
+            DoubaoHotwordAkTextBox.Password = _draftDoubaoHotwordOpenApiAk;
+            DoubaoHotwordSkTextBox.Password = _draftDoubaoHotwordOpenApiSk;
             TriggerDoubaoHotwordSyncIfNeeded(provider);
             CaptureCurrentModeDraftFromUi();
             InitializeVerseSourceComboBox();
@@ -296,9 +296,9 @@ namespace ImageColorChanger.UI
             string baseUrl = (BaseUrlTextBox.Text ?? string.Empty).Trim();
             string model = GetSelectedModelId();
             string dialect = GetSelectedDialectValue();
-            string v1 = (Credential1TextBox.Text ?? string.Empty).Trim();
-            string v2 = (Credential2TextBox.Text ?? string.Empty).Trim();
-            string v3 = (Credential3TextBox.Text ?? string.Empty).Trim();
+            string v1 = (Credential1TextBox.Password ?? string.Empty).Trim();
+            string v2 = (Credential2TextBox.Password ?? string.Empty).Trim();
+            string v3 = (Credential3TextBox.Password ?? string.Empty).Trim();
 
             if (string.IsNullOrWhiteSpace(baseUrl))
             {
@@ -377,8 +377,8 @@ namespace ImageColorChanger.UI
                     }
                     _configManager.LiveCaptionDoubaoBoostingTableId = _draftDoubaoBoostingTableId;
                     _configManager.LiveCaptionDoubaoBoostingTableName = _draftDoubaoBoostingTableName;
-                    _configManager.LiveCaptionDoubaoHotwordOpenApiAk = (DoubaoHotwordAkTextBox.Text ?? string.Empty).Trim();
-                    _configManager.LiveCaptionDoubaoHotwordOpenApiSk = (DoubaoHotwordSkTextBox.Text ?? string.Empty).Trim();
+                    _configManager.LiveCaptionDoubaoHotwordOpenApiAk = (DoubaoHotwordAkTextBox.Password ?? string.Empty).Trim();
+                    _configManager.LiveCaptionDoubaoHotwordOpenApiSk = (DoubaoHotwordSkTextBox.Password ?? string.Empty).Trim();
                     break;
                 case "siliconflow":
                     if (string.IsNullOrWhiteSpace(v1))
@@ -1007,9 +1007,9 @@ namespace ImageColorChanger.UI
                 return;
             }
 
-            string appId = (Credential1TextBox.Text ?? string.Empty).Trim();
-            string accessKey = (DoubaoHotwordAkTextBox.Text ?? string.Empty).Trim();
-            string secretKey = (DoubaoHotwordSkTextBox.Text ?? string.Empty).Trim();
+            string appId = (Credential1TextBox.Password ?? string.Empty).Trim();
+            string accessKey = (DoubaoHotwordAkTextBox.Password ?? string.Empty).Trim();
+            string secretKey = (DoubaoHotwordSkTextBox.Password ?? string.Empty).Trim();
 
             if (string.IsNullOrWhiteSpace(appId))
             {
@@ -1909,42 +1909,42 @@ namespace ImageColorChanger.UI
             switch (provider)
             {
                 case "tencent":
-                    Credential1TextBox.Text = _configManager.LiveCaptionTencentAppId;
-                    Credential2TextBox.Text = _configManager.LiveCaptionTencentSecretId;
-                    Credential3TextBox.Text = _configManager.LiveCaptionTencentSecretKey;
+                    Credential1TextBox.Password = _configManager.LiveCaptionTencentAppId;
+                    Credential2TextBox.Password = _configManager.LiveCaptionTencentSecretId;
+                    Credential3TextBox.Password = _configManager.LiveCaptionTencentSecretKey;
                     break;
                 case "aliyun":
-                    Credential1TextBox.Text = _configManager.LiveCaptionAliAppKey;
-                    Credential2TextBox.Text = _configManager.LiveCaptionAliAccessKeyId;
-                    Credential3TextBox.Text = _configManager.LiveCaptionAliAccessKeySecret;
+                    Credential1TextBox.Password = _configManager.LiveCaptionAliAppKey;
+                    Credential2TextBox.Password = _configManager.LiveCaptionAliAccessKeyId;
+                    Credential3TextBox.Password = _configManager.LiveCaptionAliAccessKeySecret;
                     break;
                 case "doubao":
-                    Credential1TextBox.Text = _configManager.LiveCaptionDoubaoAppKey;
-                    Credential2TextBox.Text = _configManager.LiveCaptionDoubaoAccessKey;
-                    Credential3TextBox.Text = _configManager.LiveCaptionDoubaoResourceId;
-                    DoubaoHotwordAkTextBox.Text = _configManager.LiveCaptionDoubaoHotwordOpenApiAk;
-                    DoubaoHotwordSkTextBox.Text = _configManager.LiveCaptionDoubaoHotwordOpenApiSk;
+                    Credential1TextBox.Password = _configManager.LiveCaptionDoubaoAppKey;
+                    Credential2TextBox.Password = _configManager.LiveCaptionDoubaoAccessKey;
+                    Credential3TextBox.Password = _configManager.LiveCaptionDoubaoResourceId;
+                    DoubaoHotwordAkTextBox.Password = _configManager.LiveCaptionDoubaoHotwordOpenApiAk;
+                    DoubaoHotwordSkTextBox.Password = _configManager.LiveCaptionDoubaoHotwordOpenApiSk;
                     break;
                 case "xfyun":
-                    Credential1TextBox.Text = _configManager.LiveCaptionXfyunAppId;
-                    Credential2TextBox.Text = _configManager.LiveCaptionXfyunApiKey;
-                    Credential3TextBox.Text = _configManager.LiveCaptionXfyunApiSecret;
-                    DoubaoHotwordAkTextBox.Text = string.Empty;
-                    DoubaoHotwordSkTextBox.Text = string.Empty;
+                    Credential1TextBox.Password = _configManager.LiveCaptionXfyunAppId;
+                    Credential2TextBox.Password = _configManager.LiveCaptionXfyunApiKey;
+                    Credential3TextBox.Password = _configManager.LiveCaptionXfyunApiSecret;
+                    DoubaoHotwordAkTextBox.Password = string.Empty;
+                    DoubaoHotwordSkTextBox.Password = string.Empty;
                     break;
                 case "siliconflow":
-                    Credential1TextBox.Text = _configManager.LiveCaptionSiliconFlowApiKey;
-                    Credential2TextBox.Text = string.Empty;
-                    Credential3TextBox.Text = string.Empty;
-                    DoubaoHotwordAkTextBox.Text = string.Empty;
-                    DoubaoHotwordSkTextBox.Text = string.Empty;
+                    Credential1TextBox.Password = _configManager.LiveCaptionSiliconFlowApiKey;
+                    Credential2TextBox.Password = string.Empty;
+                    Credential3TextBox.Password = string.Empty;
+                    DoubaoHotwordAkTextBox.Password = string.Empty;
+                    DoubaoHotwordSkTextBox.Password = string.Empty;
                     break;
                 default:
-                    Credential1TextBox.Text = _configManager.LiveCaptionBaiduAppId;
-                    Credential2TextBox.Text = _configManager.LiveCaptionBaiduApiKey;
-                    Credential3TextBox.Text = _configManager.LiveCaptionBaiduSecretKey;
-                    DoubaoHotwordAkTextBox.Text = string.Empty;
-                    DoubaoHotwordSkTextBox.Text = string.Empty;
+                    Credential1TextBox.Password = _configManager.LiveCaptionBaiduAppId;
+                    Credential2TextBox.Password = _configManager.LiveCaptionBaiduApiKey;
+                    Credential3TextBox.Password = _configManager.LiveCaptionBaiduSecretKey;
+                    DoubaoHotwordAkTextBox.Password = string.Empty;
+                    DoubaoHotwordSkTextBox.Password = string.Empty;
                     break;
             }
 

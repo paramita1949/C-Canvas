@@ -181,7 +181,9 @@
         </Border>
         
         <!-- 主内容区域 -->
-        <StackPanel x:Name="MainContentPanel" Margin="15,40,15,0">
+        <ScrollViewer Margin="0,30,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      CanContentScroll="False" Focusable="False">
+        <StackPanel x:Name="MainContentPanel" Margin="15,10,15,8">
             
             <!-- 译本 -->
             <Grid Margin="0,0,0,8">
@@ -470,6 +472,7 @@
                       Unchecked="SaveHistory_Changed"/>
 
         </StackPanel>
+        </ScrollViewer>
     </Grid>
 </Window>
 

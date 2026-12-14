@@ -400,6 +400,40 @@ namespace ImageColorChanger.UI.Controls
             UpdateSvSelectorVisual();
         }
 
+        private static void SetColorInputFeedback(System.Windows.Controls.TextBox input, string error)
+        {
+            if (input == null)
+            {
+                return;
+            }
+
+            if (error == null) input.ClearValue(System.Windows.Controls.Control.BorderBrushProperty);
+            else input.SetResourceReference(System.Windows.Controls.Control.BorderBrushProperty, "BrushBrandDanger");
+            var border = input.Template == null ? null
+                : input.Template.FindName("InputBorder", input) as System.Windows.Controls.Border;
+            if (border != null)
+            {
+                if (error == null)
+                {
+                    border.ClearValue(System.Windows.Controls.Border.BorderBrushProperty);
+                }
+                else
+                {
+                    border.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, "BrushBrandDanger");
+                }
+            }
+            if (error == null)
+            {
+                input.ClearValue(FrameworkElement.ToolTipProperty);
+            }
+            else
+            {
+                input.ToolTip = error;
+            }
+            System.Windows.Automation.AutomationProperties.SetHelpText(input,
+                error ?? (input.Name == "TxtHex" ? "十六进制颜色值" : "整数 0–255"));
+        }
+
         private void TxtHex_TextChanged(object sender, TextChangedEventArgs e)
         {
             if (_isUpdatingInputs)
@@ -409,6 +443,7 @@ namespace ImageColorChanger.UI.Controls
 
             if (_fillMode == FillMode.Gradient && SharedColorModule.TryParseGradientSpec(TxtHex.Text, out var gradientSpec))
             {
+                SetColorInputFeedback(TxtHex, null);
                 _gradientStartColor = ToRgbHex(ParseColor(gradientSpec.StartColor));
                 _gradientEndColor = ToRgbHex(ParseColor(gradientSpec.EndColor));
                 _gradientDirection = gradientSpec.Direction;
@@ -423,8 +458,10 @@ namespace ImageColorChanger.UI.Controls
             var normalized = NormalizeColorHex(TxtHex.Text);
             if (normalized == null)
             {
+                SetColorInputFeedback(TxtHex, "请输入有效颜色值，如 #RRGGBB 或 #AARRGGBB");
                 return;
             }
+            SetColorInputFeedback(TxtHex, null);
 
             if (_fillMode == FillMode.Gradient)
             {
@@ -447,9 +484,13 @@ namespace ImageColorChanger.UI.Controls
                 return;
             }
 
-            if (!byte.TryParse(TxtR.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var r) ||
-                !byte.TryParse(TxtG.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var g) ||
-                !byte.TryParse(TxtB.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var b))
+            bool validR = byte.TryParse(TxtR.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var r);
+            bool validG = byte.TryParse(TxtG.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var g);
+            bool validB = byte.TryParse(TxtB.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var b);
+            SetColorInputFeedback(TxtR, validR ? null : "请输入 0–255 的整数");
+            SetColorInputFeedback(TxtG, validG ? null : "请输入 0–255 的整数");
+            SetColorInputFeedback(TxtB, validB ? null : "请输入 0–255 的整数");
+            if (!validR || !validG || !validB)
             {
                 return;
             }
@@ -647,21 +688,29 @@ namespace ImageColorChanger.UI.Controls
             }
         }
 
+        private static System.Windows.Media.Brush GetReadableSwatchBrush(System.Windows.Media.Brush chipBrush)
+        {
+            var solid = chipBrush as SolidColorBrush;
+            var gradient = chipBrush as GradientBrush;
+            var color = solid != null ? solid.Color
+                : gradient != null && gradient.GradientStops.Count > 0
+                    ? gradient.GradientStops[0].Color : System.Windows.Media.Colors.Black;
+            var surface = System.Windows.Application.Current == null ? null
+                : System.Windows.Application.Current.TryFindResource("BrushControlPanelCardBackground") as SolidColorBrush;
+            var background = surface != null ? surface.Color : System.Windows.Media.Colors.White;
+            double alpha = color.A / 255d;
+            Func<double, double> linearize = value => value <= 0.04045
+                ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
+            double luminance = 0.2126 * linearize((color.R * alpha + background.R * (1 - alpha)) / 255d)
+                + 0.7152 * linearize((color.G * alpha + background.G * (1 - alpha)) / 255d)
+                + 0.0722 * linearize((color.B * alpha + background.B * (1 - alpha)) / 255d);
+            return luminance > 0.179128784747792
+                ? System.Windows.Media.Brushes.Black : System.Windows.Media.Brushes.White;
+        }
+
         private UIElement BuildCheckmarkVisual(System.Windows.Media.Brush chipBrush)
         {
-            WpfColor color = WpfColor.FromRgb(0, 0, 0);
-            if (chipBrush is SolidColorBrush solid)
-            {
-                color = solid.Color;
-            }
-            else if (chipBrush is GradientBrush gradient && gradient.GradientStops?.Count > 0)
-            {
-                color = gradient.GradientStops[0].Color;
-            }
-            double luminance = (0.299 * color.R) + (0.587 * color.G) + (0.114 * color.B);
-            var markBrush = luminance > 160
-                ? new SolidColorBrush(WpfColor.FromRgb(20, 20, 20))
-                : new SolidColorBrush(WpfColor.FromRgb(255, 255, 255));
+            var markBrush = GetReadableSwatchBrush(chipBrush);
 
             return new Viewbox
             {

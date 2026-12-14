@@ -969,7 +969,7 @@ namespace ImageColorChanger.UI
                 return;
             }
 
-            bool showHistory = string.Equals(button.Content?.ToString(), "历史", StringComparison.Ordinal);
+            bool showHistory = ReferenceEquals(button, HistoryViewButton);
             SetActiveView(showHistory, requestRefresh: true);
         }
 
@@ -1783,7 +1783,8 @@ namespace ImageColorChanger.UI
                 return;
             }
 
-            string level = (button.Content?.ToString() ?? string.Empty).Trim();
+            string level = ReferenceEquals(button, ThresholdLowButton) ? "低"
+                : ReferenceEquals(button, ThresholdHighButton) ? "高" : "中";
             double value = level switch
             {
                 "低" => 0.55,
@@ -1803,7 +1804,7 @@ namespace ImageColorChanger.UI
                 return;
             }
 
-            string mode = string.Equals(button.Content?.ToString(), "详细", StringComparison.Ordinal)
+            string mode = ReferenceEquals(button, DetailedModeButton)
                 ? "detailed"
                 : "concise";
             SetOutputMode(mode);

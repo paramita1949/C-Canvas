@@ -22,6 +22,9 @@ namespace ImageColorChanger.UI
         private readonly ObservableCollection<AiProfileSummary> _profiles = new ObservableCollection<AiProfileSummary>();
         private bool _isRefreshing;
         private bool _isDraft;
+        private bool _modelRequestPending;
+        private bool _closed;
+        private readonly CancellationTokenSource _windowLifetime = new CancellationTokenSource();
 
         public event Action AiCaptionRequested;
         public event Action AsrEngineSettingsRequested;
@@ -36,6 +39,7 @@ namespace ImageColorChanger.UI
             ProviderComboBox.ItemsSource = providerView;
             ProfileListBox.ItemsSource = _profiles;
             RefreshFromConfig();
+            Closed += (_, _) => { _closed = true; _windowLifetime.Cancel(); };
         }
 
         public void RefreshFromConfig()
@@ -236,11 +240,15 @@ namespace ImageColorChanger.UI
 
         private async void GetModelsButton_Click(object sender, RoutedEventArgs e)
         {
+            if (_closed || _modelRequestPending) return;
+            _modelRequestPending = true;
             GetModelsButton.IsEnabled = false;
+            TestConnectionButton.IsEnabled = false;
             DeepSeekConfigStatusText.Text = "正在从接口获取模型…";
             try
             {
-                var models = await _modelCatalogClient.GetModelOptionsAsync(BaseUrlTextBox.Text, ApiKeyBox.Password, CancellationToken.None);
+                var models = await _modelCatalogClient.GetModelOptionsAsync(BaseUrlTextBox.Text, ApiKeyBox.Password, _windowLifetime.Token);
+                if (_closed) return;
                 string current = GetSelectedModel();
                 AiModelComboBox.Items.Clear();
                 foreach (AiModelOption model in models)
@@ -250,32 +258,40 @@ namespace ImageColorChanger.UI
                 SelectModel(current);
                 DeepSeekConfigStatusText.Text = $"模型获取成功：{models.Count} 个";
             }
+            catch (OperationCanceledException) when (_closed) { }
             catch (Exception ex)
             {
-                DeepSeekConfigStatusText.Text = $"模型获取失败：{ex.Message}";
+                if (!_closed) DeepSeekConfigStatusText.Text = $"模型获取失败：{ex.Message}";
             }
             finally
             {
-                GetModelsButton.IsEnabled = true;
+                _modelRequestPending = false;
+                if (!_closed) { GetModelsButton.IsEnabled = true; TestConnectionButton.IsEnabled = true; }
             }
         }
 
         private async void TestConnectionButton_Click(object sender, RoutedEventArgs e)
         {
+            if (_closed || _modelRequestPending) return;
+            _modelRequestPending = true;
             GetModelsButton.IsEnabled = false;
+            TestConnectionButton.IsEnabled = false;
             DeepSeekConfigStatusText.Text = "正在测试连接…";
             try
             {
-                var models = await _modelCatalogClient.GetModelOptionsAsync(BaseUrlTextBox.Text, ApiKeyBox.Password, CancellationToken.None);
+                var models = await _modelCatalogClient.GetModelOptionsAsync(BaseUrlTextBox.Text, ApiKeyBox.Password, _windowLifetime.Token);
+                if (_closed) return;
                 DeepSeekConfigStatusText.Text = $"连接成功：模型接口可用 · {models.Count} 个模型";
             }
+            catch (OperationCanceledException) when (_closed) { }
             catch (Exception ex)
             {
-                DeepSeekConfigStatusText.Text = $"连接失败：{ex.Message}";
+                if (!_closed) DeepSeekConfigStatusText.Text = $"连接失败：{ex.Message}";
             }
             finally
             {
-                GetModelsButton.IsEnabled = true;
+                _modelRequestPending = false;
+                if (!_closed) { GetModelsButton.IsEnabled = true; TestConnectionButton.IsEnabled = true; }
             }
         }
 

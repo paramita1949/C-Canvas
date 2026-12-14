@@ -94,7 +94,17 @@ namespace ImageColorChanger.UI
                     const double bottomSafetyPadding = 4d;
                     double targetHeight = Math.Ceiling(anchorBottom + bottomSafetyPadding);
 
-                    Height = Math.Max(280d, Math.Min(520d, targetHeight));
+                    // 设置窗口可能从屏幕下半部打开；在当前显示器内完整展示，长内容可滚动。
+                    var handle = new WindowInteropHelper(this).Handle;
+                    var area = System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
+                    var fromDevice = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice
+                        ?? System.Windows.Media.Matrix.Identity;
+                    var topLeft = fromDevice.Transform(new System.Windows.Point(area.Left, area.Top));
+                    var bottomRight = fromDevice.Transform(new System.Windows.Point(area.Right, area.Bottom));
+                    double availableHeight = Math.Max(1d, bottomRight.Y - topLeft.Y - 16d);
+                    Height = Math.Min(availableHeight, Math.Max(280d, Math.Min(520d, targetHeight)));
+                    Left = Math.Max(topLeft.X + 8d, Math.Min(Left, bottomRight.X - Width - 8d));
+                    Top = Math.Max(topLeft.Y + 8d, Math.Min(Top, bottomRight.Y - Height - 8d));
 
 #if DEBUG
                     Debug.WriteLine($"[BibleSettingsWindow] AutoHeight anchor={bottomAnchor.Name}, anchorBottom={anchorBottom:F1}, targetHeight={targetHeight:F1}, applied={Height:F1}");

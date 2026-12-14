@@ -433,12 +433,23 @@
                                                         BorderBrush="{TemplateBinding BorderBrush}"
                                                         BorderThickness="{TemplateBinding BorderThickness}"
                                                         CornerRadius="6"/>
-                                                <Grid Margin="8,0,8,0">
+                                                <ToggleButton Focusable="False" ClickMode="Press"
+                                                              IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                                                    <ToggleButton.Template>
+                                                        <ControlTemplate TargetType="ToggleButton">
+                                                            <Border Background="Transparent"/>
+                                                        </ControlTemplate>
+                                                    </ToggleButton.Template>
+                                                </ToggleButton>
+                                                <Grid Margin="8,0,8,0" IsHitTestVisible="False">
                                                     <Grid.ColumnDefinitions>
                                                         <ColumnDefinition Width="*"/>
                                                         <ColumnDefinition Width="16"/>
                                                     </Grid.ColumnDefinitions>
-                                                    <ContentPresenter Grid.Column="0"
+                                                    <ContentPresenter x:Name="SelectionContent" Grid.Column="0"
+                                                                      Content="{TemplateBinding SelectionBoxItem}"
+                                                                      ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                                                      ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
                                                                       VerticalAlignment="Center"
                                                                       RecognizesAccessKey="True"/>
                                                     <Path Grid.Column="1"
@@ -451,7 +462,12 @@
                                                           HorizontalAlignment="Center"
                                                           VerticalAlignment="Center"/>
                                                 </Grid>
-                                                <Popup x:Name="Popup"
+                                                <TextBox x:Name="PART_EditableTextBox" Style="{x:Null}" Visibility="Collapsed"
+                                                         Background="Transparent" BorderThickness="0" Padding="0" Margin="8,0,24,0"
+                                                         Foreground="{TemplateBinding Foreground}" FontFamily="{TemplateBinding FontFamily}"
+                                                         FontSize="{TemplateBinding FontSize}" VerticalContentAlignment="Center"
+                                                         IsReadOnly="{TemplateBinding IsReadOnly}"/>
+                                                <Popup x:Name="PART_Popup"
                                                        Placement="Bottom"
                                                        IsOpen="{TemplateBinding IsDropDownOpen}"
                                                        AllowsTransparency="True"
@@ -462,12 +478,18 @@
                                                             BorderThickness="1"
                                                             CornerRadius="6"
                                                             MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
-                                                        <ScrollViewer>
-                                                            <StackPanel IsItemsHost="True"/>
+                                                        <ScrollViewer MaxHeight="{TemplateBinding MaxDropDownHeight}" CanContentScroll="True">
+                                                            <ItemsPresenter/>
                                                         </ScrollViewer>
                                                     </Border>
                                                 </Popup>
                                             </Grid>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsEditable" Value="True">
+                                                    <Setter TargetName="SelectionContent" Property="Visibility" Value="Collapsed"/>
+                                                    <Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
                                         </ControlTemplate>
                                     </Setter.Value>
                                 </Setter>
