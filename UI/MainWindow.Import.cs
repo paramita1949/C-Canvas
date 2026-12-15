@@ -68,6 +68,38 @@ namespace ImageColorChanger.UI
             StartImportMenuAutoCloseTimer();
         }
 
+        private MenuItem BuildAiMenuItem()
+        {
+            var aiItem = new MenuItem { Header = "AI" };
+            var aiPanelItem = new MenuItem { Header = "AI面板    F5" };
+            aiPanelItem.Click += (s, args) => OpenAiSubtitlePanel();
+            aiItem.Items.Add(aiPanelItem);
+
+            var panelConfigItem = new MenuItem { Header = "面板配置" };
+            panelConfigItem.Click += (s, args) => OpenAiPlatformWindow(focusDeepSeekConfig: true);
+            aiItem.Items.Add(panelConfigItem);
+
+            var aiCaptionItem = new MenuItem { Header = "AI字幕    F4" };
+            aiCaptionItem.Click += (s, args) => OpenAiRealtimeSubtitle();
+            aiItem.Items.Add(aiCaptionItem);
+
+            var subtitleConfigItem = new MenuItem { Header = "字幕配置" };
+            subtitleConfigItem.Click += (s, args) => OpenAiConfigFile();
+            aiItem.Items.Add(subtitleConfigItem);
+
+            void RefreshAiItems()
+            {
+                // Keep the original AI feature gate; MCP is an independent sibling in the file menu.
+                ApplyAiPlatformMenuState(aiItem);
+                ApplyPremiumMenuItemState(aiPanelItem, Services.Licensing.PremiumFeature.AiPanel);
+                ApplyPremiumMenuItemState(panelConfigItem, Services.Licensing.PremiumFeature.AiPanel);
+                ApplyPremiumMenuItemState(aiCaptionItem, Services.Licensing.PremiumFeature.LiveCaption);
+            }
+            aiItem.SubmenuOpened += (_, _) => RefreshAiItems();
+            RefreshAiItems();
+            return aiItem;
+        }
+
         private void BtnImport_Click(object sender, RoutedEventArgs e)
         {
             // 创建导入菜单
@@ -140,42 +172,10 @@ namespace ImageColorChanger.UI
             contextMenu.Items.Add(BuildThemeMenuItem());
             contextMenu.Items.Add(new Separator());
             contextMenu.Items.Add(BuildNdiSubMenu());
-            contextMenu.Items.Add(BuildCanvasMcpMenuItem());
 
             contextMenu.Items.Add(new Separator());
-
-            // AI平台
-            var aiItem = new MenuItem { Header = "AI平台" };
-
-            var aiPanelItem = new MenuItem { Header = "AI面板    F5" };
-            aiPanelItem.Click += (s, args) => OpenAiSubtitlePanel();
-            aiItem.Items.Add(aiPanelItem);
-
-            var panelConfigItem = new MenuItem { Header = "面板配置" };
-            panelConfigItem.Click += (s, args) => OpenAiPlatformWindow(focusDeepSeekConfig: true);
-            aiItem.Items.Add(panelConfigItem);
-
-            var aiCaptionItem = new MenuItem { Header = "AI字幕    F4" };
-            aiCaptionItem.Click += (s, args) => OpenAiRealtimeSubtitle();
-            aiItem.Items.Add(aiCaptionItem);
-
-            var subtitleConfigItem = new MenuItem { Header = "字幕配置" };
-            subtitleConfigItem.Click += (s, args) => OpenAiConfigFile();
-            aiItem.Items.Add(subtitleConfigItem);
-
-            aiItem.SubmenuOpened += (_, _) =>
-            {
-                ApplyAiPlatformMenuState(aiItem);
-                ApplyPremiumMenuItemState(aiPanelItem, Services.Licensing.PremiumFeature.AiPanel);
-                ApplyPremiumMenuItemState(panelConfigItem, Services.Licensing.PremiumFeature.AiPanel);
-                ApplyPremiumMenuItemState(aiCaptionItem, Services.Licensing.PremiumFeature.LiveCaption);
-            };
-            ApplyAiPlatformMenuState(aiItem);
-            ApplyPremiumMenuItemState(aiPanelItem, Services.Licensing.PremiumFeature.AiPanel);
-            ApplyPremiumMenuItemState(panelConfigItem, Services.Licensing.PremiumFeature.AiPanel);
-            ApplyPremiumMenuItemState(aiCaptionItem, Services.Licensing.PremiumFeature.LiveCaption);
-
-            contextMenu.Items.Add(aiItem);
+            contextMenu.Items.Add(BuildAiMenuItem());
+            contextMenu.Items.Add(BuildCanvasMcpMenuItem());
 
             contextMenu.Items.Add(new Separator());
 

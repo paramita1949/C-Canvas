@@ -44,9 +44,10 @@ namespace ImageColorChanger.UI
             new Dictionary<string, Func<CanvasMcpToolCall, CancellationToken, Task<CanvasMcpToolResponse>>>
             {
                 ["get_score_folders"] = (call, ct) => Task.FromResult(CanvasMcpToolResponse.Success(call.Tool, "已读取本地创作目录", GetCanvasMcpScoreFolders())),
+                ["list_structured_scores"] = (call, ct) => ListCanvasMcpScoresAsync(call.Tool, call.Arguments, ct),
                 ["preview_structured_score"] = (call, ct) => PreviewCanvasMcpNewScoreAsync(call.Tool, call.Arguments, ct),
                 ["create_structured_score"] = (call, ct) => CreateCanvasMcpNewScoreAsync(call.Tool, call.Arguments, ct),
-                ["get_structured_score_state"] = (call, ct) => Task.FromResult(CanvasMcpToolResponse.Success(call.Tool, "已获取当前码谱", BuildCanvasMcpScoreState())),
+                ["get_structured_score_state"] = (call, ct) => GetCanvasMcpScoreStateAsync(call.Tool, call.Arguments, ct),
                 ["set_structured_score_notation"] = (call, ct) => SetCanvasMcpScoreNotationAsync(call.Tool, call.Arguments, ct),
                 ["set_structured_score_layout"] = (call, ct) => SetCanvasMcpScoreLayoutAsync(call.Tool, call.Arguments, ct),
                 ["show_structured_score_page"] = (call, ct) => ShowCanvasMcpScorePageAsync(call.Tool, call.Arguments, ct),

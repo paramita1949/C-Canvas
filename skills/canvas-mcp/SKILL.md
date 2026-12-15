@@ -7,7 +7,7 @@ description: 帮助不会编写谱码的客户通过截图或描述从零创作�
 
 ## 连接前提
 
-用户在咏慕投影“文件 → MCP”打开连接窗口，点击“启用”，提供 URL 与 Authorization Bearer 令牌。
+用户在咏慕投影“文件 → MCP”打开连接窗口，点击“启用”，提供 URL 与 Authorization Bearer 令牌。AI 与 MCP 是文件菜单中相邻的同级入口，MCP 位于 AI 下方。
 普通重启保留令牌，程序重启后仍需手动启用；URL 不变时复用配置，不要求重装。
 只有用户明确确认“重置访问令牌”才更换令牌；换网或端口占用可能改变 URL，更新地址即可。
 客户端连接名称使用 yongmu；界面名称为 MCP，命名调整不轮换已有 KEY，URL 不变时不需重装。首次从临时令牌实现升级需重新复制一次。使用说明位于同一窗口“使用说明”，KEY 重置在“KEY 管理”内二次确认，
@@ -36,6 +36,10 @@ description: 帮助不会编写谱码的客户通过截图或描述从零创作�
    创建成功不代表识谱准确、打印或投影设备验收通过。
 
 ### 已有码谱 / 幻灯片编辑
+
+已有码谱默认无需客户在主窗口打开。先确认`tools/list`包含`list_structured_scores`，按用户指定曲名/文件夹检索；用`offset/limit/nextOffset`取全目录，`includeData=true`每批最多20首读取谱文/歌词。仅操作已导入的`.cscore`或携带结构数据PNG，损坏/缺失项独立报错，不扫描任意磁盘。
+选定返回的`path`后，调用`get_structured_score_state(path)`；编辑、预览、画布、确认保存和撤销都传同一`path/id/expectedStateSha256/expectedFileSha256`。`show_structured_score_page(path)`只返回后台预览，`get_preview_image`仍是主画面，不拿它冒充后台目标。后台排版只写该曲目，不改文件夹/全局默认；`useFolderRenderStyle=true`可恢复目录方案。目标正在显示、本地编辑器使用中、关键帧或文件冲突时停止，不绕过保护。批量请求逐首预览、核对、确认，报告成功/失败，不猜测音乐内容、不自动写入未授权曲目。
+老服务缺少后台工具时，才回退到下面的当前窗口流程；不声称旧安装程序已具备新接口。
 
 1. initialize / tools/list，确认实际可用工具；不把此文列出的功能当成服务器当前能力。
 2. get_app_state；get_structured_score_state 或 get_text_editor_state 读取当前对象。

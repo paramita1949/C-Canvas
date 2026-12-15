@@ -1184,6 +1184,7 @@ namespace ImageColorChanger.UI
             CanvasEdits = source.CanvasEdits?.Clone(),
             NotationType = source.NotationType, Layout = source.Layout, Page = source.Page,
             ManualPaginationProfiles = source.ManualPaginationProfiles,
+            UseEmbeddedRenderStyle = source.UseEmbeddedRenderStyle,
             RenderStyle=source.RenderStyle?.Clone(), OriginPath=source.OriginPath, ExpectedNotation=source.ExpectedNotation, ExtensionData=source.ExtensionData==null?null:new(source.ExtensionData), PageLinesGeometryKey=source.PageLinesGeometryKey, CombinedPageLinesGeometryKey=source.CombinedPageLinesGeometryKey,
             TextColor = source.TextColor, RenderChords = source.RenderChords, RenderRevision = source.RenderRevision, PreferredOpeningLayout = source.PreferredOpeningLayout,
             Lyrics = source.Lyrics == null ? null : source.GetLyrics(), LyricsFromNotation = source.LyricsFromNotation,

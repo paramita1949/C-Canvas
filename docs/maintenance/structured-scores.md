@@ -510,7 +510,7 @@ MainWindow.OriginalImageView（WPF适配） → ImageProcessor / ProjectionManag
 
 ## MCP 码谱控制入口（2026-12-13）
 
-`文件 → MCP → 开启 / 连接信息` 手动开启所选局域网网卡上的控制服务，默认关闭。
+`文件 → MCP` 打开连接窗口，点击“启用”，手动开启所选局域网网卡上的控制服务，默认关闭。AI 与 MCP 是同级菜单，MCP 位于 AI 下方，不属于 AI 子菜单。
 码谱工具复用 `MainWindow.StructuredScores.cs` 的 `ApplyStructuredScoreAsync`、
 `TryShowStructuredScorePageAsync` 和现有主显示，不增加独立分页、合页或渲染策略。
 
@@ -534,11 +534,19 @@ MainWindow.OriginalImageView（WPF适配） → ImageProcessor / ProjectionManag
 - `preview_structured_score_edit`：可修改谱文、选择智能/标准/大字模板，覆盖允许的字号、边距、间距参数，以及二维正整数 `pageLines`；`automaticPagination=true` 清空人工数字。智能正文大小仍是整歌候选上限，不承诺固定字号。使用现有 `BandIdentity / ManualPaginationGeometryKey / ManualHeightNotice`，不另写分页策略；非法、漏行和超高人工分页拒绝，不以回退自动掩盖错误。
 - `get_structured_score_canvas`：读取当前谱或草稿指定页的真实元素身份、类型、文本、边界及变换，坐标是该页面像素，不能用截图坐标代替。无需打开本地画布。
 - `preview_structured_score_canvas_edit`：按元素id批量相对平移，或围绕所选组共同中心整体缩放；同组必须同页、id存在且不重复，拒绝已删除或越界元素。整行移动应包括音符、歌词、八度点、减时线、小节线、连线等相关元素。只改 `CanvasEdits`，保留音乐谱文，复用 `CreateCanvas / SetEdit / CapturePortable`。不提供自动碰撞消除、自动识别整行或任意跨页搬运；须检查最终预览。
-- `commit_structured_score_edit`：`confirm=true` 应用已预览的同一draft，保存走 `ApplyStructuredScoreAsync`；当前身份、状态、编辑器、投影锁和关键帧检查仍生效。只预览不写原谱、不切换主画面。草稿最多4份、30分钟、仅当前服务内存，重启失效。
+- `commit_structured_score_edit`：`confirm=true` 应用已预览的同一draft，当前窗口模式保存走 `ApplyStructuredScoreAsync`；当前身份、状态、编辑器、投影锁和关键帧检查仍生效。只预览不写原谱、不切换主画面。编辑草稿最多32份、30分钟、仅当前服务内存，重启失效；新建歌谱草稿仍最多4份。
 - `undo_structured_score_edit`：撤销最近一次上述确认应用并重新保存、渲染；同谱、无后续编辑且无关键帧才允许。单次撤销不是文件历史或字节级备份恢复。
 
 布局/谱文变更保留历史profile，但不把便携坐标套到新几何；显式重新分页取消当前便携冻结。
-当前所有新增接口仍只操作主窗口已经打开的码谱，不提供远程文件查找或自动打开任意文件。
+省略`path`时保留主窗口当前码谱的原有操作；提供`path`时使用以下后台文件入口，不要求打开曲目。
+
+### MCP 后台码谱目录与操作（2026-12-15）
+
+- `list_structured_scores` 从已导入的媒体文件记录检索全部本地`.cscore`及内嵌结构数据PNG，包括已登记的在线下载文件。`query`匹配曲名、文件名或谱文；`folderId`筛选目录；`offset/limit`分页，返回`total/hasMore/nextOffset`。默认每批50、最多100；`includeData=true`同时返回谱文、歌词及排版，每批最多20。普通PNG跳过，缺失/损坏文件计入独立错误，不冒充零错误或无曲目；不扫描任意磁盘、不联网下载未缓存歌谱。
+- `get_structured_score_state(path)`不改变主显示，返回目标`id`、谱文/歌词、有效样式、人工分页、状态及完整文件SHA256；`includeDocument=true`可读取全部存储文档（含Portable，可能较大）。省略`path`仍读取当前码谱，未打开时为null。
+- 谱文修改、版式修改、常规排版预览、画布元素读取/调整/合页、确认保存和撤销均支持`path`；必须先读目标状态，传同一`id/expectedStateSha256/expectedFileSha256`。草稿同时绑定规范化文件路径与文件内容，不因同id或同名曲目而串文件。`show_structured_score_page(path)`只生成后台PNG预览；省略path才翻当前显示页。预览不写文件，`commit`仍需`confirm=true`。
+- 后台保存复用同一`StructuredScoreDocument.Render/SaveChecked/WritePngChecked`，全文件哈希在原生文件写锁内复核、原子替换，不仅检查谱文；变化、无效排版、取消和身份不符均不覆盖。渲染只写缓存，不开启窗口、不切换主预览、不停止现场播放。若目标正在主窗口使用、本地编辑器有会话或目标已有关键帧，拒绝后台写入；渲染结束写盘前再次检查这些保护。
+- 后台显式模板/参数只写该曲目`RenderStyle + UseEmbeddedRenderStyle=true`，不修改文件夹或全局方案；渲染解析仍走原生样式解析器。旧文件缺字段为false，行为不变；复制、本地编辑、重开和撤销保留单曲标志，`preview_structured_score_edit(useFolderRenderStyle=true)`可恢复目录默认，不能同时指定模板/参数。后台撤销按文件独立记录，须文件无后续编辑，最多32份、30分钟，仅服务内存；草稿同样最多32份，不等于永久历史/字节备份。需要批量时先分页检索，再逐文件预览/确认，某首失败不会把其余曲目自动写入。
 
 
 ### 智能版（adaptive-4x3-v1，2026-12-13）

@@ -598,6 +598,7 @@ namespace ImageColorChanger.UI
                 CanvasEdits = _canvasEdits?.Clone(),
                 Lyrics = _original.Lyrics, LyricsFromNotation = _original.LyricsFromNotation,
                 ManualPaginationProfiles = notation == _original.Notation ? _original.ManualPaginationProfiles : null,
+                UseEmbeddedRenderStyle=_original.UseEmbeddedRenderStyle,
                 RenderStyle=_configModel.DisplayStyle, RenderStyleOverride=_configModel.DisplayStyle, OriginPath=_original.OriginPath, ExpectedNotation=_original.ExpectedNotation??_original.Notation, ExtensionData=_original.ExtensionData==null?null:new(_original.ExtensionData), PageLinesGeometryKey=_pageLinesGeometryKey, CombinedPageLinesGeometryKey=_combinedPageLinesGeometryKey,
                 NotationType = _original.NotationType, TextColor = _original.TextColor, RenderChords = _original.RenderChords, RenderChordsOverride = Core.ConfigManager.Instance.StructuredScoreRenderChords, Layout = layout, Page = _previewPage, RenderRevision = _original.RenderRevision, PreferredOpeningLayout = _original.PreferredOpeningLayout,
                 PageLinesManual = _pageLinesManual, CombinedPageLinesManual = _combinedPageLinesManual,
@@ -769,6 +770,7 @@ namespace ImageColorChanger.UI
                             CanvasEdits=_original.CanvasEdits?.Clone(),
                             ExpectedNotation=_original.ExpectedNotation??_original.Notation,ExtensionData=_original.ExtensionData,
                             ManualPaginationProfiles = document.ManualPaginationProfiles,
+                            UseEmbeddedRenderStyle = document.UseEmbeddedRenderStyle,
                             TextColor=_original.TextColor,RenderChords=_original.RenderChords,RenderChordsOverride=document.EffectiveRenderChords,RenderStyle=document.EffectiveRenderStyle?.Clone(),RenderStyleOverride=document.EffectiveRenderStyle,Lyrics=_original.Lyrics,LyricsFromNotation=_original.LyricsFromNotation,RenderRevision=document.RenderRevision,PreferredOpeningLayout=_original.PreferredOpeningLayout,
                             PageLines=document.PageLines,CombinedPageLines=document.CombinedPageLines,PageLinesManual=document.PageLinesManual,CombinedPageLinesManual=document.CombinedPageLinesManual,
                             PageLinesGeometryKey=document.PageLinesGeometryKey,CombinedPageLinesGeometryKey=document.CombinedPageLinesGeometryKey};

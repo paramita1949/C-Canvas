@@ -23,6 +23,8 @@ namespace ImageColorChanger.UI
     {
         private readonly CanvasMcpScoreAuthoringService _canvasMcpAuthoring = new();
         private readonly CanvasMcpScoreEditingService _canvasMcpEditing = new();
+        private readonly CanvasMcpScoreLibraryService _canvasMcpLibrary = new();
+        private readonly SemaphoreSlim _canvasMcpBackgroundGate = new(1, 1);
         private StructuredScoreDocument _canvasMcpUndoDocument;
         private string _canvasMcpUndoAnchor, _canvasMcpUndoStateHash;
 
@@ -119,8 +121,117 @@ namespace ImageColorChanger.UI
             return copy;
         }
 
+        private CanvasMcpScoreFile[] GetCanvasMcpScoreCatalog() => DatabaseManagerService.GetDbContext().MediaFiles.ToList()
+            .Where(f => CanvasMcpScoreLibraryService.IsCandidate(f.Path))
+            .Select(f => new CanvasMcpScoreFile(f.Id, f.FolderId, f.Name, f.Path)).ToArray();
+
+        private static bool IsCanvasMcpBackground(JsonElement arguments) => arguments.ValueKind == JsonValueKind.Object && arguments.TryGetProperty("path", out _);
+
+        private async Task<CanvasMcpToolResponse> ListCanvasMcpScoresAsync(string tool, JsonElement arguments, CancellationToken ct)
+        {
+            if (arguments.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null) arguments = JsonSerializer.SerializeToElement(new { });
+            if (arguments.ValueKind != JsonValueKind.Object) throw new ArgumentException("arguments必须是对象。");
+            var catalog = GetCanvasMcpScoreCatalog();
+            string query = CanvasMcpArguments.GetOptionalString(arguments, "query");
+            int? folder = arguments.TryGetProperty("folderId", out _) ? CanvasMcpArguments.GetRequiredInt32(arguments, "folderId") : null;
+            int offset = arguments.TryGetProperty("offset", out _) ? CanvasMcpArguments.GetRequiredInt32(arguments, "offset") : 0;
+            bool data = CanvasMcpArguments.GetOptionalBoolean(arguments, "includeData", false);
+            int limit = arguments.TryGetProperty("limit", out _) ? CanvasMcpArguments.GetRequiredInt32(arguments, "limit") : data ? 20 : 50;
+            return CanvasMcpToolResponse.Success(tool, "已读取码谱目录；可按path后台操作，无需打开。",
+                await Task.Run(() => _canvasMcpLibrary.List(catalog, query, folder, offset, limit, data, ct), ct));
+        }
+
+        private async Task<CanvasMcpToolResponse> GetCanvasMcpScoreStateAsync(string tool, JsonElement arguments, CancellationToken ct)
+        {
+            if (!IsCanvasMcpBackground(arguments)) return CanvasMcpToolResponse.Success(tool, "已获取当前码谱", BuildCanvasMcpScoreState());
+            var catalog = GetCanvasMcpScoreCatalog();
+            string path = CanvasMcpArguments.GetRequiredString(arguments, "path");
+            bool full = CanvasMcpArguments.GetOptionalBoolean(arguments, "includeDocument", false);
+            var data = await Task.Run(() => _canvasMcpLibrary.State(_canvasMcpLibrary.Read(catalog, path), full), ct);
+            return CanvasMcpToolResponse.Success(tool, "已从文件读取码谱，未打开、未切换画面。", data);
+        }
+
+        private async Task<CanvasMcpToolResponse> RunCanvasMcpBackgroundScoreAsync(string tool, JsonElement arguments, CancellationToken ct)
+        {
+            string path = Path.GetFullPath(CanvasMcpArguments.GetRequiredString(arguments, "path"));
+            var catalog = GetCanvasMcpScoreCatalog();
+            var entry = CanvasMcpScoreLibraryService.Resolve(catalog, path);
+            bool write = tool is "set_structured_score_notation" or "set_structured_score_layout" or "commit_structured_score_edit" or "undo_structured_score_edit";
+            bool HasKeyframes() => DatabaseManagerService.GetDbContext().Keyframes.Any(k => k.ImageId == entry.MediaId);
+            void GuardWrite()
+            {
+                if (!write) return;
+                CanvasMcpScoreLibraryService.EnsureWriteAllowed(path, _imagePath, _structuredScoreAnchor, IsCanvasMcpScoreEditorOpen(), HasKeyframes());
+            }
+            GuardWrite();
+            await _canvasMcpBackgroundGate.WaitAsync(ct);
+            bool writing = false;
+            try
+            {
+                if (write) { await _structuredWriteGate.WaitAsync(ct); writing = true; GuardWrite(); }
+                var original = await Task.Run(() => _canvasMcpLibrary.Read(catalog, path), ct);
+                if (CanvasMcpArguments.GetRequiredString(arguments, "id") != original.Document.Id)
+                    throw new InvalidOperationException("目标码谱身份已变化，请重新读取状态。");
+                _canvasMcpLibrary.Check(original, CanvasMcpArguments.GetRequiredString(arguments, "expectedStateSha256"),
+                    CanvasMcpArguments.GetRequiredString(arguments, "expectedFileSha256"));
+                if (tool == "get_structured_score_canvas")
+                    return CanvasMcpToolResponse.Success(tool, "已读取后台码谱画布，未切换主画面。",
+                        await Task.Run(() => _canvasMcpEditing.GetCanvas(original.Document, arguments, ct), ct));
+                if (tool is "preview_structured_score_edit" or "preview_structured_score_canvas_edit" or "show_structured_score_page")
+                    return CanvasMcpToolResponse.Success(tool, "已生成后台预览，未保存、未切换主画面。",
+                        await Task.Run(() => tool == "preview_structured_score_canvas_edit" ? _canvasMcpEditing.PreviewCanvas(original.Document, arguments, ct) :
+                            _canvasMcpEditing.PreviewEdit(original.Document, arguments, ct), ct));
+                StructuredScoreDocument modified;
+                string draftId = null;
+                if (tool == "commit_structured_score_edit")
+                {
+                    if (!CanvasMcpArguments.GetOptionalBoolean(arguments, "confirm", false))
+                        return CanvasMcpToolResponse.Failure(tool, "请先核对预览并明确确认应用。", "confirmation_required");
+                    draftId = CanvasMcpArguments.GetRequiredString(arguments, "draftId");
+                    modified = _canvasMcpEditing.GetDocument(original.Document, original.StateSha256, draftId);
+                }
+                else if (tool == "undo_structured_score_edit") modified = null;
+                else
+                {
+                    modified = _canvasMcpEditing.GetDocument(original.Document, original.StateSha256);
+                    if (tool == "set_structured_score_notation")
+                    {
+                        if (!string.Equals(CanvasMcpArguments.GetRequiredString(arguments, "expectedNotationSha256"), CanvasMcpNotationHash(original.Document.Notation), StringComparison.OrdinalIgnoreCase))
+                            return CanvasMcpToolResponse.Failure(tool, "谱文已变化，请先读取最新状态。", "score_conflict");
+                        modified.Notation = CanvasMcpArguments.GetRequiredString(arguments, "notation");
+                        if (modified.Notation != original.Document.Notation)
+                        {
+                            if (modified.CanvasEdits != null) modified.CanvasEdits.Portable = null;
+                            modified.PageLines = null; modified.PageLinesManual = false; modified.PageLinesGeometryKey = null;
+                            modified.CombinedPageLines = null; modified.CombinedPageLinesManual = false; modified.CombinedPageLinesGeometryKey = null;
+                        }
+                    }
+                    else if (tool == "set_structured_score_layout")
+                    {
+                        string value = CanvasMcpArguments.GetRequiredString(arguments, "layout");
+                        if (!Enum.TryParse<StructuredScoreLayout>(value, false, out var layout) || !Enum.IsDefined(layout)) throw new ArgumentException("layout无效。");
+                        modified.Layout = layout; modified.Page = 0;
+                    }
+                    else throw new ArgumentException("不支持的后台操作。");
+                }
+                // Recheck the live target after rendering, before entering the native atomic file write.
+                GuardWrite();
+                Action guard = () => Dispatcher.Invoke(GuardWrite);
+                var saved = await Task.Run(() => tool == "undo_structured_score_edit" ? _canvasMcpLibrary.Undo(catalog, original, ct, guard) :
+                    _canvasMcpLibrary.Save(catalog, original, modified, ct, guard), ct);
+                if (draftId != null) _canvasMcpEditing.Remove(draftId);
+                // Cache keys contain file identity; invalidate any prepared view for this file, never refresh the live scene.
+                if (string.Equals(_structuredPreparedAnchor, path, StringComparison.OrdinalIgnoreCase))
+                { _structuredPreparedAnchor = null; _structuredPreparedView = null; }
+                return CanvasMcpToolResponse.Success(tool, tool == "undo_structured_score_edit" ? "已撤销该文件最近一次后台修改，主画面保持。" :
+                    "码谱已后台保存，主画面和投影保持；可撤销本次修改。", _canvasMcpLibrary.State(saved));
+            }
+            finally { if (writing) _structuredWriteGate.Release(); _canvasMcpBackgroundGate.Release(); }
+        }
+
         private async Task<CanvasMcpToolResponse> SetCanvasMcpScoreNotationAsync(string tool, JsonElement arguments, CancellationToken cancellationToken)
         {
+            if (IsCanvasMcpBackground(arguments)) return await RunCanvasMcpBackgroundScoreAsync(tool, arguments, cancellationToken);
             var document = RequireCanvasMcpScore(arguments);
             string expected = CanvasMcpArguments.GetRequiredString(arguments, "expectedNotationSha256");
             if (!string.Equals(expected, CanvasMcpNotationHash(document.Notation), StringComparison.OrdinalIgnoreCase))
@@ -134,6 +245,7 @@ namespace ImageColorChanger.UI
 
         private async Task<CanvasMcpToolResponse> SetCanvasMcpScoreLayoutAsync(string tool, JsonElement arguments, CancellationToken cancellationToken)
         {
+            if (IsCanvasMcpBackground(arguments)) return await RunCanvasMcpBackgroundScoreAsync(tool, arguments, cancellationToken);
             var document = RequireCanvasMcpScore(arguments);
             string value = CanvasMcpArguments.GetRequiredString(arguments, "layout");
             if (!Enum.TryParse<StructuredScoreLayout>(value, false, out var layout) || !Enum.IsDefined(layout))
@@ -148,6 +260,7 @@ namespace ImageColorChanger.UI
 
         private async Task<CanvasMcpToolResponse> ShowCanvasMcpScorePageAsync(string tool, JsonElement arguments, CancellationToken cancellationToken)
         {
+            if (IsCanvasMcpBackground(arguments)) return await RunCanvasMcpBackgroundScoreAsync(tool, arguments, cancellationToken);
             RequireCanvasMcpScore(arguments);
             int page = CanvasMcpArguments.GetRequiredInt32(arguments, "page");
             cancellationToken.ThrowIfCancellationRequested();
@@ -158,6 +271,7 @@ namespace ImageColorChanger.UI
 
         private async Task<CanvasMcpToolResponse> PreviewCanvasMcpScoreEditAsync(string tool, JsonElement arguments, CancellationToken ct, bool canvas)
         {
+            if (IsCanvasMcpBackground(arguments)) return await RunCanvasMcpBackgroundScoreAsync(tool, arguments, ct);
             var current = RequireCanvasMcpScore(arguments);
             var image = await Task.Run(() => canvas ? _canvasMcpEditing.PreviewCanvas(current, arguments, ct) :
                 _canvasMcpEditing.PreviewEdit(current, arguments, ct), ct);
@@ -166,6 +280,7 @@ namespace ImageColorChanger.UI
 
         private async Task<CanvasMcpToolResponse> GetCanvasMcpScoreCanvasAsync(string tool, JsonElement arguments, CancellationToken ct)
         {
+            if (IsCanvasMcpBackground(arguments)) return await RunCanvasMcpBackgroundScoreAsync(tool, arguments, ct);
             var current = RequireCanvasMcpScore(arguments);
             var data = await Task.Run(() => _canvasMcpEditing.GetCanvas(current, arguments, ct), ct);
             return CanvasMcpToolResponse.Success(tool, "已读取本页真实元素与页面坐标，未修改。", data);
@@ -176,6 +291,7 @@ namespace ImageColorChanger.UI
 
         private async Task<CanvasMcpToolResponse> CommitCanvasMcpScoreEditAsync(string tool, JsonElement arguments, CancellationToken ct)
         {
+            if (IsCanvasMcpBackground(arguments)) return await RunCanvasMcpBackgroundScoreAsync(tool, arguments, ct);
             var current = RequireCanvasMcpScore(arguments);
             if (!CanvasMcpArguments.GetOptionalBoolean(arguments, "confirm", false))
                 return CanvasMcpToolResponse.Failure(tool, "请先核对预览并明确确认应用。", "confirmation_required");
@@ -197,6 +313,7 @@ namespace ImageColorChanger.UI
 
         private async Task<CanvasMcpToolResponse> UndoCanvasMcpScoreEditAsync(string tool, JsonElement arguments, CancellationToken ct)
         {
+            if (IsCanvasMcpBackground(arguments)) return await RunCanvasMcpBackgroundScoreAsync(tool, arguments, ct);
             var current = RequireCanvasMcpScore(arguments);
             string expected = CanvasMcpArguments.GetRequiredString(arguments, "expectedStateSha256");
             CanvasMcpScoreEditingService.CheckState(current, expected);

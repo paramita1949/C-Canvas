@@ -11,15 +11,15 @@ using SkiaSharp;
 
 namespace ImageColorChanger.Services.Automation
 {
-    /// <summary>Bound current-score drafts only; rendering and portable edits use the native score engine.</summary>
+    /// <summary>Path-bound score drafts; rendering and portable edits use the native score engine.</summary>
     public sealed class CanvasMcpScoreEditingService
     {
-        private sealed record Draft(string Id, string BaseHash, string FileHash, StructuredScoreDocument Document, DateTime Created);
+        private sealed record Draft(string Id, string BaseHash, string FileHash, string Path, StructuredScoreDocument Document, DateTime Created);
         private readonly Dictionary<string, Draft> drafts = new(StringComparer.Ordinal);
 
         public static string StateHash(StructuredScoreDocument document) => Convert.ToHexString(SHA256.HashData(
             Encoding.UTF8.GetBytes(JsonSerializer.Serialize(document) + "|" + JsonSerializer.Serialize(document.EffectiveRenderStyle) +
-                "|" + document.EffectiveRenderChords)));
+                "|" + document.EffectiveRenderChords + "|" + (document.OriginPath == null ? "" : Path.GetFullPath(document.OriginPath).ToUpperInvariant()))));
 
         private static string FileHash(StructuredScoreDocument document) => !string.IsNullOrEmpty(document.OriginPath) &&
             File.Exists(document.OriginPath) ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(document.OriginPath))) : null;
@@ -46,12 +46,16 @@ namespace ImageColorChanger.Services.Automation
 
         public StructuredScoreDocument GetDocument(StructuredScoreDocument current, string expected, string draftId = null)
         {
-            CheckState(current, expected); Prune();
+            CheckState(current, expected);
             if (string.IsNullOrEmpty(draftId)) return Copy(current);
-            if (!drafts.TryGetValue(draftId, out var draft) || draft.BaseHash != StateHash(current) || draft.Document.Id != current.Id ||
-                draft.FileHash != FileHash(current))
-                throw new InvalidOperationException("草稿已过期或当前歌谱已变化，请重新预览。" );
-            return Copy(draft.Document);
+            lock (drafts)
+            {
+                Prune();
+                if (!drafts.TryGetValue(draftId, out var draft) || draft.BaseHash != StateHash(current) || draft.Document.Id != current.Id ||
+                    !string.Equals(draft.Path, current.OriginPath, StringComparison.OrdinalIgnoreCase) || draft.FileHash != FileHash(current))
+                    throw new InvalidOperationException("草稿已过期或目标文件已变化，请重新预览。" );
+                return Copy(draft.Document);
+            }
         }
 
         public CanvasMcpPreviewImage PreviewEdit(StructuredScoreDocument current, JsonElement arguments, CancellationToken ct)
@@ -59,6 +63,14 @@ namespace ImageColorChanger.Services.Automation
             var expected = CanvasMcpArguments.GetRequiredString(arguments, "expectedStateSha256");
             var document = GetDocument(current, expected, CanvasMcpArguments.GetOptionalString(arguments, "draftId"));
             bool geometryChanged = false;
+            if (CanvasMcpArguments.GetOptionalBoolean(arguments, "useFolderRenderStyle", false))
+            {
+                if (arguments.TryGetProperty("presetId", out _) || arguments.TryGetProperty("parameters", out _))
+                    throw new ArgumentException("恢复文件夹方案不能同时指定模板或参数。");
+                document.UseEmbeddedRenderStyle = false; document.RenderStyleOverride = null;
+                document.RenderStyle = document.EffectiveRenderStyle.Clone();
+                document.RenderStyleOverride = document.RenderStyle; geometryChanged = true;
+            }
             if (arguments.TryGetProperty("notation", out _))
             {
                 document.Notation = CanvasMcpArguments.GetRequiredString(arguments, "notation");
@@ -70,6 +82,7 @@ namespace ImageColorChanger.Services.Automation
                 if (!StructuredScoreRenderStyle.Presets.Any(p => p.Id == preset)) throw new ArgumentException("请选择智能版、标准版或大字版。" );
                 document.RenderStyle = StructuredScoreRenderStyle.CreatePreset(preset);
                 document.RenderStyleOverride = document.RenderStyle; geometryChanged = true;
+                if (!string.IsNullOrWhiteSpace(CanvasMcpArguments.GetOptionalString(arguments, "path"))) document.UseEmbeddedRenderStyle = true;
             }
             if (arguments.TryGetProperty("parameters", out var parameters))
             {
@@ -86,6 +99,7 @@ namespace ImageColorChanger.Services.Automation
                     typeof(StructuredScoreRenderSnapshot).GetProperty(property.Name).SetValue(style.Snapshot, value);
                 }
                 style.Validate(); document.RenderStyle = style; document.RenderStyleOverride = style; geometryChanged = true;
+                if (!string.IsNullOrWhiteSpace(CanvasMcpArguments.GetOptionalString(arguments, "path"))) document.UseEmbeddedRenderStyle = true;
             }
             if (geometryChanged)
             {
@@ -230,16 +244,159 @@ namespace ImageColorChanger.Services.Automation
             using var bitmap = new SKBitmap(Math.Max(1, (int)(original.Width * ratio)), Math.Max(1, (int)(original.Height * ratio)));
             using (var canvas = new SKCanvas(bitmap)) { canvas.Clear(SKColors.White); canvas.DrawBitmap(original, new SKRect(0, 0, bitmap.Width, bitmap.Height)); }
             using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
-            ct.ThrowIfCancellationRequested(); Prune();
-            while (drafts.Count >= 4) drafts.Remove(drafts.OrderBy(p => p.Value.Created).First().Key);
+            ct.ThrowIfCancellationRequested();
             string id = Guid.NewGuid().ToString("N"), hash = StateHash(current);
             if (sourceHash != FileHash(current)) throw new InvalidOperationException("原文件在预览期间已变化，请重新读取。" );
-            drafts[id] = new(id, hash, sourceHash, Copy(document), DateTime.UtcNow);
+            lock (drafts)
+            {
+                Prune();
+                while (drafts.Count >= 32) drafts.Remove(drafts.OrderBy(p => p.Value.Created).First().Key);
+                drafts[id] = new(id, hash, sourceHash, current.OriginPath, Copy(document), DateTime.UtcNow);
+            }
             return new CanvasMcpPreviewImage { Width = bitmap.Width, Height = bitmap.Height, Base64Png = Convert.ToBase64String(png.ToArray()),
                 DraftId = id, Title = document.Title, Page = page, PageCount = paths.Count, Saved = false, ExpectedStateSha256 = hash,
                 PaginationNotice = document.PaginationNotice };
         }
 
-        public void Remove(string draftId) => drafts.Remove(draftId);
+        public void Remove(string draftId) { lock (drafts) drafts.Remove(draftId); }
+    }
+
+    public sealed record CanvasMcpScoreFile(int MediaId, int? FolderId, string Name, string Path);
+    public sealed record CanvasMcpScoreSnapshot(CanvasMcpScoreFile File, StructuredScoreDocument Document, string FileSha256, string StateSha256);
+
+    /// <summary>Only registered local score files. No navigation, projection or global configuration changes.</summary>
+    public sealed class CanvasMcpScoreLibraryService
+    {
+        private sealed record UndoEntry(StructuredScoreDocument Document, string SavedHash, DateTime Created);
+        private readonly Dictionary<string, UndoEntry> undo = new(StringComparer.OrdinalIgnoreCase);
+
+        public static void EnsureWriteAllowed(string path, string displayedPath, string scoreAnchor, bool editorOpen, bool hasKeyframes)
+        {
+            if (string.Equals(path, displayedPath, StringComparison.OrdinalIgnoreCase) || string.Equals(path, scoreAnchor, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("目标正在主窗口或现场使用，未后台覆盖；请换到其他文件后再修改，或使用当前码谱工具。");
+            if (hasKeyframes) throw new InvalidOperationException("目标已有关键帧，未改变谱文或排版坐标。");
+            if (editorOpen) throw new InvalidOperationException("本地码谱编辑器正在使用，请先保存并关闭后再后台修改。");
+        }
+
+        public static bool IsCandidate(string path) => !string.IsNullOrWhiteSpace(path) &&
+            (StructuredScoreDocument.IsScoreFile(path) || string.Equals(Path.GetExtension(path), ".png", StringComparison.OrdinalIgnoreCase));
+
+        public static CanvasMcpScoreFile Resolve(IReadOnlyList<CanvasMcpScoreFile> catalog, string path)
+        {
+            string full = Path.GetFullPath(path);
+            return catalog.FirstOrDefault(f => IsCandidate(f.Path) && string.Equals(Path.GetFullPath(f.Path), full, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException("只能操作已导入的码谱文件，请先使用 list_structured_scores 查找。");
+        }
+
+        public CanvasMcpScoreSnapshot Read(IReadOnlyList<CanvasMcpScoreFile> catalog, string path)
+        {
+            var entry = Resolve(catalog, path);
+            string hash = Hash(entry.Path);
+            var document = StructuredScoreDocument.ReadFromFile(entry.Path) ?? throw new InvalidOperationException("该文件不包含结构化码谱。");
+            if (hash != Hash(entry.Path)) throw new InvalidOperationException("读取期间文件已变化，请重试。");
+            document.OriginPath = Path.GetFullPath(entry.Path);
+            document.RenderStyleOverride = document.EffectiveRenderStyle.Clone();
+            document.RenderChordsOverride = document.EffectiveRenderChords;
+            return new(entry, document, hash, CanvasMcpScoreEditingService.StateHash(document));
+        }
+
+        private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+
+        public object State(CanvasMcpScoreSnapshot score, bool includeDocument = false) => new
+        {
+            id = score.Document.Id, title = score.Document.Title, path = Path.GetFullPath(score.File.Path),
+            mediaId = score.File.MediaId, folderId = score.File.FolderId, background = true,
+            notation = score.Document.Notation, notationSha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(score.Document.Notation))),
+            stateSha256 = score.StateSha256, fileSha256 = score.FileSha256, layout = score.Document.Layout.ToString(),
+            page = score.Document.Page + 1, pageLines = score.Document.PageLines, pageLinesManual = score.Document.PageLinesManual,
+            combinedPageLines = score.Document.CombinedPageLines, combinedPageLinesManual = score.Document.CombinedPageLinesManual,
+            renderStyle = score.Document.EffectiveRenderStyle, useEmbeddedRenderStyle = score.Document.UseEmbeddedRenderStyle,
+            renderChords = score.Document.EffectiveRenderChords, lyrics = score.Document.GetLyrics(),
+            canvasProfiles = score.Document.CanvasEdits?.Profiles.Keys.ToArray(), presets = StructuredScoreRenderStyle.Presets,
+            document = includeDocument ? score.Document : null
+        };
+
+        public object List(IReadOnlyList<CanvasMcpScoreFile> catalog, string query, int? folderId, int offset, int limit, bool includeData, CancellationToken ct)
+        {
+            if (offset < 0 || limit < 1 || limit > (includeData ? 20 : 100)) throw new ArgumentException("offset须非负；limit为1～100，含谱文时最多20。");
+            var items = new List<object>(); var errors = new List<object>(); int total = 0, errorCount = 0;
+            foreach (var entry in catalog.Where(f => IsCandidate(f.Path) && (!folderId.HasValue || f.FolderId == folderId))
+                .GroupBy(f => Path.GetFullPath(f.Path), StringComparer.OrdinalIgnoreCase).Select(g => g.First())
+                .OrderBy(f => Path.GetFullPath(f.Path), StringComparer.OrdinalIgnoreCase))
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    if (!StructuredScoreDocument.IsScoreFile(entry.Path) && StructuredScoreDocument.TryReadPng(entry.Path) == null) continue;
+                    var score = Read(catalog, entry.Path);
+                    if (!string.IsNullOrWhiteSpace(query) && !score.Document.Title.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                        !(entry.Name ?? "").Contains(query, StringComparison.OrdinalIgnoreCase) && !score.Document.Notation.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (total++ < offset || items.Count >= limit) continue;
+                    items.Add(includeData ? State(score) : new { id = score.Document.Id, title = score.Document.Title,
+                        path = Path.GetFullPath(entry.Path), mediaId = entry.MediaId, folderId = entry.FolderId,
+                        layout = score.Document.Layout.ToString(), fileSha256 = score.FileSha256 });
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ScoreIntegrationException or InvalidOperationException)
+                {
+                    errorCount++; if (errors.Count < 100) errors.Add(new { path = entry.Path, error = ex.Message });
+                }
+            }
+            return new { items, total, offset, limit, hasMore = offset + items.Count < total,
+                nextOffset = offset + items.Count < total ? (int?)(offset + items.Count) : null, errorCount, errors };
+        }
+
+        public void Check(CanvasMcpScoreSnapshot score, string expectedStateSha256, string expectedFileSha256)
+        {
+            CanvasMcpScoreEditingService.CheckState(score.Document, expectedStateSha256);
+            if (string.IsNullOrWhiteSpace(expectedFileSha256) || !string.Equals(expectedFileSha256, score.FileSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("文件已变化或缺少expectedFileSha256，请重新读取状态。");
+        }
+
+        public CanvasMcpScoreSnapshot Save(IReadOnlyList<CanvasMcpScoreFile> catalog, CanvasMcpScoreSnapshot original, StructuredScoreDocument modified, CancellationToken ct, Action beforeWrite = null)
+            => SaveCore(catalog, original, modified, ct, true, beforeWrite);
+
+        private CanvasMcpScoreSnapshot SaveCore(IReadOnlyList<CanvasMcpScoreFile> catalog, CanvasMcpScoreSnapshot original, StructuredScoreDocument modified, CancellationToken ct, bool rememberUndo, Action beforeWrite)
+        {
+            if (modified.Id != original.Document.Id || !string.Equals(modified.OriginPath, original.Document.OriginPath, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("草稿属于另一份文件，未保存。");
+            var fresh = Read(catalog, original.File.Path); Check(fresh, original.StateSha256, original.FileSha256);
+            modified.ExpectedNotation = original.Document.Notation;
+            modified.Validate();
+            if (modified.Layout == StructuredScoreLayout.Combined && original.Document.Layout != StructuredScoreLayout.Combined &&
+                !modified.PrepareSinglePageCombinedAvailability(ct)) throw new InvalidOperationException("此谱无法在正常字号下完整合页，未保存。");
+            var pages = modified.Render(ct);
+            if (pages.Count == 0) throw new InvalidOperationException("未生成有效页面，原文件保留。");
+            modified.Page = Math.Min(modified.Page, pages.Count - 1); ct.ThrowIfCancellationRequested();
+            beforeWrite?.Invoke(); ct.ThrowIfCancellationRequested();
+            if (StructuredScoreDocument.IsScoreFile(original.File.Path)) modified.SaveChecked(original.File.Path, original.FileSha256);
+            else modified.WritePngChecked(pages[modified.Page], original.File.Path, ct, original.FileSha256);
+            var saved = Read(catalog, original.File.Path);
+            if (rememberUndo) lock (undo)
+            {
+                PruneUndo();
+                while (undo.Count >= 32) undo.Remove(undo.OrderBy(e => e.Value.Created).First().Key);
+                undo[Path.GetFullPath(original.File.Path)] = new(original.Document, saved.FileSha256, DateTime.UtcNow);
+            }
+            return saved;
+        }
+
+        private void PruneUndo()
+        {
+            foreach (var key in undo.Where(e => DateTime.UtcNow - e.Value.Created > TimeSpan.FromMinutes(30)).Select(e => e.Key).ToArray()) undo.Remove(key);
+        }
+
+        public CanvasMcpScoreSnapshot Undo(IReadOnlyList<CanvasMcpScoreFile> catalog, CanvasMcpScoreSnapshot current, CancellationToken ct, Action beforeWrite = null)
+        {
+            lock (undo)
+            {
+                PruneUndo(); string path = Path.GetFullPath(current.File.Path);
+                if (!undo.TryGetValue(path, out var item) || item.SavedHash != current.FileSha256)
+                    throw new InvalidOperationException("没有可撤销的后台修改，或文件已有后续编辑。");
+                var restored = JsonSerializer.Deserialize<StructuredScoreDocument>(JsonSerializer.Serialize(item.Document));
+                restored.OriginPath = path; restored.RenderStyleOverride = item.Document.EffectiveRenderStyle.Clone();
+                restored.RenderChordsOverride = item.Document.EffectiveRenderChords;
+                var result = SaveCore(catalog, current, restored, ct, false, beforeWrite); undo.Remove(path); return result;
+            }
+        }
     }
 }

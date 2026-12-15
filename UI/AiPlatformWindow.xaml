@@ -1,7 +1,7 @@
 <Window x:Class="ImageColorChanger.UI.AiPlatformWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="AI平台" Width="980" Height="720" MinWidth="760" MinHeight="620"
+        Title="AI" Width="980" Height="720" MinWidth="760" MinHeight="620"
         WindowStartupLocation="CenterOwner" ResizeMode="CanResize" Background="#EEF3F8" FontFamily="Microsoft YaHei UI">
     <Window.Resources>
         <Style x:Key="PrimaryButtonStyle" TargetType="Button"><Setter Property="Height" Value="36"/><Setter Property="MinWidth" Value="116"/><Setter Property="Padding" Value="16,0"/><Setter Property="Background" Value="#1D6FE8"/><Setter Property="Foreground" Value="White"/><Setter Property="BorderBrush" Value="#1D6FE8"/><Setter Property="BorderThickness" Value="1"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="FontSize" Value="14"/><Setter Property="Cursor" Value="Hand"/></Style>

@@ -21,7 +21,8 @@ namespace ImageColorChanger.Services.OnlineScores
         public static ResolvedScoreRenderStyle Resolve(StructuredScoreDocument song, StructuredScoreRenderStyle draft=null)
         {
             // 草稿/作业冻结优先；旧人工几何仍由同一原生链路精确重现，不搬旧坐标。
-            var style = draft ?? Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(song.OriginPath);
+            var style = draft ?? (song.UseEmbeddedRenderStyle ? song.RenderStyle : null) ??
+                Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(song.OriginPath);
             if (style?.IsAdaptive == true)
             {
                 bool manual = song.Layout == StructuredScoreLayout.Paginated && song.PageLinesManual == true ||

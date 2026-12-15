@@ -42,6 +42,9 @@ namespace ImageColorChanger.Services.OnlineScores
         public StructuredScoreCanvasEdits CanvasEdits { get; set; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public StructuredScoreRenderStyle RenderStyle { get; set; }
+        /// <summary>显式单曲后台排版；缺省仍使用原有文件夹方案。</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool UseEmbeddedRenderStyle { get; set; }
         public string PageLinesGeometryKey { get; set; }
         public string CombinedPageLinesGeometryKey { get; set; }
         [System.Text.Json.Serialization.JsonIgnore]
@@ -173,10 +176,26 @@ namespace ImageColorChanger.Services.OnlineScores
             catch (JsonException) { throw new ScoreIntegrationException("结构化歌谱 JSON 无效。"); }
         }
 
-        public void Save(string path)
+        public void Save(string path) => SaveCore(path, null);
+
+        public void SaveChecked(string path, string expectedFileSha256)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(expectedFileSha256);
+            SaveCore(path, expectedFileSha256);
+        }
+
+        private static void CheckFileHash(string path, string expected)
+        {
+            if (expected != null && (!File.Exists(path) || !string.Equals(expected,
+                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))), StringComparison.OrdinalIgnoreCase)))
+                throw new ScoreIntegrationException("文件已变化，请重新读取并预览，未覆盖。");
+        }
+
+        private void SaveCore(string path, string expectedFileSha256)
         {
             lock (FileGates.GetOrAdd(Path.GetFullPath(path), _ => new object()))
             {
+                CheckFileHash(path, expectedFileSha256);
                 // Navigation/layout snapshots can predate a lyrics edit; only explicit SaveLyrics may replace carried lyrics.
                 StructuredScoreDocument current = null;
                 if (File.Exists(path))
@@ -508,10 +527,19 @@ namespace ImageColorChanger.Services.OnlineScores
             return document.Materialize(target, ct);
         }
 
-        public void WritePng(string raster, string target, CancellationToken ct)
+        public void WritePng(string raster, string target, CancellationToken ct) => WritePngCoreChecked(raster, target, ct, null);
+
+        public void WritePngChecked(string raster, string target, CancellationToken ct, string expectedFileSha256)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(expectedFileSha256);
+            WritePngCoreChecked(raster, target, ct, expectedFileSha256);
+        }
+
+        private void WritePngCoreChecked(string raster, string target, CancellationToken ct, string expectedFileSha256)
         {
             lock (FileGates.GetOrAdd(Path.GetFullPath(target), _ => new object()))
             {
+                CheckFileHash(target, expectedFileSha256);
                 var current = File.Exists(target) ? TryReadPng(target) : null;
                 if(current!=null&&(current.Id!=Id||string.Equals(OriginPath,Path.GetFullPath(target),StringComparison.OrdinalIgnoreCase)&&ExpectedNotation!=null&&current.Notation!=ExpectedNotation))
                     throw new ScoreIntegrationException("图片内嵌歌谱身份或内容已变化，未覆盖文件。");
