@@ -168,3 +168,4 @@ docs/*
 docs/maintenance/*
 !docs/maintenance/structured-score-large-print-rendering.md
 !docs/maintenance/remote-configuration.md
+!docs/maintenance/update-download-channels.md

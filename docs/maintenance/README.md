@@ -13,6 +13,7 @@
 | [ai-provider-protocol-matrix.md](ai-provider-protocol-matrix.md) | AI预设协议矩阵与历史探测边界 |
 | [canvas-mcp.md](canvas-mcp.md) | 文件 → MCP、局域网授权连接、当前工具与网络边界 |
 | [remote-configuration.md](remote-configuration.md) | 双域名远程配置通道、模块解耦、开屏后台下载与安全边界 |
+| [update-download-channels.md](update-download-channels.md) | 自动更新 v2 清单、服务端统一线路顺序、网盘及旧协议兼容 |
 | [canvas-release/SKILL.md#更新窗口日志索引维护](../../skills/canvas-release/SKILL.md#更新窗口日志索引维护) | 自动更新弹窗的逐版本日志合并与最近10个版本保留规则 |
 
 返回：[文档总索引](../README.md) · [项目入口](../../README.md)

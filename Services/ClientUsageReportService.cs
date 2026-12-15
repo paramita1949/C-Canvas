@@ -73,6 +73,7 @@ namespace ImageColorChanger.Services
                     ["hardware_id"] = hardwareId,
                     ["app_version"] = appVersion,
                     ["channel"] = "stable",
+                    ["manifest_schema"] = UpdatePackageManifest.CurrentSchemaVersion.ToString(),
                     ["os_version"] = SafeGet(_osVersionProvider),
                     ["device_name"] = SafeGet(_deviceNameProvider)
                 };

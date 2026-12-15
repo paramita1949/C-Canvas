@@ -24,6 +24,8 @@ namespace ImageColorChanger.Services
         public long ExpectedFileSize { get; set; }
         public string Sha256 { get; set; } = "";
         public List<string> DownloadUrls { get; set; } = new();
+        public int ManifestSchema { get; set; }
+        public long ManifestExpiresAt { get; set; }
     }
 
     /// <summary>
@@ -728,8 +730,8 @@ namespace ImageColorChanger.Services
         /// </summary>
         private static async Task<List<UpdateFileInfo>> GetUpdateFilesListAsync(string version, CancellationToken cancellationToken = default)
         {
-            var githubPackage = await TryGetGitHubPackageAsync(version, cancellationToken).ConfigureAwait(false);
-            if (githubPackage != null) return new List<UpdateFileInfo> { githubPackage.ToFileInfo() };
+            var package = await TryGetUpdatePackageAsync(version, cancellationToken).ConfigureAwait(false);
+            if (package != null) return new List<UpdateFileInfo> { package.ToFileInfo() };
             var files = new List<UpdateFileInfo>();
             
             try
@@ -902,7 +904,7 @@ namespace ImageColorChanger.Services
             UpdateFileInfo file, VersionInfo versionInfo, string filePath, long currentDownloadedBytes,
             IProgress<(long, long)>? progress, CancellationToken cancellationToken)
         {
-            // GitHub 仅使用后台验证的加速连接，然后尝试同版本网盘备用；官方直连始终排除。
+            // 使用固定的本次下载快照，按服务端清单顺序尝试，包括网盘和其它备用通道。
             var candidates = GetPackageDownloadCandidates(file, versionInfo);
             for (int i = 0; i < candidates.Count; i++)
             {
@@ -919,7 +921,8 @@ namespace ImageColorChanger.Services
                             cancellationToken.ThrowIfCancellationRequested();
                             using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                             headerCts.CancelAfter(_downloadHeaderTimeout);
-                            using (var response = await SendPackageRequestAsync(downloadUrl, headerCts.Token).ConfigureAwait(false))
+                            using (var response = await SendPackageRequestAsync(downloadUrl, headerCts.Token,
+                                requireHttps: file.ManifestSchema >= 2).ConfigureAwait(false))
                             {
                                 // 如果文件不存在（404），尝试下一个地址
                                 if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
@@ -953,6 +956,8 @@ namespace ImageColorChanger.Services
                                         var bytesRead = await contentStream.ReadAsync(buffer.AsMemory(), readCts.Token).ConfigureAwait(false);
                                         readCts.CancelAfter(Timeout.InfiniteTimeSpan);
                                         if (bytesRead == 0) break;
+                                        if (file.ExpectedFileSize > 0 && fileDownloadedBytes + bytesRead > file.ExpectedFileSize)
+                                            throw new IOException("安装包超过更新清单规定的大小。");
                                         await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
                                         hash.AppendData(buffer, 0, bytesRead);
                                         fileDownloadedBytes += bytesRead;
@@ -1031,6 +1036,25 @@ namespace ImageColorChanger.Services
                 if (versionInfo.Files == null || versionInfo.Files.Count == 0)
                 {
                     throw new Exception("未找到更新文件。\n\n请在服务器上创建 files.txt 文件，列出需要更新的文件。\n例如：\nupdate.zip\nCanvas Cast.dll");
+                }
+
+                // 用户可能在更新窗口停留很久；下载前绕过缓存，重取同版本的最新通道顺序。
+                var requiredServerPlan = versionInfo.Files.Any(file => file.ManifestSchema >= 2);
+                var latestPackage = await TryGetUpdatePackageAsync(versionInfo.Version, cancellationToken,
+                    forceRefresh: true).ConfigureAwait(false);
+                if (latestPackage != null)
+                {
+                    if (requiredServerPlan && latestPackage.SchemaVersion < 2)
+                        throw new IOException("服务端暂不支持更新下载通道，请重新检查更新。");
+                    versionInfo = new VersionInfo
+                    {
+                        Version = versionInfo.Version, ReleaseNotes = versionInfo.ReleaseNotes,
+                        Files = new List<UpdateFileInfo> { latestPackage.ToFileInfo() }
+                    };
+                }
+                else if (requiredServerPlan)
+                {
+                    throw new IOException("无法刷新更新下载通道，请检查网络后重试。");
                 }
 
                 // 创建临时目录

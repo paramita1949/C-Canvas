@@ -32,15 +32,18 @@ namespace ImageColorChanger.Services
             lock (DownloadEndpointGate)
             {
                 PackageManifests.Clear();
-                if (manifest != null) PackageManifests[manifest.Version] = (manifest, DateTimeOffset.UtcNow.AddMinutes(5));
+                if (manifest != null && !manifest.IsExpired)
+                    PackageManifests[manifest.Version] = (manifest, DateTimeOffset.UtcNow.AddMinutes(5));
             }
         }
 
-        private static async Task<UpdatePackageManifest?> TryGetGitHubPackageAsync(string version, CancellationToken cancellationToken)
+        private static async Task<UpdatePackageManifest?> TryGetUpdatePackageAsync(string version, CancellationToken cancellationToken,
+            bool forceRefresh = false)
         {
             lock (DownloadEndpointGate)
             {
-                if (PackageManifests.TryGetValue(version, out var cached) && cached.Expiry > DateTimeOffset.UtcNow)
+                if (!forceRefresh && PackageManifests.TryGetValue(version, out var cached) && cached.Expiry > DateTimeOffset.UtcNow &&
+                    cached.Manifest?.IsExpired != true)
                     return cached.Manifest;
             }
             UpdatePackageManifest? manifest = null;
@@ -49,20 +52,31 @@ namespace ImageColorChanger.Services
                 try
                 {
                     using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                    timeout.CancelAfter(TimeSpan.FromSeconds(3));
-                    using var content = new StringContent(JsonSerializer.Serialize(new { action = "update-package", version }), Encoding.UTF8, "application/json");
+                    timeout.CancelAfter(TimeSpan.FromSeconds(6));
+                    using var content = new StringContent(JsonSerializer.Serialize(new
+                    {
+                        action = "update-package", version, manifest_schema = UpdatePackageManifest.CurrentSchemaVersion
+                    }), Encoding.UTF8, "application/json");
                     using var response = await _httpClient.PostAsync(baseUrl.TrimEnd('/') + AuthEndpointCatalog.ClientUsageReportEndpoint, content, timeout.Token).ConfigureAwait(false);
                     if (!response.IsSuccessStatusCode) continue;
                     using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false));
+                    var modernResponse = document.RootElement.TryGetProperty("manifest_schema", out var schema) &&
+                        schema.ValueKind == JsonValueKind.Number && schema.TryGetInt32(out var number) && number >= 2;
                     if (document.RootElement.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.True &&
                         document.RootElement.TryGetProperty("update_package", out var package))
                     {
                         manifest = UpdatePackageManifest.Parse(package);
                         if (manifest?.Version != version) manifest = null;
+                        if (manifest == null && (modernResponse || package.ValueKind == JsonValueKind.Object &&
+                            package.TryGetProperty("schema_version", out _)))
+                            throw new System.IO.InvalidDataException("服务端未提供有效的更新下载通道，请重新检查更新。");
                     }
+                    else if (modernResponse)
+                        throw new System.IO.InvalidDataException("服务端未提供有效的更新下载通道，请重新检查更新。");
                     break;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (System.IO.InvalidDataException) { throw; }
                 catch (Exception) { /* 后台旧版本、草稿、未发布或网络失败：保留旧网盘链路。 */ }
             }
             lock (DownloadEndpointGate)
@@ -78,7 +92,9 @@ namespace ImageColorChanger.Services
             var candidates = new List<string>();
             if (!string.IsNullOrEmpty(file.Sha256))
                 candidates.AddRange((file.DownloadUrls ?? new()).Where(UpdatePackageManifest.IsSafeDownloadUrl));
-            candidates.AddRange(GetOrderedDownloadBaseUrlsSnapshot().SelectMany(baseUrl =>
+            // 新协议中的网盘、加速及备用通道已由后台排列；绝不附加或重排本地候选。
+            if (file.ManifestSchema >= 2) return candidates.Distinct(StringComparer.Ordinal).ToList();
+            candidates.AddRange(GetDownloadBaseUrlsSnapshot().SelectMany(baseUrl =>
                 BuildFileDownloadCandidateUrls(baseUrl, version.Version, file.FileName))
                 .Where(url => Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
                     (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) &&
@@ -86,13 +102,16 @@ namespace ImageColorChanger.Services
             return candidates.Distinct(StringComparer.Ordinal).ToList();
         }
 
-        private static async Task<HttpResponseMessage> SendPackageRequestAsync(string url, CancellationToken cancellationToken)
+        private static async Task<HttpResponseMessage> SendPackageRequestAsync(string url, CancellationToken cancellationToken,
+            bool requireHttps = false)
         {
             var current = new Uri(url);
             for (var redirects = 0; redirects <= 5; redirects++)
             {
                 if (UpdatePackageManifest.IsGitHubHost(current.Host) || !string.IsNullOrEmpty(current.UserInfo))
                     throw new System.IO.IOException("下载线路指向 GitHub 官方直连，已拒绝并切换加速线路。");
+                if (requireHttps && !UpdatePackageManifest.IsSafeDownloadUrl(current.AbsoluteUri))
+                    throw new System.IO.IOException("更新下载通道不安全，已切换下一条通道。");
                 using var request = new HttpRequestMessage(HttpMethod.Get, current);
                 var response = await _packageHttpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
                 if ((int)response.StatusCode >= 300 && (int)response.StatusCode <= 399 && response.Headers.Location != null)
