@@ -127,6 +127,7 @@ jobs:
         $builtAtUtc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
         $fullVersion = "$appVersion $displayTag"
 
+        echo "package_version=$version" >> $env:GITHUB_OUTPUT
         echo "app_version=$appVersion" >> $env:GITHUB_OUTPUT
         echo "tag=$tag" >> $env:GITHUB_OUTPUT
         echo "full_version=$fullVersion" >> $env:GITHUB_OUTPUT
@@ -257,6 +258,7 @@ jobs:
       shell: pwsh
       run: |
         $fullVersion = "${{ steps.get_version.outputs.full_version }}"
+        $packageVersion = "${{ steps.get_version.outputs.package_version }}"
         $tag = "${{ steps.get_version.outputs.tag }}"
         $fullZipName = "YongMu.zip"
         $updateZipName = "Canvas-Update.zip"
@@ -382,7 +384,7 @@ jobs:
         }
         
         # 压缩更新包
-        & .\BuildTools\WriteUpdateManifest.ps1 -PackageRoot $updateDir -Version $fullVersion -PackageType update
+        & .\BuildTools\WriteUpdateManifest.ps1 -PackageRoot $updateDir -Version $packageVersion -PackageType update
         if ($LASTEXITCODE -ne 0) { throw "更新文件清单生成失败" }
         Compress-Archive -Path $updateDir\* -DestinationPath $updateZipName
         
