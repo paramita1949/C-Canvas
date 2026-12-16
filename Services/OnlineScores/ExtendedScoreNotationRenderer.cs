@@ -632,12 +632,12 @@ namespace ImageColorChanger.Services.OnlineScores
             if (encoded == null) throw Error(1, "渲染文件失败");
             using var file = new FileStream(path, FileMode.CreateNew); encoded.SaveTo(file);
         }
-        internal static RecordedScore Record(string source, int? verseIndex, CancellationToken ct, bool compact = true, SKColor? textColor = null, bool measureOnly = false, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool captureElements = false)
-            => RecordCore(source, verseIndex, ct, compact, textColor, measureOnly, renderChords, renderStyle, captureElements);
+        internal static RecordedScore Record(string source, int? verseIndex, CancellationToken ct, bool compact = true, SKColor? textColor = null, bool measureOnly = false, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool captureElements = false, SKColor? lyricColor = null)
+            => RecordCore(source, verseIndex, ct, compact, textColor, measureOnly, renderChords, renderStyle, captureElements, lyricColor: lyricColor);
 
         // Legacy manual profiles use this same renderer and pagination, with only the original ending
         // placement retained until saved into a portable snapshot. Automatic scores never select it.
-        internal static RecordedScore RecordCore(string source, int? verseIndex, CancellationToken ct, bool compact = true, SKColor? textColor = null, bool measureOnly = false, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool captureElements = false, bool legacyEndingLayout = false, bool legacyLowDotLayout = false, bool legacyLyricPunctuation = false, bool legacyArcLayout = false, bool legacyMeasureAlignment = false, bool legacyCompactGrid = false)
+        internal static RecordedScore RecordCore(string source, int? verseIndex, CancellationToken ct, bool compact = true, SKColor? textColor = null, bool measureOnly = false, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool captureElements = false, bool legacyEndingLayout = false, bool legacyLowDotLayout = false, bool legacyLyricPunctuation = false, bool legacyArcLayout = false, bool legacyMeasureAlignment = false, bool legacyCompactGrid = false, SKColor? lyricColor = null)
         {
             renderStyle = StructuredScoreRenderStyle.ForCurrentEngine(renderStyle); renderStyle?.Validate();
             if (renderStyle?.IsAdaptive == true && !renderStyle.AdaptiveResolved)
@@ -759,6 +759,8 @@ namespace ImageColorChanger.Services.OnlineScores
             var verseLabels = new List<RecordedScore.VerseLabel>();
             using var paint = new SKPaint { Color = textColor ?? SKColors.Black, IsAntialias = true };
             using var stroke = new SKPaint { Color = textColor ?? SKColors.Black, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 2.4f };
+            using var lyricPaint = new SKPaint { Color = lyricColor ?? paint.Color, IsAntialias = true };
+            using var lyricStroke = new SKPaint { Color = lyricPaint.Color, IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = stroke.StrokeWidth };
             // Older medium snapshots only allowed up to five bands, including custom expansion caps.
             // Preserve their exact geometry; the new capacity explicitly selects compact page packing.
             bool compactPageLayout = renderStyle?.BasePresetId == "medium-print-4x3-v1" &&
@@ -901,15 +903,15 @@ namespace ImageColorChanger.Services.OnlineScores
                         ScoreCanvasRecording.Split(canvas, elements, "lyric", cell.Text, lyricBounds, row.Baseline, (target, parts) =>
                         {
                         for (int i = 0; i < lines.Count; i++)
-                        { float y = lyricY + i * lyricStep; if (cell.LeftAligned) CanvasText(target, parts, lines[i], n.X - font.Size / 2, y, font, paint, -1, row.Baseline); else if (compact) DrawProjectionLyric(target, lines[i], n.X, y, font, paint, UseCompactLyricPunctuation(renderStyle), parts, row.Baseline, legacyLyricPunctuation); else CanvasText(target, parts, lines[i], n.X, y, font, paint, 0, row.Baseline); if (cell.Underline) { float start = cell.LeftAligned ? n.X - font.Size / 2 : n.X - font.MeasureText(lines[i]) / 2; ScoreCanvasRecording.Draw(target, parts, "line", "歌词下划线", new(start, y + 5, start + font.MeasureText(lines[i]), y + 9), row.Baseline, child => child.DrawLine(start, y + 7, start + font.MeasureText(lines[i]), y + 7, stroke)); } }
+                        { float y = lyricY + i * lyricStep; if (cell.LeftAligned) CanvasText(target, parts, lines[i], n.X - font.Size / 2, y, font, lyricPaint, -1, row.Baseline); else if (compact) DrawProjectionLyric(target, lines[i], n.X, y, font, lyricPaint, UseCompactLyricPunctuation(renderStyle), parts, row.Baseline, legacyLyricPunctuation); else CanvasText(target, parts, lines[i], n.X, y, font, lyricPaint, 0, row.Baseline); if (cell.Underline) { float start = cell.LeftAligned ? n.X - font.Size / 2 : n.X - font.MeasureText(lines[i]) / 2; ScoreCanvasRecording.Draw(target, parts, "line", "歌词下划线", new(start, y + 5, start + font.MeasureText(lines[i]), y + 9), row.Baseline, child => child.DrawLine(start, y + 7, start + font.MeasureText(lines[i]), y + 7, lyricStroke)); } }
                         if (cell.HoldCells > 0)
-                        { var end = row.Notes.LastOrDefault(e => e.LyricIndex >= n.LyricIndex && e.LyricIndex <= n.LyricIndex + cell.HoldCells) ?? n; float start=n.X+font.MeasureText(lines[^1])/2+5; ScoreCanvasRecording.Draw(target, parts, "line", "歌词延长线", new(start,lyricY+5,end.X+12,lyricY+9), row.Baseline, child=>child.DrawLine(start,lyricY+7,end.X+12,lyricY+7,stroke)); }
-                        if (cell.Head.Length > 0) DrawLyricHead(target, cell, lines[0], n.X, lyricY, font, paint, metrics, UseCompactLyricPunctuation(renderStyle), parts, row.Baseline);
+                        { var end = row.Notes.LastOrDefault(e => e.LyricIndex >= n.LyricIndex && e.LyricIndex <= n.LyricIndex + cell.HoldCells) ?? n; float start=n.X+font.MeasureText(lines[^1])/2+5; ScoreCanvasRecording.Draw(target, parts, "line", "歌词延长线", new(start,lyricY+5,end.X+12,lyricY+9), row.Baseline, child=>child.DrawLine(start,lyricY+7,end.X+12,lyricY+7,lyricStroke)); }
+                        if (cell.Head.Length > 0) DrawLyricHead(target, cell, lines[0], n.X, lyricY, font, lyricPaint, metrics, UseCompactLyricPunctuation(renderStyle), parts, row.Baseline);
                         });
                     }
                     if (compact)
                         verseLabels.Add(new(layout.Bands.FindIndex(b => row.Baseline >= b.Top && row.Baseline < b.Bottom), verse.Label, lyricY, verse.LabelGap, words.Size, row.LabelRight));
-                    else CaptureText(verse.Label, 22, lyricY, words, -1);
+                    else CanvasText(canvas, elements, verse.Label, 22, lyricY, words, lyricPaint, -1, row.Baseline, "label");
                     lyricY += maxLines * lyricStep + (compact ? 0 : 8);
                 }
                 if (row.Segment != null && row.Segment.Bracket != '\0')

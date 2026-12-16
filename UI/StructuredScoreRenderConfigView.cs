@@ -68,6 +68,7 @@ namespace ImageColorChanger.UI
             dimensions=new TextBlock{Text=$"{style.Snapshot.PageWidth} × {style.Snapshot.PageHeight} px · 上限 {style.Snapshot.MaximumBandsPerPage} 行"+(model.IsDirty?" · 已调整":""),FontSize=12,Foreground=Brushes.SlateGray,Margin=new Thickness(0,5,0,4)};common.Children.Add(dimensions);
             chords.Margin=new Thickness(0,6,0,10);common.Children.Add(chords);
             if(style.BasePresetId=="adaptive-4x3-v1") common.Children.Add(new TextBlock{Text="全曲统一字号，联合选择弹性间距、完整小节断行与分页。切换方案会重新规划自动布局；旧人工方案另存保留，Portable仍冻结。",FontSize=12,TextWrapping=TextWrapping.Wrap,Foreground=Brushes.SlateGray,Margin=new Thickness(0,4,0,4)});
+            Label("谱面配色");color.Width=double.NaN;color.Margin=new Thickness(0,0,0,6);fields.Children.Add(color);
             Label("字体与字号（输出 px）");
             Font("标题字体",s=>s.FontRoles.Title,(s,r)=>s.FontRoles.Title=r);
             Number(fields,"标题大小",43.2,155.52,s=>s.TitleSizePx,(s,v)=>s.TitleSizePx=v);
@@ -75,7 +76,6 @@ namespace ImageColorChanger.UI
             Number(fields,style.BasePresetId=="adaptive-4x3-v1"?"正文搜索上限（42.24～58）":"歌词大小",style.BasePresetId=="adaptive-4x3-v1"?42.24:31.68,style.BasePresetId=="adaptive-4x3-v1"?58:114.048,s=>s.LyricSizePx,(s,v)=>{s.LyricSizePx=v;if(style.BasePresetId=="adaptive-4x3-v1")s.NoteSizePx=v;s.LyricLineGapPx=Math.Max(s.LyricLineGapPx,v);});
             Font("简谱数字",s=>s.FontRoles.Notes,(s,r)=>s.FontRoles.Notes=r);
             if(style.BasePresetId!="adaptive-4x3-v1")Number(fields,"数字大小",31.68,114.048,s=>s.NoteSizePx,(s,v)=>{s.NoteSizePx=v;s.NoteLyricGapPx=Math.Max(s.NoteLyricGapPx,v);});
-            Label("谱面字色");color.Width=double.NaN;color.Margin=new Thickness(0,0,0,6);fields.Children.Add(color);
             var advanced=new StackPanel();
             var alignOptions=new[]{new Option("居中","Center"),new Option("左对齐","Left"),new Option("右对齐","Right")};
             var align=new ComboBox{ItemsSource=alignOptions,SelectedItem=alignOptions.First(o=>o.Value==style.Snapshot.TitleAlignment),ToolTip="标题对齐",MinHeight=30,Foreground=Foreground};advanced.Children.Add(new TextBlock{Text="标题对齐",FontSize=12});advanced.Children.Add(align);align.SelectionChanged+=(_,_)=>{if(!loading)model.Edit(s=>s.TitleAlignment=((Option)align.SelectedItem).Value,"标题对齐");};

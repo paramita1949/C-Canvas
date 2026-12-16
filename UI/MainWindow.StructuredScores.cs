@@ -338,7 +338,7 @@ namespace ImageColorChanger.UI
         {
             if (BtnColorEffect != null)
             {
-                BtnColorEffect.ToolTip = structured ? "选择歌谱文字颜色（直接绘制）" : "切换颜色效果";
+                BtnColorEffect.ToolTip = structured ? "选择音符颜色；歌词可在右键「码谱颜色」中单独设置" : "切换颜色效果";
                 if (BtnColorEffect.Content is StackPanel colorContent)
                     foreach (var label in colorContent.Children.OfType<TextBlock>()) label.Text = structured ? "字色" : "变色";
             }
@@ -377,6 +377,7 @@ namespace ImageColorChanger.UI
         {
             if (!Dispatcher.CheckAccess()) { _ = Dispatcher.BeginInvoke((Action)RefreshStructuredScoreTextColor); return; }
             ResetStructuredViews();
+            _projectionManager?.ClearProjectionCache();
             _ = RefreshStructuredScoreColorAsync();
         }
 
@@ -422,35 +423,91 @@ namespace ImageColorChanger.UI
             }
         }
 
-        private Task SetStructuredScoreTextColorAsync(string hex)
+        private Task SetStructuredScoreTextColorAsync(string hex, bool lyrics = false)
         {
             try
             {
-                (_configManager ?? Core.ConfigManager.Instance).StructuredScoreTextColor = hex;
+                var config = _configManager ?? Core.ConfigManager.Instance;
+                if (lyrics) config.StructuredScoreLyricColor = hex;
+                else config.StructuredScoreTextColor = hex;
             }
-            catch (Exception ex) { ShowStatus("全局码谱字色未保存：" + ex.Message); }
+            catch (Exception ex) { ShowStatus("码谱颜色未保存：" + ex.Message); }
             return Task.CompletedTask;
         }
 
         private MenuItem BuildStructuredScoreTextColorMenu()
         {
-            var menu = new MenuItem { Header = "码谱颜色", ToolTip = "字色对全部代码歌谱生效，并在重启后保留" };
+            var menu = new MenuItem { Header = "码谱颜色", ToolTip = "音符与歌词可同色或分别配色，对全部码谱生效，重启后保留" };
+            var config = _configManager ?? Core.ConfigManager.Instance;
+            string anchor = _structuredScoreAnchor;
+            var buttons = new Grid();
+            buttons.ColumnDefinitions.Add(new ColumnDefinition());
+            buttons.ColumnDefinitions.Add(new ColumnDefinition());
+            var sameButton = new System.Windows.Controls.Button { Content = "同色", ToolTip = "音符与歌词共用一种颜色" };
+            var splitButton = new System.Windows.Controls.Button { Content = "分色", ToolTip = "音符与歌词分别设置颜色" };
+            foreach (var button in new[] { sameButton, splitButton })
+            {
+                button.SetResourceReference(FrameworkElement.StyleProperty, "ScoreColorModeButtonStyle");
+                System.Windows.Automation.AutomationProperties.SetName(button, "码谱" + button.Content);
+            }
+            buttons.Children.Add(sameButton);
+            Grid.SetColumn(splitButton, 1); buttons.Children.Add(splitButton);
+            var bar = new Border { Child = buttons, MinWidth = 164, Padding = new Thickness(3), CornerRadius = new CornerRadius(8) };
+            bar.SetResourceReference(Border.BackgroundProperty, "BrushMenuHover");
+            var mode = new MenuItem { Header = bar, StaysOpenOnClick = true, Focusable = false };
+            mode.SetResourceReference(FrameworkElement.StyleProperty, "ScoreColorModeMenuItemStyle");
+            menu.Items.Add(mode);
+            menu.Items.Add(new Separator());
+
+            bool IsCurrent() => _structuredScore != null && anchor == _structuredScoreAnchor && anchor == _imagePath;
+            void RefreshChoices()
+            {
+                bool same = config.StructuredScoreLyricColor == null;
+                sameButton.Tag = same; splitButton.Tag = !same;
+                // 保留按钮本身，切换后立即更新下面的色盘，不关闭菜单或丢失按钮焦点。
+                while (menu.Items.Count > 2) menu.Items.RemoveAt(2);
+                menu.Items.Add(BuildStructuredScoreColorChoices(same ? "音符与歌词颜色" : "音符颜色", false));
+                if (!same) menu.Items.Add(BuildStructuredScoreColorChoices("歌词颜色", true));
+            }
+            void SetMode(bool same, RoutedEventArgs e)
+            {
+                e.Handled = true;
+                if (!IsCurrent()) return;
+                try
+                {
+                    if ((config.StructuredScoreLyricColor == null) != same)
+                        config.StructuredScoreLyricColor = same ? null : config.StructuredScoreTextColor;
+                    RefreshChoices();
+                }
+                catch (Exception ex) { ShowStatus("码谱颜色未保存：" + ex.Message); }
+            }
+            sameButton.Click += (_, e) => SetMode(true, e);
+            splitButton.Click += (_, e) => SetMode(false, e);
+            menu.SubmenuOpened += (_, e) => { if (ReferenceEquals(e.OriginalSource, menu) && IsCurrent()) RefreshChoices(); };
+            RefreshChoices();
+            return menu;
+        }
+
+        private MenuItem BuildStructuredScoreColorChoices(string title, bool lyrics)
+        {
+            var menu = new MenuItem { Header = title };
             string anchor = _structuredScoreAnchor;
             var color = ResolveStructuredTextColor(_structuredScore);
-            foreach (var choice in new[] { ("黄色", "#FFFF00"), ("秋麒麟", "#DAA520"), ("白色", "#FFFFFF"), ("黑色", "#000000") })
+            if (lyrics) color = StructuredScoreDocument.ResolveLyricColor(color);
+            foreach (var choice in (_configManager ?? Core.ConfigManager.Instance).GetStructuredScoreColorPresets())
             {
-                string hex = choice.Item2;
-                var item = new MenuItem { Header = choice.Item1, Tag = hex, IsCheckable = true,
+                string hex = $"#{choice.R:X2}{choice.G:X2}{choice.B:X2}";
+                var item = new MenuItem { Header = choice.Name, Tag = hex, IsCheckable = true,
                     IsChecked = color == StructuredScoreDocument.ParseTextColor(hex) };
                 item.Click += async (_, _) =>
                 {
-                    if (_structuredScoreAnchor == anchor) await SetStructuredScoreTextColorAsync(hex);
+                    if (_structuredScoreAnchor == anchor) await SetStructuredScoreTextColorAsync(hex, lyrics);
                 };
                 menu.Items.Add(item);
             }
             menu.Items.Add(new Separator());
             var more = new MenuItem { Header = "自定义颜色" };
-            more.Click += (_, _) => { if (_structuredScoreAnchor == anchor) OpenColorPicker(structuredScore: true); };
+            more.Click += (_, _) => { if (_structuredScoreAnchor == anchor) OpenColorPicker(structuredScore: true, structuredLyrics: lyrics); };
             menu.Items.Add(more);
             return menu;
         }
@@ -464,6 +521,7 @@ namespace ImageColorChanger.UI
             if (snapshot.ManualPaginationProfiles != null && snapshot.CanvasEdits?.Portable?.Matches(snapshot) != true)
                 StructuredScorePaginationProfiles.Restore(snapshot, snapshot.PaginationGeometry(snapshot.RenderStyleOverride));
             var color = ResolveStructuredTextColor(snapshot);
+            var lyricColor = StructuredScoreDocument.ResolveLyricColor(color);
             bool invert = _isColorEffectEnabled;
             string key = StructuredViewKey(snapshot);
             if (_structuredViews.TryGetValue(key, out var existing) && !existing.IsFaulted && !existing.IsCanceled &&
@@ -531,7 +589,7 @@ namespace ImageColorChanger.UI
                                 }
                                 catch { frame.Bitmap.Dispose(); throw; }
                             }
-                        });
+                        }, lyricColor: lyricColor);
                         if (cancellation.IsCancellationRequested) CompleteCancellation();
                         else renderCompletion.TrySetResult(rendered);
                     }

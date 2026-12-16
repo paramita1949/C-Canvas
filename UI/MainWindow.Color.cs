@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Media;
 using SkiaSharp;
+using ImageColorChanger.Services.OnlineScores;
 
 namespace ImageColorChanger.UI
 {
@@ -22,7 +23,7 @@ namespace ImageColorChanger.UI
                 return;
             }
 
-            if (_structuredScore != null && !_structuredShowingImage)
+            if (_structuredScore != null && _structuredScoreAnchor == _imagePath && !_structuredShowingImage)
             {
                 OpenColorPicker();
                 return;
@@ -52,13 +53,16 @@ namespace ImageColorChanger.UI
         }
 
 
-        private void OpenColorPicker(bool structuredScore = false)
+        private void OpenColorPicker(bool structuredScore = false, bool structuredLyrics = false)
         {
-            bool useStructuredColor = structuredScore || _structuredScore != null && !_structuredShowingImage;
+            bool useStructuredColor = structuredScore ||
+                _structuredScore != null && _structuredScoreAnchor == _imagePath && !_structuredShowingImage;
             using (var colorDialog = new System.Windows.Forms.ColorDialog())
             {
                 // 设置当前颜色
-                var initial = useStructuredColor ? ResolveStructuredTextColor(_structuredScore) : _currentTargetColor;
+                var initial = useStructuredColor
+                    ? structuredLyrics ? StructuredScoreDocument.ResolveLyricColor(ResolveStructuredTextColor(_structuredScore)) : ResolveStructuredTextColor(_structuredScore)
+                    : _currentTargetColor;
                 colorDialog.Color = System.Drawing.Color.FromArgb(initial.Red, initial.Green, initial.Blue);
                 
                 colorDialog.AllowFullOpen = true;
@@ -69,7 +73,7 @@ namespace ImageColorChanger.UI
                     var selectedColor = colorDialog.Color;
                     if (useStructuredColor)
                     {
-                        _ = SetStructuredScoreTextColorAsync($"#{selectedColor.R:X2}{selectedColor.G:X2}{selectedColor.B:X2}");
+                        _ = SetStructuredScoreTextColorAsync($"#{selectedColor.R:X2}{selectedColor.G:X2}{selectedColor.B:X2}", structuredLyrics);
                         return;
                     }
                     _currentTargetColor = new SKColor(selectedColor.R, selectedColor.G, selectedColor.B);

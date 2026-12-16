@@ -253,7 +253,7 @@ namespace ImageColorChanger.Services.OnlineScores
             return CacheKey(text, TextBackground(text));
         }
 
-        private string CacheKey(SKColor text, SKColor background, StructuredScoreRenderStyle renderStyle=null,bool transparentSurface=false, bool? chords=null)
+        private string CacheKey(SKColor text, SKColor background, StructuredScoreRenderStyle renderStyle=null,bool transparentSurface=false, bool? chords=null, SKColor? lyricColor=null)
         {
             Validate();
             // 页面不参与排版缓存；字体/排版实现变更必须提升此版本。
@@ -264,11 +264,18 @@ namespace ImageColorChanger.Services.OnlineScores
             if(renderStyle!=null||transparentSurface)background=SKColors.Transparent;
             var plan = Layout == StructuredScoreLayout.Paginated ? PageLines : Layout == StructuredScoreLayout.Combined && CombinedPageLines != null ? new[] { CombinedPageLines } : null;
             bool manual = Layout == StructuredScoreLayout.Paginated ? PageLinesManual == true : Layout == StructuredScoreLayout.Combined && CombinedPageLinesManual == true;
-            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CurrentRenderRevision + "|" + geometry + "|" + (renderStyle==null&&!transparentSurface?"opaque":"premul-transparent") + "|" + text + "|" + background + "|" + (chords ?? EffectiveRenderChords) + "|" + Layout + "|" + manual + "|" + JsonSerializer.Serialize(plan) + "|" + Notation + "|canvas=" + JsonSerializer.Serialize(CanvasEdits))));
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CurrentRenderRevision + "|" + geometry + "|" + (renderStyle==null&&!transparentSurface?"opaque":"premul-transparent") + "|" + text + "|lyrics=" + (lyricColor ?? ResolveLyricColor(text)) + "|" + background + "|" + (chords ?? EffectiveRenderChords) + "|" + Layout + "|" + manual + "|" + JsonSerializer.Serialize(plan) + "|" + Notation + "|canvas=" + JsonSerializer.Serialize(CanvasEdits))));
+        }
+
+        /// <summary>未单独设置歌词颜色时，跟随本次渲染的音符颜色。</summary>
+        public static SKColor ResolveLyricColor(SKColor noteColor)
+        {
+            string lyric = Core.ConfigManager.Instance.StructuredScoreLyricColor;
+            return lyric == null ? noteColor : ParseTextColor(lyric);
         }
 
         public string CanvasProfileKey() => StructuredScoreCanvasEdits.Key(this, EffectiveRenderStyle);
-        public IReadOnlyList<StructuredScoreCanvasPage> CreateCanvas(SKColor color, CancellationToken ct)
+        public IReadOnlyList<StructuredScoreCanvasPage> CreateCanvas(SKColor color, CancellationToken ct, SKColor? lyricColor = null)
         {
             Validate();
             if (CanvasEdits?.Portable?.Matches(this) == true)
@@ -277,7 +284,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 try { StructuredScoreChorusLink.AttachLegacy(this, pages, ct); return pages; }
                 catch { foreach (var page in pages) page.Dispose(); throw; }
             }
-            return StructuredScoreLayoutRenderer.CreateCanvas(this, color, ct);
+            return StructuredScoreLayoutRenderer.CreateCanvas(this, color, ct, lyricColor ?? ResolveLyricColor(color));
         }
 
         public IReadOnlyList<string> Render(CancellationToken ct)
@@ -286,31 +293,34 @@ namespace ImageColorChanger.Services.OnlineScores
             return RenderWithColors(text, TextBackground(text), ct);
         }
 
-        public IReadOnlyList<string> RenderWithColors(SKColor text, SKColor background, CancellationToken ct)
+        public IReadOnlyList<string> RenderWithColors(SKColor text, SKColor background, CancellationToken ct, SKColor? lyricColor = null)
         {
             Validate();
             var renderStyle=EffectiveRenderStyle;
             bool renderChords = EffectiveRenderChords;
             PreparePageLinesCore(ct,renderStyle,renderChords);
-            string key = CacheKey(text, background,renderStyle,chords:renderChords);
-            lock (CacheGates.GetOrAdd(key, _ => new object())) return RenderCore(ct, key, text, background, renderStyle:renderStyle,renderChords:renderChords);
+            lyricColor ??= ResolveLyricColor(text);
+            string key = CacheKey(text, background,renderStyle,chords:renderChords,lyricColor:lyricColor);
+            lock (CacheGates.GetOrAdd(key, _ => new object())) return RenderCore(ct, key, text, background, renderStyle:renderStyle,renderChords:renderChords,lyricColor:lyricColor);
         }
-        internal IReadOnlyList<string> RenderForDisplay(SKColor text, SKColor background, CancellationToken ct, Action<IReadOnlyList<string>, int> pageReady)
+        internal IReadOnlyList<string> RenderForDisplay(SKColor text, SKColor background, CancellationToken ct, Action<IReadOnlyList<string>, int> pageReady, SKColor? lyricColor = null)
         {
             var renderStyle=EffectiveRenderStyle;
             bool renderChords = EffectiveRenderChords;
             PreparePageLinesCore(ct,renderStyle,renderChords);
-            string key = CacheKey(text, background,renderStyle,true,renderChords);
-            lock (CacheGates.GetOrAdd(key, _ => new object())) return RenderCore(ct, key, text, background, pageReady, renderStyle:renderStyle,transparentSurface:true,renderChords:renderChords);
+            lyricColor ??= ResolveLyricColor(text);
+            string key = CacheKey(text, background,renderStyle,true,renderChords,lyricColor);
+            lock (CacheGates.GetOrAdd(key, _ => new object())) return RenderCore(ct, key, text, background, pageReady, renderStyle:renderStyle,transparentSurface:true,renderChords:renderChords,lyricColor:lyricColor);
         }
         internal IReadOnlyList<string> RenderForDisplayMemory(SKColor text, SKColor background, CancellationToken ct,
-            Action<IReadOnlyList<string>, int> pageReady, Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady)
+            Action<IReadOnlyList<string>, int> pageReady, Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady, SKColor? lyricColor = null)
         {
             var renderStyle=EffectiveRenderStyle;
             bool renderChords = EffectiveRenderChords;
             PreparePageLinesCore(ct,renderStyle,renderChords);
-            string key = CacheKey(text, background,renderStyle,true,renderChords);
-            lock (CacheGates.GetOrAdd(key, _ => new object())) return RenderCore(ct, key, text, background, pageReady, firstBitmapReady, renderStyle, true,renderChords);
+            lyricColor ??= ResolveLyricColor(text);
+            string key = CacheKey(text, background,renderStyle,true,renderChords,lyricColor);
+            lock (CacheGates.GetOrAdd(key, _ => new object())) return RenderCore(ct, key, text, background, pageReady, firstBitmapReady, renderStyle, true,renderChords,lyricColor);
         }
 
         /// <summary>统一旧数字来源并迁移过期自动方案；人工覆盖保留，无效覆盖仍拒绝。</summary>
@@ -443,7 +453,7 @@ namespace ImageColorChanger.Services.OnlineScores
         }
 
         private IReadOnlyList<string> RenderCore(CancellationToken ct, string key, SKColor text, SKColor background, Action<IReadOnlyList<string>, int> pageReady = null,
-            Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady = null, StructuredScoreRenderStyle renderStyle=null,bool transparentSurface=false, bool renderChords=false)
+            Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady = null, StructuredScoreRenderStyle renderStyle=null,bool transparentSurface=false, bool renderChords=false, SKColor? lyricColor=null)
         {
             Validate(); ct.ThrowIfCancellationRequested();
             string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CanvasCast", "StructuredScores", key);
@@ -484,9 +494,9 @@ namespace ImageColorChanger.Services.OnlineScores
                 }
                 var paths = CanvasEdits?.Portable?.Matches(this) == true
                     ? CanvasEdits.Portable.Render(CanvasEdits, stage, transparentSurface, ct, pageReady == null ? null : PublishPage, firstBitmapReady == null ? null : PublishBitmap)
-                    : pageReady == null ? StructuredScoreLayoutRenderer.Render(Notation, Layout, stage, ct, plan, text, background, ignoreSourcePageBreaks: manual, renderChords: renderChords, renderStyle:renderStyle, transparentSurface:transparentSurface, canvasEdits:CanvasEdits, canvasProfile:StructuredScoreCanvasEdits.Key(this, renderStyle, renderChords))
+                    : pageReady == null ? StructuredScoreLayoutRenderer.Render(Notation, Layout, stage, ct, plan, text, background, ignoreSourcePageBreaks: manual, renderChords: renderChords, renderStyle:renderStyle, transparentSurface:transparentSurface, canvasEdits:CanvasEdits, canvasProfile:StructuredScoreCanvasEdits.Key(this, renderStyle, renderChords), lyricColor:lyricColor)
                     : StructuredScoreLayoutRenderer.RenderProgressively(Notation, Layout, stage, ct, plan, text, background, manual, PublishPage,
-                        firstBitmapReady == null ? null : PublishBitmap, renderChords: renderChords, renderStyle:renderStyle, transparentSurface:transparentSurface, preferredPage:firstBitmapReady==null?Page:0, canvasEdits:CanvasEdits, canvasProfile:StructuredScoreCanvasEdits.Key(this, renderStyle, renderChords));
+                        firstBitmapReady == null ? null : PublishBitmap, renderChords: renderChords, renderStyle:renderStyle, transparentSurface:transparentSurface, preferredPage:firstBitmapReady==null?Page:0, canvasEdits:CanvasEdits, canvasProfile:StructuredScoreCanvasEdits.Key(this, renderStyle, renderChords), lyricColor:lyricColor);
                 // 后台显示返回空结果表示主动停止；不写成功索引，不将半套分页当作完成。
                 if (pageReady != null && ct.IsCancellationRequested) return Array.Empty<string>();
                 ct.ThrowIfCancellationRequested(); Directory.CreateDirectory(directory);

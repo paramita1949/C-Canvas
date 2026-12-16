@@ -170,7 +170,7 @@ namespace ImageColorChanger.UI
                 return false;
             }
 
-            BuildFolderColorMenu(contextMenu, item, folderMenuState);
+            BuildFolderOriginalAndColorMenus(contextMenu, item, folderMenuState);
             BuildFolderPlayModeMenu(contextMenu, item, folderMenuState);
             BuildFolderSortAndActionMenus(contextMenu, item, folderMenuState);
             BuildStructuredScoreFolderMenu(contextMenu, item);
@@ -224,12 +224,28 @@ namespace ImageColorChanger.UI
             return active ?? (expanded.Length == 1 ? expanded[0] : null);
         }
 
-        private void BuildFolderColorMenu(ContextMenu contextMenu, ProjectTreeItem item, ProjectTreeFolderMenuState folderMenuState)
+        private void BuildFolderOriginalAndColorMenus(ContextMenu contextMenu, ProjectTreeItem item, ProjectTreeFolderMenuState folderMenuState)
         {
             if (!folderMenuState.HasImages)
             {
                 return;
             }
+
+            if (folderMenuState.HasFolderOriginalMark)
+            {
+                contextMenu.Items.Add(CreateIconMenuItem("取消原图", "IconLucideUndo2", () => UnmarkOriginalFolder(item)));
+            }
+            else
+            {
+                var originalMode = CreateIconSubMenuItem("原图模式", "IconLucideImage");
+                originalMode.Items.Add(CreateIconMenuItem("循环模式", "IconLucideRepeat",
+                    () => MarkFolderAsOriginal(item, MarkType.Loop)));
+                originalMode.Items.Add(CreateIconMenuItem("顺序模式", "IconLucideAlignStartVertical",
+                    () => MarkFolderAsOriginal(item, MarkType.Sequence)));
+                contextMenu.Items.Add(originalMode);
+            }
+
+            contextMenu.Items.Add(new Separator());
 
             if (folderMenuState.HasColorEffectMark)
             {

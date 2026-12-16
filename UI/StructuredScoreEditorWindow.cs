@@ -29,7 +29,12 @@ namespace ImageColorChanger.UI
     public sealed class StructuredScoreEditorWindow : Window
     {
         private readonly TextBox _title, _notation, _pageMarks;
-        private readonly ComboBox _layout, _textColor;
+        private readonly ComboBox _layout, _textColor, _lyricColor;
+        private readonly Button _sameScoreColor, _separateScoreColor;
+        private readonly Border _colorModeBar;
+        private readonly TextBlock _noteColorLabel;
+        private readonly StackPanel _lyricColorRow;
+        private readonly StackPanel _scoreColors;
         private readonly CheckBox _renderChords;
         private readonly ComboBoxItem _combinedLayoutItem;
         private string _textColorHex;
@@ -121,13 +126,37 @@ namespace ImageColorChanger.UI
             _layout.Items.Add(new ComboBoxItem { Content = "长页" });
             _layout.SelectedIndex = (int)document.Layout;
             System.Windows.Automation.AutomationProperties.SetName(_layout, "显示版式");
-            var choices = new List<ColorChoice> { new("黄色", "#FFFF00"), new("秋麒麟", "#DAA520"), new("白色", "#FFFFFF"), new("黑色", "#000000") };
-            if (_textColorHex != null && !choices.Any(c => c.Hex == _textColorHex)) choices.Add(new("自定义", _textColorHex));
-            choices.Add(new("更多色盘…", "custom"));
-            _textColor = new ComboBox { Width = 132, ItemsSource = choices, SelectedItem = choices.First(c => c.Hex == _textColorHex),
-                ItemTemplate = (DataTemplate)Resources["ScoreEditorColorChoice"],
-                ToolTip = "全局码谱字色，选择立即保存，对全部代码歌谱生效。" };
-            System.Windows.Automation.AutomationProperties.SetName(_textColor, "歌谱字色");
+            _textColor = CreateScoreColorPicker(_textColorHex, "音符颜色");
+            var globalColors = Core.ConfigManager.Instance;
+            _lyricColor = CreateScoreColorPicker(globalColors.StructuredScoreLyricColor ?? _textColorHex, "歌词颜色");
+            _scoreColors = new StackPanel();
+            var colorModes = new Grid();
+            colorModes.ColumnDefinitions.Add(new ColumnDefinition());
+            colorModes.ColumnDefinitions.Add(new ColumnDefinition());
+            _sameScoreColor = MakeButton("同色");
+            _separateScoreColor = MakeButton("分色");
+            foreach (var button in new[] { _sameScoreColor, _separateScoreColor })
+            {
+                button.Margin = new Thickness(0); button.Padding = new Thickness(10, 4, 10, 4);
+                button.MinHeight = 30; button.MinWidth = 0; button.FontSize = 13;
+            }
+            _sameScoreColor.ToolTip = "音符与歌词共用一种颜色";
+            _separateScoreColor.ToolTip = "音符与歌词分别设置颜色";
+            System.Windows.Automation.AutomationProperties.SetName(_sameScoreColor, "音符歌词同色");
+            System.Windows.Automation.AutomationProperties.SetName(_separateScoreColor, "音符歌词分色");
+            colorModes.Children.Add(_sameScoreColor);
+            Grid.SetColumn(_separateScoreColor, 1); colorModes.Children.Add(_separateScoreColor);
+            _colorModeBar = new Border { Child = colorModes, Background = EditorBrush("#E7EAF0"),
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(3), Margin = new Thickness(0, 0, 0, 10) };
+            _scoreColors.Children.Add(_colorModeBar);
+            _noteColorLabel = new TextBlock { Text = "音符颜色", Margin = new Thickness(0, 0, 0, 4) };
+            _scoreColors.Children.Add(_noteColorLabel);
+            _scoreColors.Children.Add(_textColor);
+            _lyricColorRow = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+            _lyricColorRow.Children.Add(new TextBlock { Text = "歌词颜色", Margin = new Thickness(0, 0, 0, 4) });
+            _lyricColorRow.Children.Add(_lyricColor);
+            _scoreColors.Children.Add(_lyricColorRow);
+            UpdateScoreColorControls();
             var numberRow = new StackPanel { Orientation = Orientation.Horizontal }; tools.Children.Add(numberRow);
             numberRow.Children.Add(new TextBlock { Text = "分页脚本", Foreground = EditorBrush("#5C6474"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
             _pageMarks = new TextBox { Width = 172, MaxWidth = 220, AcceptsReturn = false, FontFamily = new FontFamily("Consolas"), FontSize = 17,
@@ -204,7 +233,7 @@ namespace ImageColorChanger.UI
             _body.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(310)});
             _labels.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(10)});
             _labels.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(310)});
-            _configView=new StructuredScoreRenderConfigView(_configModel,_textColor,_renderChords);
+            _configView=new StructuredScoreRenderConfigView(_configModel,_scoreColors,_renderChords);
             _configPane=new Border{Child=_configView,Background=Brushes.White,CornerRadius=new CornerRadius(14),ClipToBounds=true};Grid.SetColumn(_configPane,4);_body.Children.Add(_configPane);
             _configSplitter=new GridSplitter{Width=5,HorizontalAlignment=HorizontalAlignment.Center,ResizeDirection=GridResizeDirection.Columns,ResizeBehavior=GridResizeBehavior.PreviousAndNext,Background=EditorBrush("#DCE3EC"),ShowsPreview=true,Cursor=System.Windows.Input.Cursors.SizeWE};Grid.SetColumn(_configSplitter,3);_body.Children.Add(_configSplitter);
             _configView.CloseRequested+=()=>{_configOpen=false;UpdateConfigLayout();};
@@ -230,41 +259,11 @@ namespace ImageColorChanger.UI
                 if (_analyzedNotation != _notation.Text) await AnalyzeAsync(true);
                 if (_analyzedNotation == _notation.Text) await ApplyNumbersAsync();
             };
-            _textColor.SelectionChanged += (_, _) =>
-            {
-                if (_suppressChanges) return;
-                string previousColor = _textColorHex;
-                var selected = (ColorChoice)_textColor.SelectedItem;
-                if (selected?.Hex == "custom")
-                {
-                    using var dialog = new System.Windows.Forms.ColorDialog { FullOpen = true };
-                    var color = StructuredScoreDocument.ParseTextColor(_textColorHex ?? _defaultTextColor);
-                    dialog.Color = System.Drawing.Color.FromArgb(color.Red, color.Green, color.Blue);
-                    if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
-                    {
-                        _textColorHex = $"#{dialog.Color.R:X2}{dialog.Color.G:X2}{dialog.Color.B:X2}";
-                        var custom = new ColorChoice("自定义", _textColorHex); choices.Insert(choices.Count - 1, custom);
-                        _suppressChanges = true; _textColor.Items.Refresh(); _textColor.SelectedItem = custom; _suppressChanges = false;
-                    }
-                    else { _suppressChanges = true; _textColor.SelectedItem = choices.First(c => c.Hex == _textColorHex); _suppressChanges = false; return; }
-                }
-                else _textColorHex = selected?.Hex;
-                try { Core.ConfigManager.Instance.StructuredScoreTextColor = _textColorHex; }
-                catch (Exception ex)
-                {
-                    _textColorHex = previousColor;
-                    _suppressChanges = true; _textColor.SelectedItem = choices.First(c => c.Hex == previousColor); _suppressChanges = false;
-                    _status.Text = "全局码谱字色未保存：" + ex.Message;
-                    return;
-                }
-                CancelPreviewWork();
-                _status.Text = "全局码谱字色已保存";
-                if (!_busy && !_needsAnalysis && _configModel.IsValid && _previewPane.Visibility == Visibility.Visible)
-                {
-                    try { _ = RefreshPreviewAsync(ReadEditor()); }
-                    catch (Exception ex) { _status.Text = "字色已保存，预览未刷新：" + ex.Message; }
-                }
-            };
+            _textColor.SelectionChanged += (_, _) => OnScoreColorSelected(_textColor, false);
+            _lyricColor.SelectionChanged += (_, _) => OnScoreColorSelected(_lyricColor, true);
+            _sameScoreColor.Click += (_, _) => SetScoreColorMode(true);
+            _separateScoreColor.Click += (_, _) => SetScoreColorMode(false);
+            Core.ConfigManager.Instance.StructuredScoreTextColorChanged += OnGlobalScoreColorsChanged;
             WriteMarks();
             Loaded += async (_, _) => await AnalyzeAsync(false);
             Closing += async (_, e) =>
@@ -278,7 +277,99 @@ namespace ImageColorChanger.UI
                     if (_save.IsEnabled) _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(Close));
                 }
             };
-            Closed += (_, _) => { Core.ConfigManager.Instance.StructuredScoreRenderChordsChanged-=OnGlobalRenderChordsChanged;Core.ConfigManager.Instance.ImageBackgroundColorChanged-=OnPreviewBackgroundChanged;_closed = true; ++_editVersion; _editTimer.Stop(); _analysisCts?.Cancel(); CancelPreviewWork(); _previewBitmaps.Clear(); };
+            Closed += (_, _) => { Core.ConfigManager.Instance.StructuredScoreTextColorChanged-=OnGlobalScoreColorsChanged;Core.ConfigManager.Instance.StructuredScoreRenderChordsChanged-=OnGlobalRenderChordsChanged;Core.ConfigManager.Instance.ImageBackgroundColorChanged-=OnPreviewBackgroundChanged;_closed = true; ++_editVersion; _editTimer.Stop(); _analysisCts?.Cancel(); CancelPreviewWork(); _previewBitmaps.Clear(); };
+        }
+
+        private ComboBox CreateScoreColorPicker(string hex, string name)
+        {
+            var choices = Core.ConfigManager.Instance.GetStructuredScoreColorPresets()
+                .Select(p => new ColorChoice(p.Name, $"#{p.R:X2}{p.G:X2}{p.B:X2}")).ToList();
+            if (!choices.Any(c => c.Hex == hex)) choices.Add(new("自定义", hex));
+            choices.Add(new("更多色盘…", "custom"));
+            var picker = new ComboBox { ItemsSource = choices, SelectedItem = choices.First(c => c.Hex == hex),
+                ItemTemplate = (DataTemplate)Resources["ScoreEditorColorChoice"], Margin = new Thickness(0, 0, 0, 6),
+                ToolTip = name + "，选择立即保存，对全部码谱生效" };
+            System.Windows.Automation.AutomationProperties.SetName(picker, name);
+            return picker;
+        }
+
+        private void UpdateScoreColorControls()
+        {
+            var config = Core.ConfigManager.Instance;
+            bool previous = _suppressChanges; _suppressChanges = true;
+            try
+            {
+                _textColorHex = config.StructuredScoreTextColor;
+                void Select(ComboBox picker, string hex)
+                {
+                    var choices = (List<ColorChoice>)picker.ItemsSource;
+                    var choice = choices.FirstOrDefault(c => c.Hex == hex);
+                    if (choice == null) { choice = new("自定义", hex); choices.Insert(choices.Count - 1, choice); picker.Items.Refresh(); }
+                    picker.SelectedItem = choice;
+                }
+                Select(_textColor, _textColorHex);
+                Select(_lyricColor, config.StructuredScoreLyricColor ?? _textColorHex);
+                bool same = config.StructuredScoreLyricColor == null;
+                _noteColorLabel.Text = same ? "音符与歌词颜色" : "音符颜色";
+                _lyricColorRow.Visibility = same ? Visibility.Collapsed : Visibility.Visible;
+                void Highlight(Button button, bool active)
+                {
+                    button.Background = active ? EditorBrush("#2563EB") : Brushes.Transparent;
+                    button.Foreground = active ? Brushes.White : EditorBrush("#64748B");
+                    button.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+                }
+                Highlight(_sameScoreColor, same); Highlight(_separateScoreColor, !same);
+            }
+            finally { _suppressChanges = previous; }
+        }
+
+        private void OnScoreColorSelected(ComboBox picker, bool lyrics)
+        {
+            if (_suppressChanges || _closed || picker.SelectedItem is not ColorChoice selected) return;
+            string hex = selected.Hex;
+            if (hex == "custom")
+            {
+                using var dialog = new System.Windows.Forms.ColorDialog { FullOpen = true };
+                var config = Core.ConfigManager.Instance;
+                var color = StructuredScoreDocument.ParseTextColor(lyrics ? config.StructuredScoreLyricColor ?? config.StructuredScoreTextColor : config.StructuredScoreTextColor);
+                dialog.Color = System.Drawing.Color.FromArgb(color.Red, color.Green, color.Blue);
+                if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) { UpdateScoreColorControls(); return; }
+                hex = $"#{dialog.Color.R:X2}{dialog.Color.G:X2}{dialog.Color.B:X2}";
+            }
+            try
+            {
+                if (lyrics) Core.ConfigManager.Instance.StructuredScoreLyricColor = hex;
+                else Core.ConfigManager.Instance.StructuredScoreTextColor = hex;
+                UpdateScoreColorControls();
+            }
+            catch (Exception ex) { UpdateScoreColorControls(); _status.Text = "码谱颜色未保存：" + ex.Message; }
+        }
+
+        private void SetScoreColorMode(bool same)
+        {
+            if (_suppressChanges || _closed) return;
+            try
+            {
+                var config = Core.ConfigManager.Instance;
+                if ((config.StructuredScoreLyricColor == null) != same)
+                    config.StructuredScoreLyricColor = same ? null : config.StructuredScoreTextColor;
+                UpdateScoreColorControls();
+            }
+            catch (Exception ex) { UpdateScoreColorControls(); _status.Text = "码谱颜色未保存：" + ex.Message; }
+        }
+
+        private void OnGlobalScoreColorsChanged()
+        {
+            if (_closed) return;
+            if (!Dispatcher.CheckAccess()) { _ = Dispatcher.BeginInvoke((Action)OnGlobalScoreColorsChanged); return; }
+            UpdateScoreColorControls();
+            CancelPreviewWork();
+            _status.Text = "码谱颜色已保存";
+            if (!_busy && !_needsAnalysis && _configModel.IsValid && _previewPane.Visibility == Visibility.Visible)
+            {
+                try { _ = RefreshPreviewAsync(ReadEditor()); }
+                catch (Exception ex) { _status.Text = "颜色已保存，预览未刷新：" + ex.Message; }
+            }
         }
 
         private void OnRenderChordsToggled(object sender, RoutedEventArgs e)
@@ -838,6 +929,7 @@ namespace ImageColorChanger.UI
         }
         private static Task<IReadOnlyList<string>> RenderPreviewAsync(StructuredScoreDocument document, SkiaSharp.SKColor color, CancellationToken ct, Action<IReadOnlyList<string>,int> pageReady=null)
         {
+            var lyricColor = StructuredScoreDocument.ResolveLyricColor(color);
             // 编辑预览不是导出：被新输入替代的任务正常结束，不把取消保存变成故障任务。
             // 不传Task.Run的调度取消令牌，让工作体统一观察取消并释放自己的渲染资源。
             return Task.Run<IReadOnlyList<string>>(() =>
@@ -845,7 +937,7 @@ namespace ImageColorChanger.UI
                 if (ct.IsCancellationRequested) return Array.Empty<string>();
                 try
                 {
-                    return document.RenderForDisplay(color, StructuredScoreDocument.TextBackground(color), ct, pageReady ?? ((_, _) => { }));
+                    return document.RenderForDisplay(color, StructuredScoreDocument.TextBackground(color), ct, pageReady ?? ((_, _) => { }), lyricColor);
                 }
                 catch (OperationCanceledException ex) when (ct.IsCancellationRequested && ex.CancellationToken == ct)
                 {

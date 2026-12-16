@@ -302,6 +302,33 @@ namespace ImageColorChanger.Core
             }
         }
 
+        /// <summary>歌词独立颜色；null 表示随音符。无效旧配置也回退为跟随。</summary>
+        public string StructuredScoreLyricColor
+        {
+            get
+            {
+                if (string.IsNullOrWhiteSpace(_config.StructuredScoreLyricColor)) return null;
+                try
+                {
+                    Services.OnlineScores.StructuredScoreDocument.ParseTextColor(_config.StructuredScoreLyricColor);
+                    return _config.StructuredScoreLyricColor.ToUpperInvariant();
+                }
+                catch (Services.OnlineScores.ScoreIntegrationException) { return null; }
+            }
+            set
+            {
+                string normalized = string.IsNullOrWhiteSpace(value) ? null : value.ToUpperInvariant();
+                if (normalized != null) Services.OnlineScores.StructuredScoreDocument.ParseTextColor(normalized);
+                if (_config.StructuredScoreLyricColor == normalized) return;
+                string previous = _config.StructuredScoreLyricColor;
+                _config.StructuredScoreLyricColor = normalized;
+                try { SaveScoreRenderConfig(); }
+                catch { _config.StructuredScoreLyricColor = previous; throw; }
+                // 两种字色共享刷新通知，主显示/投影不会保留旧配色的预备帧。
+                StructuredScoreTextColorChanged?.Invoke();
+            }
+        }
+
         private static string StructuredScoreFolderKey(string scorePath)
         {
             if (string.IsNullOrWhiteSpace(scorePath)) return null;
@@ -1220,6 +1247,15 @@ namespace ImageColorChanger.Core
             return allPresets;
         }
 
+        /// <summary>码谱复用图片的内置及自定义色盘，并保留谱面黑色。</summary>
+        public List<ColorPreset> GetStructuredScoreColorPresets()
+        {
+            var presets = GetAllColorPresets();
+            if (!presets.Any(p => p.R == 0 && p.G == 0 && p.B == 0))
+                presets.Add(new ColorPreset { Name = "黑色", R = 0, G = 0, B = 0 });
+            return presets;
+        }
+
         /// <summary>
         /// 添加自定义颜色预设
         /// </summary>
@@ -1616,6 +1652,9 @@ namespace ImageColorChanger.Core
 
         /// <summary>全局码谱字色；缺少此字段的旧配置默认使用纯黄。</summary>
         public string StructuredScoreTextColor { get; set; } = ConfigManager.DefaultStructuredScoreTextColor;
+
+        /// <summary>缺字段或null时歌词随音符，不改变旧配置的统一字色。</summary>
+        public string StructuredScoreLyricColor { get; set; }
 
         /// <summary>全局和弦显示，首次初始化及旧配置缺字段均默认关闭。</summary>
         public bool StructuredScoreRenderChords { get; set; } = false;

@@ -255,7 +255,8 @@ namespace ImageColorChanger.UI
                 }
             }
 
-            if (_structuredScore != null)
+            bool hasStructuredScore = _structuredScore != null && _structuredScoreAnchor == _imagePath;
+            if (hasStructuredScore && !_structuredShowingImage)
             {
                 contextMenu.Items.Add(BuildStructuredScoreTextColorMenu());
             }
@@ -316,6 +317,10 @@ namespace ImageColorChanger.UI
 
                 contextMenu.Items.Add(colorMenuItem);
             }
+
+            // 诗歌本图片仍是普通像素图；图片变色与保留的码谱配色必须同时可用。
+            if (hasStructuredScore && _structuredShowingImage)
+                contextMenu.Items.Add(BuildStructuredScoreTextColorMenu());
 
             // 图片背景色菜单
             var imageBackgroundMenuItem = new MenuItem { Header = "背景色" };
