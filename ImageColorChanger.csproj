@@ -12,9 +12,9 @@
     <Company>咏慕投影</Company>
     <Title>咏慕投影</Title>
     <Description>咏慕投影 - 专业的图片浏览与管理工具</Description>
-    <Version>6.1.7.6</Version>
-    <FileVersion>6.1.7.6</FileVersion>
-    <AssemblyVersion>6.1.7.6</AssemblyVersion>
+    <Version>6.1.7.7</Version>
+    <FileVersion>6.1.7.7</FileVersion>
+    <AssemblyVersion>6.1.7.7</AssemblyVersion>
     <ApplicationIcon>baodian.ico</ApplicationIcon>
     <Copyright>Copyright © 2026 咏慕投影</Copyright>
     <!-- 🔧 优化编译输出：禁用卫星程序集（不使用多语言资源） -->
@@ -38,6 +38,9 @@
   <!-- 正式资源打包工具单独构建，不作为应用源码参与编译 -->
   <ItemGroup>
     <Compile Remove="BuildTools\**" />
+    <EmbeddedResource Include="Services\UpdateTransactionRunner.ps1" LogicalName="CanvasCast.UpdateTransactionRunner.ps1" />
+    <Content Include="Services\Updates\CanvasStart.cmd" Link="CanvasStart.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Services\Updates\CanvasRecovery.ps1" Link="CanvasRecovery.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Compile Remove="Canvas.TextEditor.Tests\**" />
     <Page Remove="Canvas.TextEditor.Tests\**" />
     <EmbeddedResource Remove="Canvas.TextEditor.Tests\**" />

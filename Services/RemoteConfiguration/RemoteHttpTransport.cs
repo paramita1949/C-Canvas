@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using ImageColorChanger.Utils;
 
 namespace ImageColorChanger.Services.RemoteConfiguration
 {
@@ -23,6 +24,7 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                 ConnectCallback = async (context, token) =>
                 {
                     var addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, token).ConfigureAwait(false);
+                    StartupPerfLogger.Mark("Remote.Http.Dns", $"Host={context.DnsEndPoint.Host}; Addresses={string.Join(",", addresses.Select(a => a.ToString()))}; Public={addresses.Count(IsPublicAddress)}");
                     foreach (var address in addresses)
                     {
                         if (!IsPublicAddress(address)) continue;
@@ -35,7 +37,7 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                         catch { socket.Dispose(); }
                         token.ThrowIfCancellationRequested();
                     }
-                    throw new HttpRequestException("No permitted public address is reachable.");
+                    throw new HttpRequestException($"No permitted public address is reachable for {context.DnsEndPoint.Host}; local/private/benchmark DNS addresses are rejected.");
                 }
             };
             return new HttpClient(handler) { Timeout = timeout };

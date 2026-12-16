@@ -375,11 +375,7 @@ namespace ImageColorChanger.UI
                 VersionInfo versionInfo;
                 try
                 {
-                    versionInfo = UpdateService.GetLastCheckedVersionInfo();
-                    if (versionInfo == null)
-                    {
-                        versionInfo = await UpdateService.CheckForUpdatesAsync();
-                    }
+                    versionInfo = await UpdateService.CheckForUpdatesAsync();
                 }
                 finally
                 {
@@ -392,7 +388,7 @@ namespace ImageColorChanger.UI
                     if (UpdateService.LastCheckFailedToReachAnyEndpoint)
                     {
                         ShowUpdateCheckMessage(
-                            $"检查更新失败：无法连接升级服务器。\n\n已尝试 {UpdateService.GetDownloadBaseUrls().Count} 个下载地址，请检查网络连接后重试。",
+                            ImageColorChanger.Services.Updates.UpdateCoordinator.Instance.LastError,
                             "检查更新失败",
                             MessageBoxImage.Warning);
                         return;

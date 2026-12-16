@@ -23,6 +23,7 @@ namespace ImageColorChanger
         /// </summary>
         public static IServiceProvider ServiceProvider { get; private set; }
         public static Task DatabaseWarmupTask { get; private set; }
+        public static bool DatabaseWarmupFailed { get; private set; }
 
         /// <summary>
         /// 互斥锁，用于防止同一目录下启动多个实例
@@ -58,6 +59,17 @@ namespace ImageColorChanger
                 return;
             }
             StartupPerfLogger.Mark("App.SingleInstance.Verified");
+            try
+            {
+                var recovery = Services.Updates.UpdateRecovery.RecoverBeforeStartup();
+                if (recovery == Services.Updates.UpdateRecoveryStartupResult.HandedOff) { Shutdown(); return; }
+                if (recovery == Services.Updates.UpdateRecoveryStartupResult.Failed)
+                {
+                    System.Windows.MessageBox.Show("上次更新尚未恢复完成，请使用更新事务目录中的 recover.cmd 恢复后再启动。", "需要恢复", MessageBoxButton.OK, MessageBoxImage.Error);
+                    Shutdown(); return;
+                }
+            }
+            catch (Exception ex) { StartupPerfLogger.Error("Updater.Recovery.Failed", ex); Shutdown(); return; }
 
             ApplyPendingDatabaseImportIfExists();
             StartupPerfLogger.Mark("App.PendingDatabaseImport.Checked");
@@ -72,6 +84,7 @@ namespace ImageColorChanger
                 ConfigureServices(services);
                 ServiceProvider = services.BuildServiceProvider();
                 StartupPerfLogger.Mark("App.DependencyInjection.Ready");
+                StartRemoteConfiguration(); // Background sync can start before ContentRendered; never blocks the splash.
                 StartClientUsageReport();
 
                 // 预热数据库单例：与资源加载/窗口构造并行，减少首屏阶段等待。
@@ -87,6 +100,7 @@ namespace ImageColorChanger
                     }
                     catch (Exception ex)
                     {
+                        DatabaseWarmupFailed = true;
                         StartupPerfLogger.Error("App.DatabaseWarmup.Failed", ex);
                     }
                 });

@@ -1326,6 +1326,16 @@ namespace ImageColorChanger.Services
             var sourceUiSettings = await source.UISettings.AsNoTracking().ToListAsync();
             foreach (var sourceUiSetting in sourceUiSettings)
             {
+                if (sourceUiSetting.Key == ColorPaletteStore.SettingsKey)
+                {
+                    if (targetUiSettingKeys.Contains(sourceUiSetting.Key))
+                    {
+                        var localPalette = await target.UISettings.FirstAsync(s => s.Key == sourceUiSetting.Key);
+                        localPalette.Value = ColorPaletteStore.MergeJson(localPalette.Value, sourceUiSetting.Value);
+                        continue;
+                    }
+                    sourceUiSetting.Value = ColorPaletteStore.MergeJson(System.Text.Json.JsonSerializer.Serialize(new ColorPaletteDocument()), sourceUiSetting.Value);
+                }
                 if (string.IsNullOrWhiteSpace(sourceUiSetting.Key) || targetUiSettingKeys.Contains(sourceUiSetting.Key))
                 {
                     continue;
@@ -1455,10 +1465,11 @@ namespace ImageColorChanger.Services
             try
             {
                 // SQLite数据库文件头标识：SQLite format 3
-                using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read))
+                // SQLite连接池可能仍持有读写句柄；共享读取头部，不把有效数据库误判为损坏。
+                using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                 {
                     var header = new byte[16];
-                    fs.Read(header, 0, 16);
+                    if (fs.Read(header, 0, 16) != 16) return false;
                     var headerString = System.Text.Encoding.ASCII.GetString(header);
                     return headerString.StartsWith("SQLite format 3");
                 }

@@ -53,50 +53,57 @@ namespace ImageColorChanger.UI
         }
 
 
+        private ColorSettingsWindow _colorSettingsWindow;
+        private string _colorSettingsAnchor;
+        private bool _colorSettingsIsScore;
+
         private void OpenColorPicker(bool structuredScore = false, bool structuredLyrics = false)
         {
-            bool useStructuredColor = structuredScore ||
-                _structuredScore != null && _structuredScoreAnchor == _imagePath && !_structuredShowingImage;
-            using (var colorDialog = new System.Windows.Forms.ColorDialog())
-            {
-                // 设置当前颜色
-                var initial = useStructuredColor
-                    ? structuredLyrics ? StructuredScoreDocument.ResolveLyricColor(ResolveStructuredTextColor(_structuredScore)) : ResolveStructuredTextColor(_structuredScore)
-                    : _currentTargetColor;
-                colorDialog.Color = System.Drawing.Color.FromArgb(initial.Red, initial.Green, initial.Blue);
-                
-                colorDialog.AllowFullOpen = true;
-                colorDialog.FullOpen = true;
+            bool score = structuredScore || _structuredScore != null && _structuredScoreAnchor == _imagePath && !_structuredShowingImage;
+            OpenColorSettingsWindow(score);
+        }
 
-                if (colorDialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
-                {
-                    var selectedColor = colorDialog.Color;
-                    if (useStructuredColor)
-                    {
-                        _ = SetStructuredScoreTextColorAsync($"#{selectedColor.R:X2}{selectedColor.G:X2}{selectedColor.B:X2}", structuredLyrics);
-                        return;
-                    }
-                    _currentTargetColor = new SKColor(selectedColor.R, selectedColor.G, selectedColor.B);
-                    
-                    // 使用 ConfigManager 查找预设名称
-                    var presetName = _configManager.FindPresetName(selectedColor.R, selectedColor.G, selectedColor.B);
-                    _currentTargetColorName = presetName ?? "自定义";
-                    
-                    // 如果颜色效果已启用，清除缓存并更新显示
-                    if (_isColorEffectEnabled)
-                    {
-                        _imageProcessor.ClearCache(); _imageProcessor.UpdateImage();
-                    }
-                    
-                    // 保存颜色设置
-                    SaveSettings();
-                    
-                    string colorInfo = presetName != null 
-                        ? $"{presetName}" 
-                        : $"自定义颜色: RGB({selectedColor.R}, {selectedColor.G}, {selectedColor.B})";
-                    ShowStatus($"✨ 已设置{colorInfo}");
-                }
+        private void OpenColorSettingsWindow(bool score)
+        {
+            string anchor = score ? _structuredScoreAnchor : _imagePath;
+            if (string.IsNullOrWhiteSpace(anchor)) return;
+            if (_colorSettingsWindow != null)
+            {
+                if (_colorSettingsAnchor == anchor && _colorSettingsIsScore == score)
+                { _colorSettingsWindow.Activate(); return; }
+                _colorSettingsWindow.Close();
             }
+            bool Available() => anchor == _imagePath && (score
+                ? _structuredScore != null && anchor == _structuredScoreAnchor
+                : _imageProcessor?.CurrentImage != null && !(_structuredScore != null && _structuredScoreAnchor == _imagePath && !_structuredShowingImage));
+            var config = _configManager ?? Core.ConfigManager.Instance;
+            try { if (config.ColorPalette == null) config.BindColorPalette(new ImageColorChanger.Services.UiSettingsStore(DatabaseManagerService)); }
+            catch (Exception ex) { ShowStatus("颜色库读取失败：" + ex.Message); return; }
+            ImageColorChanger.UI.Controls.Common.ColorSettingsTarget target = score
+                ? new ImageColorChanger.UI.Controls.Common.ScoreColorSettingsTarget(config, Available)
+                : new ImageColorChanger.UI.Controls.Common.ImageColorSettingsTarget(config, Available, ApplyImageColorFromWindow);
+            var window = new ColorSettingsWindow(target);
+            if (IsLoaded) window.Owner = this;
+            _colorSettingsWindow = window; _colorSettingsAnchor = anchor; _colorSettingsIsScore = score;
+            window.Closed += (_, _) => { if (ReferenceEquals(_colorSettingsWindow, window)) _colorSettingsWindow = null; };
+            // Modeless: the score/image remains visible and every selection uses its native refresh path.
+            window.Show();
+        }
+
+        private void ApplyImageColorFromWindow(string hex)
+        {
+            var config = _configManager ?? Core.ConfigManager.Instance;
+            config.SetImageTargetColor(hex);
+            _currentTargetColor = StructuredScoreDocument.ParseTextColor(hex);
+            _currentTargetColorName = config.TargetColorName;
+            _isColorEffectEnabled = true;
+            _imageProcessor.SetPreparedColorMode(true);
+            if (BtnColorEffect != null)
+                BtnColorEffect.Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(BUTTON_ACTIVE_COLOR_R, BUTTON_ACTIVE_COLOR_G, BUTTON_ACTIVE_COLOR_B));
+            _imageProcessor.ClearCache();
+            if (!_imageProcessor.UpdateImage())
+                throw new InvalidOperationException("颜色已保存，当前图片未能刷新，请重新打开图片");
+            _projectionManager?.ClearProjectionCache(); UpdateProjection();
         }
 
         /// <summary>

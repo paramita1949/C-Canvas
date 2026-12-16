@@ -14,6 +14,8 @@ namespace ImageColorChanger.UI
         private readonly VersionInfo _versionInfo;
         private CancellationTokenSource? _downloadCancellation;
         private bool _closed;
+        private bool _exitRequested;
+        private bool RequiresUpdate => _versionInfo.Plan?.Mode == "required";
 
         public UpdateWindow(VersionInfo versionInfo)
         {
@@ -30,12 +32,13 @@ namespace ImageColorChanger.UI
 
         private void InitializeUI()
         {
-            HeaderTitleText.Text = $"更新到 V{_versionInfo.Version}";
+            HeaderTitleText.Text = _versionInfo.PackageType == "full" ? $"完整安装 V{_versionInfo.Version}" : $"更新到 V{_versionInfo.Version}";
             VersionText.Text = $"当前 V{UpdateService.GetCurrentVersion()}";
             ReleaseNotesText.Text = string.IsNullOrWhiteSpace(_versionInfo.ReleaseNotes)
                 ? "暂无更新说明。" : _versionInfo.ReleaseNotes.Trim();
             InfoPanel.Visibility = Visibility.Visible;
             ProgressPanel.Visibility = Visibility.Collapsed;
+            if (RequiresUpdate) SkipButtonText.Text = "退出程序";
         }
 
         private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -46,7 +49,21 @@ namespace ImageColorChanger.UI
             else if (e.LeftButton == MouseButtonState.Pressed) DragMove();
         }
 
-        private void CloseButton_Click(object sender, RoutedEventArgs e) => Close();
+        private void CloseButton_Click(object sender, RoutedEventArgs e) => RequestClose();
+        private void RequestClose()
+        {
+            if (!RequiresUpdate || Owner == null) { Close(); return; }
+            _exitRequested = true; Owner.Close();
+            if (!_closed) _exitRequested = false;
+        }
+        protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+        {
+            if (RequiresUpdate && !_exitRequested && Owner != null)
+            {
+                e.Cancel = true; Dispatcher.BeginInvoke(new Action(RequestClose));
+            }
+            base.OnClosing(e);
+        }
 
         protected override void OnClosed(EventArgs e)
         {
@@ -86,7 +103,7 @@ namespace ImageColorChanger.UI
                     var speed = (long)(p.downloaded / Math.Max(0.1, clock.Elapsed.TotalSeconds));
                     ProgressDetailText.Text = $"{size} · 平均 {UpdateService.FormatFileSize(speed)}/秒";
                 });
-                downloadedDirectory = await UpdateService.DownloadUpdateAsync(_versionInfo, progress, token);
+                downloadedDirectory = await ImageColorChanger.Services.Updates.UpdateCoordinator.Instance.DownloadAsync(_versionInfo, progress, token);
                 acceptDownloadProgress = false;
                 token.ThrowIfCancellationRequested();
                 if (string.IsNullOrEmpty(downloadedDirectory))
@@ -104,11 +121,12 @@ namespace ImageColorChanger.UI
                     await Task.Delay(1000, token);
                 }
                 token.ThrowIfCancellationRequested();
-                installationStarted = UpdateService.ApplyUpdate(downloadedDirectory);
+                ProgressText.Text = "正在等待安全重启…";
+                installationStarted = await ImageColorChanger.Services.Updates.UpdateCoordinator.Instance.InstallAsync(_versionInfo, token);
                 if (!installationStarted)
                 {
                     ProgressText.Text = "应用更新失败。";
-                    ProgressDetailText.Text = "请检查安装目录权限，或使用浏览器下载后手动更新。";
+                    ProgressDetailText.Text = ImageColorChanger.Services.Updates.UpdateCoordinator.Instance.LastError;
                 }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -170,7 +188,7 @@ namespace ImageColorChanger.UI
         private void SkipButton_Click(object sender, RoutedEventArgs e)
         {
             if (_downloadCancellation != null) _downloadCancellation.Cancel();
-            else Close();
+            else RequestClose();
         }
     }
 }

@@ -1,4 +1,7 @@
 using System;
+using System.Globalization;
+using System.Linq;
+using System.Text.RegularExpressions;
 using System.Windows.Media;
 using Forms = System.Windows.Forms;
 using WpfColor = System.Windows.Media.Color;
@@ -8,6 +11,50 @@ namespace ImageColorChanger.UI.Controls.Common
     internal static class SharedColorModule
     {
         private const string GradientPrefix = "GRAD|";
+
+        /// <summary>网页颜色输入仅转换不透明RGB；不改变现有ARGB/渐变解析契约。</summary>
+        public static bool TryParseOpaqueColorValue(string value, out WpfColor color, out string error)
+        {
+            color = default; error = "请输入 HEX、rgb() 或 hsl() 颜色值";
+            string text = value?.Trim().TrimEnd(';').Trim() ?? "";
+            if (text.Length == 0 || text.Length > 128) return false;
+            if (Regex.IsMatch(text, @"\A#?(?:[0-9a-f]{3}|[0-9a-f]{6})\z", RegexOptions.IgnoreCase))
+            {
+                string hex = text.TrimStart('#');
+                if (hex.Length == 3) hex = string.Concat(hex.SelectMany(c => new[] { c, c }));
+                color = WpfColor.FromRgb(Convert.ToByte(hex.Substring(0, 2), 16), Convert.ToByte(hex.Substring(2, 2), 16), Convert.ToByte(hex.Substring(4, 2), 16));
+                error = ""; return true;
+            }
+            if (Regex.IsMatch(text, @"\A#[0-9a-f]{4}(?:[0-9a-f]{4})?\z|\A(?:rgba|hsla)\s*\(", RegexOptions.IgnoreCase) || text.Contains('/'))
+            { error = "当前配色不支持透明度，请使用不含透明度的颜色值"; return false; }
+            var match = Regex.Match(text, @"\A(rgb|hsl)\s*\((.*)\)\z", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            if (!match.Success) return false;
+            string body = match.Groups[2].Value.Trim();
+            string[] values = body.Contains(',') ? body.Split(',').Select(v => v.Trim()).ToArray() : Regex.Split(body, @"\s+");
+            if (values.Length != 3) return false;
+            bool Number(string raw, out double number) => double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out number) && double.IsFinite(number);
+            bool Channel(string raw, out byte result)
+            {
+                result = 0; bool percent = raw.EndsWith('%');
+                if (!Number(percent ? raw.Substring(0, raw.Length - 1) : raw, out double n) || n < 0 || n > (percent ? 100 : 255)) return false;
+                result = (byte)Math.Round(percent ? n * 255 / 100 : n, MidpointRounding.AwayFromZero); return true;
+            }
+            if (match.Groups[1].Value.Equals("rgb", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!Channel(values[0], out byte r) || !Channel(values[1], out byte g) || !Channel(values[2], out byte b))
+                { error = "RGB数值应为0～255，百分比应为0%～100%"; return false; }
+                color = WpfColor.FromRgb(r, g, b); error = ""; return true;
+            }
+            string hue = values[0].ToLowerInvariant(); double scale = 1;
+            foreach (var unit in new[] { ("turn", 360.0), ("grad", 0.9), ("rad", 180 / Math.PI), ("deg", 1.0) })
+                if (hue.EndsWith(unit.Item1, StringComparison.Ordinal)) { hue = hue.Substring(0, hue.Length - unit.Item1.Length); scale = unit.Item2; break; }
+            if (!Number(hue, out double h) || !double.IsFinite(h * scale) || !values[1].EndsWith('%') || !values[2].EndsWith('%') ||
+                !Number(values[1].Substring(0, values[1].Length - 1), out double s) || !Number(values[2].Substring(0, values[2].Length - 1), out double l) ||
+                s < 0 || s > 100 || l < 0 || l > 100)
+            { error = "HSL需要色相、0%～100%的饱和度和亮度"; return false; }
+            s /= 100; l /= 100; double v = l + s * Math.Min(l, 1 - l);
+            color = HsvToRgb(h * scale, v == 0 ? 0 : 2 * (1 - l / v), v); error = ""; return true;
+        }
 
         internal readonly struct GradientSpec
         {
@@ -20,6 +67,22 @@ namespace ImageColorChanger.UI.Controls.Common
         {
             "#000000", "#FFFFFF", "#5F6368", "#D4D4D4", "#4A86E8", "#202124", "#78909C", "#F4A43A", "#0E9BA8", "#A8B81C"
         };
+
+        public static WpfColor HsvToRgb(double h, double s, double v)
+        {
+            h = (h % 360 + 360) % 360; s = Math.Clamp(s, 0, 1); v = Math.Clamp(v, 0, 1);
+            double c = v * s, x = c * (1 - Math.Abs(h / 60 % 2 - 1)), m = v - c;
+            var rgb = h < 60 ? (c, x, 0.0) : h < 120 ? (x, c, 0.0) : h < 180 ? (0.0, c, x) : h < 240 ? (0.0, x, c) : h < 300 ? (x, 0.0, c) : (c, 0.0, x);
+            return WpfColor.FromRgb((byte)Math.Round((rgb.Item1 + m) * 255), (byte)Math.Round((rgb.Item2 + m) * 255), (byte)Math.Round((rgb.Item3 + m) * 255));
+        }
+        public static void RgbToHsv(WpfColor color, out double h, out double s, out double v)
+        {
+            double r = color.R / 255.0, g = color.G / 255.0, b = color.B / 255.0;
+            double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b)), delta = max - min;
+            h = delta == 0 ? 0 : max == r ? 60 * ((g - b) / delta % 6) : max == g ? 60 * ((b - r) / delta + 2) : 60 * ((r - g) / delta + 4);
+            if (h < 0) h += 360;
+            s = max == 0 ? 0 : delta / max; v = max;
+        }
 
         public static readonly string[] SolidPaletteColors =
         {

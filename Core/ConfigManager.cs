@@ -1232,12 +1232,31 @@ namespace ImageColorChanger.Core
 
         #region 颜色预设管理
 
+        public Services.ColorPaletteStore ColorPalette { get; private set; }
+        public void BindColorPalette(Services.Interfaces.IUiSettingsStore store)
+        {
+            if (ColorPalette == null) ColorPalette = new Services.ColorPaletteStore(store, GetLegacyCustomColorPresets());
+        }
+        public List<ColorPreset> GetLegacyCustomColorPresets() => (_config.CustomColorPresets ?? new List<ColorPreset>())
+            .Select(p => new ColorPreset { Name = p.Name, R = p.R, G = p.G, B = p.B }).ToList();
+        public List<ColorPreset> GetBuiltInColorPresets() => BuiltInPresets.Select(p => new ColorPreset { Name = p.Name, R = p.R, G = p.G, B = p.B })
+            .Concat(new[] { new ColorPreset { Name = "黑色", R = 0, G = 0, B = 0 } }).ToList();
+
         /// <summary>
         /// 获取所有颜色预设（内置 + 自定义）
         /// </summary>
         public List<ColorPreset> GetAllColorPresets()
         {
             var allPresets = new List<ColorPreset>(BuiltInPresets);
+
+            if (ColorPalette != null)
+            {
+                allPresets.AddRange(ColorPalette.SavedColors.Select(p => {
+                    var c = Services.OnlineScores.StructuredScoreDocument.ParseTextColor(p.Hex);
+                    return new ColorPreset { Name = p.Name, R = c.Red, G = c.Green, B = c.Blue };
+                }));
+                return allPresets;
+            }
             
             if (_config.CustomColorPresets != null && _config.CustomColorPresets.Count > 0)
             {
@@ -1263,6 +1282,7 @@ namespace ImageColorChanger.Core
         {
             try
             {
+                if (ColorPalette != null) { ColorPalette.SaveColor(name, $"#{r:X2}{g:X2}{b:X2}"); return true; }
                 // 检查是否已存在同名预设
                 var allPresets = GetAllColorPresets();
                 if (allPresets.Any(p => p.Name == name))
@@ -1309,6 +1329,7 @@ namespace ImageColorChanger.Core
         {
             try
             {
+                if (ColorPalette != null) return ColorPalette.RemoveColor(ColorPalette.SavedColors.FirstOrDefault(p => p.Name == name)?.Id);
                 if (_config.CustomColorPresets == null)
                     return false;
 
@@ -1353,6 +1374,21 @@ namespace ImageColorChanger.Core
             // 查找预设名称
             var presetName = FindPresetName(r, g, b);
             TargetColorName = presetName ?? customName ?? "自定义";
+        }
+
+        /// <summary>连续图片选色一次原子保存，失败恢复所有通道，不产生半更新颜色。</summary>
+        public void SetImageTargetColor(string hex)
+        {
+            var c = Services.OnlineScores.StructuredScoreDocument.ParseTextColor(hex);
+            var previous = (_config.TargetColorR, _config.TargetColorG, _config.TargetColorB, _config.TargetColorName);
+            _config.TargetColorR = c.Red; _config.TargetColorG = c.Green; _config.TargetColorB = c.Blue;
+            _config.TargetColorName = FindPresetName(c.Red, c.Green, c.Blue) ?? "自定义";
+            try { SaveScoreRenderConfig(); }
+            catch
+            {
+                (_config.TargetColorR, _config.TargetColorG, _config.TargetColorB, _config.TargetColorName) = previous;
+                throw;
+            }
         }
 
 

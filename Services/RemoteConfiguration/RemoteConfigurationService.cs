@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Diagnostics;
+using ImageColorChanger.Utils;
 
 namespace ImageColorChanger.Services.RemoteConfiguration
 {
@@ -45,8 +46,10 @@ namespace ImageColorChanger.Services.RemoteConfiguration
             {
                 while (!token.IsCancellationRequested)
                 {
-                    await RefreshAsync(token).ConfigureAwait(false);
-                    await Task.Delay(TimeSpan.FromHours(_intervalHours), token).ConfigureAwait(false);
+                    bool success = await RefreshAsync(token).ConfigureAwait(false);
+                    var delay = success ? TimeSpan.FromHours(_intervalHours) : TimeSpan.FromMinutes(5);
+                    StartupPerfLogger.Mark("Remote.Configuration.NextCheck", $"Success={success}; DelayMinutes={delay.TotalMinutes}");
+                    await Task.Delay(delay, token).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -66,7 +69,9 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                         timeout.CancelAfter(TimeSpan.FromSeconds(5));
                         var requestToken = timeout.Token;
                         if (!IsTrustedEndpoint(endpoint)) throw new InvalidDataException("Untrusted configuration endpoint.");
+                        StartupPerfLogger.Mark("Remote.Configuration.Request", $"Host={endpoint.Host}");
                         using var response = await _client.GetAsync(endpoint, HttpCompletionOption.ResponseHeadersRead, requestToken).ConfigureAwait(false);
+                        StartupPerfLogger.Mark("Remote.Configuration.Response", $"Host={endpoint.Host}; Status={(int)response.StatusCode}");
                         response.EnsureSuccessStatusCode();
                         if (response.Content.Headers.ContentType?.MediaType != "application/json")
                             throw new InvalidDataException("Configuration must be JSON.");
@@ -82,17 +87,19 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                             throw new InvalidDataException("Unsupported configuration envelope.");
                         int interval = root.TryGetProperty("check_interval_hours", out var hours) && hours.TryGetInt32(out int value) ? value : 6;
                         _intervalHours = Math.Clamp(interval, 1, 168);
+                        StartupPerfLogger.Mark("Remote.Configuration.Accepted", $"Revision={revision.GetString()}; Modules={modules.EnumerateObject().Count()}");
+                        bool modulesSucceeded = true;
                         foreach (var module in modules.EnumerateObject())
                         {
-                            if (!_handlers.TryGetValue(module.Name, out var handler)) continue;
+                            if (!_handlers.TryGetValue(module.Name, out var handler)) { StartupPerfLogger.Mark("Remote.Module.Unknown", module.Name); continue; }
                             try { await handler.ApplyAsync(module.Value, token).ConfigureAwait(false); }
                             catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-                            catch (Exception ex) { Trace.TraceWarning("Remote module {0} rejected: {1}", module.Name, ex.GetType().Name); }
+                            catch (Exception ex) { modulesSucceeded = false; StartupPerfLogger.Error("Remote.Module.Failed." + module.Name, ex); }
                         }
-                        return true;
+                        return modulesSucceeded;
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-                    catch (Exception ex) { Trace.TraceWarning("Remote configuration channel failed: {0}", ex.GetType().Name); }
+                    catch (Exception ex) { StartupPerfLogger.Error("Remote.Configuration.Failed." + endpoint.Host, ex); }
                 }
                 return false;
             }

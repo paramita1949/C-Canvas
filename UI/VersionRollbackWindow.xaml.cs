@@ -136,7 +136,7 @@ namespace ImageColorChanger.UI
 
             var selectedVersion = _versions[VersionsListBox.SelectedIndex];
             var confirm = MessageBox.Show(
-                $"当前版本 V{_currentVersion} → 目标版本 V{selectedVersion}。\n\n该操作会覆盖当前程序文件，安装后自动重启。请先保存工作，旧版的数据兼容性请自行确认。\n\n是否继续？",
+                $"当前版本 V{_currentVersion} → 目标版本 V{selectedVersion}。\n\n该操作会覆盖当前程序文件，安装后自动重启。请先保存工作，仅回退程序文件，保留用户资料；目标版本已经过服务端兼容筛选。\n\n是否继续？",
                 "确认回退",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
@@ -155,7 +155,7 @@ namespace ImageColorChanger.UI
                 var versionInfo = await UpdateService.GetVersionInfoAsync(selectedVersion);
                 if (versionInfo == null)
                 {
-                    MessageBox.Show("无法读取该版本的 files.txt 或版本不可用。", "回退失败", MessageBoxButton.OK, MessageBoxImage.Error);
+                    MessageBox.Show("该版本已不可回退，请重新加载版本列表。", "回退失败", MessageBoxButton.OK, MessageBoxImage.Error);
                     return;
                 }
                 var progress = new Progress<(long downloaded, long total)>(p =>
@@ -169,7 +169,7 @@ namespace ImageColorChanger.UI
                 });
 
                 StatusText.Text = $"正在下载 V{selectedVersion} ...";
-                var updateDir = await UpdateService.DownloadUpdateAsync(versionInfo, progress);
+                var updateDir = await ImageColorChanger.Services.Updates.UpdateCoordinator.Instance.DownloadAsync(versionInfo, progress, System.Threading.CancellationToken.None);
                 if (string.IsNullOrEmpty(updateDir))
                 {
                     MessageBox.Show("下载失败，请检查网络后重试。", "回退失败", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -179,7 +179,7 @@ namespace ImageColorChanger.UI
                 StatusText.Text = "下载完成，正在应用更新并重启...";
                 DownloadProgress.Value = 100;
 
-                if (!UpdateService.ApplyUpdate(updateDir))
+                if (!await ImageColorChanger.Services.Updates.UpdateCoordinator.Instance.InstallAsync(versionInfo, System.Threading.CancellationToken.None))
                 {
                     MessageBox.Show("应用更新失败，请尝试以管理员身份运行。", "回退失败", MessageBoxButton.OK, MessageBoxImage.Error);
                     return;

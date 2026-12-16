@@ -946,51 +946,7 @@ namespace ImageColorChanger.UI.Controls
             button.BorderThickness = selected ? new Thickness(1) : new Thickness(0);
         }
 
-        private static WpfColor HsvToRgb(double h, double s, double v)
-        {
-            h = (h % 360 + 360) % 360;
-            s = Math.Max(0, Math.Min(1, s));
-            v = Math.Max(0, Math.Min(1, v));
-
-            var c = v * s;
-            var x = c * (1 - Math.Abs((h / 60.0) % 2 - 1));
-            var m = v - c;
-
-            double r1, g1, b1;
-            if (h < 60) { r1 = c; g1 = x; b1 = 0; }
-            else if (h < 120) { r1 = x; g1 = c; b1 = 0; }
-            else if (h < 180) { r1 = 0; g1 = c; b1 = x; }
-            else if (h < 240) { r1 = 0; g1 = x; b1 = c; }
-            else if (h < 300) { r1 = x; g1 = 0; b1 = c; }
-            else { r1 = c; g1 = 0; b1 = x; }
-
-            return WpfColor.FromRgb(
-                (byte)Math.Round((r1 + m) * 255),
-                (byte)Math.Round((g1 + m) * 255),
-                (byte)Math.Round((b1 + m) * 255));
-        }
-
-        private static void RgbToHsv(WpfColor color, out double h, out double s, out double v)
-        {
-            var r = color.R / 255.0;
-            var g = color.G / 255.0;
-            var b = color.B / 255.0;
-
-            var max = Math.Max(r, Math.Max(g, b));
-            var min = Math.Min(r, Math.Min(g, b));
-            var delta = max - min;
-
-            h = 0;
-            if (delta > 0)
-            {
-                if (Math.Abs(max - r) < 0.0001) h = 60 * (((g - b) / delta) % 6);
-                else if (Math.Abs(max - g) < 0.0001) h = 60 * (((b - r) / delta) + 2);
-                else h = 60 * (((r - g) / delta) + 4);
-            }
-
-            if (h < 0) h += 360;
-            s = max <= 0 ? 0 : delta / max;
-            v = max;
-        }
+        private static WpfColor HsvToRgb(double h, double s, double v) => SharedColorModule.HsvToRgb(h, s, v);
+        private static void RgbToHsv(WpfColor color, out double h, out double s, out double v) => SharedColorModule.RgbToHsv(color, out h, out s, out v);
     }
 }

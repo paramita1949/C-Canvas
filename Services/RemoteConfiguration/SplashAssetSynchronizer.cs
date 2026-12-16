@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using ImageColorChanger.Utils;
 
 namespace ImageColorChanger.Services.RemoteConfiguration
 {
@@ -51,6 +52,7 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                 throw new InvalidDataException("Splash configuration requires an explicit switch.");
             var settings = configuration.Deserialize<SplashAssetConfiguration>();
             SplashAssetCache.Validate(settings);
+            StartupPerfLogger.Mark("Splash.Sync.Start", $"Enabled={settings.Enabled}; Images={settings.Images.Length}");
             await _gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
@@ -60,28 +62,31 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                     foreach (var image in settings.Images)
                     {
                         token.ThrowIfCancellationRequested();
-                        if (image.EndAt.HasValue && image.EndAt <= DateTimeOffset.UtcNow) continue;
-                        if (_cache.IsValidFile(image)) continue;
+                        if (image.EndAt.HasValue && image.EndAt <= DateTimeOffset.UtcNow) { StartupPerfLogger.Mark("Splash.Sync.Expired", image.Id); continue; }
+                        if (_cache.IsValidFile(image)) { StartupPerfLogger.Mark("Splash.Sync.CacheHit", image.Id); continue; }
                         localImages ??= EnumerateLocalImages();
-                        if (_cache.TryReuseLocal(image, localImages, token)) continue;
+                        if (_cache.TryReuseLocal(image, localImages, token)) { StartupPerfLogger.Mark("Splash.Sync.LocalReuse", image.Id); continue; }
                         bool downloaded = false;
                         foreach (string url in image.Urls)
                         {
                             try
                             {
+                                StartupPerfLogger.Mark("Splash.Download.Start", $"Id={image.Id}; Host={new Uri(url).Host}; ExpectedBytes={image.Size}");
                                 byte[] bytes = await DownloadAsync(new Uri(url), image.Size, token).ConfigureAwait(false);
                                 _cache.Store(image, bytes);
+                                StartupPerfLogger.Mark("Splash.Download.Stored", $"Id={image.Id}; Bytes={bytes.Length}; HashVerified=true; DecodeVerified=true");
                                 downloaded = true;
                                 break;
                             }
                             catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-                            catch (Exception) { }
+                            catch (Exception ex) { StartupPerfLogger.Error("Splash.Download.Failed." + image.Id + "." + new Uri(url).Host, ex); }
                         }
-                        if (!downloaded) throw new IOException("No image download source succeeded.");
+                        if (!downloaded) throw new IOException("No image download source succeeded for " + image.Id + "; previous splash snapshot retained.");
                     }
                 }
                 token.ThrowIfCancellationRequested();
                 _cache.Commit(settings);
+                StartupPerfLogger.Mark("Splash.Sync.Committed", $"Enabled={settings.Enabled}; ActiveImages={_cache.GetImagePaths().Count}; New images are available to the next splash load");
             }
             finally { _gate.Release(); }
         }
@@ -97,6 +102,7 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                 if (!RemoteHttpTransport.IsSafeAssetUri(uri)) throw new InvalidDataException("Unsafe image download URL.");
                 using var response = await _client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, downloadToken).ConfigureAwait(false);
                 int status = (int)response.StatusCode;
+                StartupPerfLogger.Mark("Splash.Download.Response", $"Host={uri.Host}; Status={status}; Redirect={redirects}; ContentLength={response.Content.Headers.ContentLength}");
                 if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
                 {
                     if (response.Headers.Location == null) throw new InvalidDataException("Redirect has no location.");

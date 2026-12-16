@@ -29,7 +29,11 @@ namespace ImageColorChanger.UI
         private async void Window_Loaded(object sender, System.Windows.RoutedEventArgs e)
         {
             StartupPerfLogger.Mark("MainWindow.WindowLoaded.Begin");
+            ConfigureUpdateRuntimeGate();
+            if (ImageColorChanger.Services.Updates.UpdateRecovery.IsPendingHealth) IsEnabled = false;
             await EnsureAuthInitializedAsync();
+            try { (_configManager ?? ImageColorChanger.Core.ConfigManager.Instance).BindColorPalette(new UiSettingsStore(DatabaseManagerService)); }
+            catch (Exception ex) { StartupPerfLogger.Error("ColorPalette.Load.Failed", ex); }
             StartupPerfLogger.Mark(
                 "MainWindow.AuthInitialized",
                 $"IsAuthenticated={_authService.IsAuthenticated}; Username={_authService.Username ?? "<null>"}; RemainingDays={_authService.RemainingDays}");
@@ -147,6 +151,9 @@ namespace ImageColorChanger.UI
             StartDeferredMediaPlaylistPrewarm();
             StartupPerfLogger.Mark("MainWindow.VideoPlaylist.Prewarm.Queued", "Reason=StartupCoreReady");
             QueueDeferredStartupFolderSync();
+
+            try { await ImageColorChanger.Services.Updates.UpdateRecovery.ConfirmStartupAsync(this); }
+            catch (Exception ex) { StartupPerfLogger.Error("Updater.StartupHealth.Failed", ex); System.Windows.Application.Current.Shutdown(); return; }
 
             // 延迟5秒后检查更新，避免影响启动速度
             await Task.Delay(5000);
@@ -532,48 +539,47 @@ namespace ImageColorChanger.UI
         /// <summary>
         /// 检查软件更新
         /// </summary>
+        private void ConfigureUpdateRuntimeGate()
+        {
+            var gate = ImageColorChanger.Services.Updates.UpdateCoordinator.Instance.RuntimeGate;
+            gate.Register("正在投影", () => _projectionManager?.IsProjectionActive == true);
+            gate.Register("正在播放", () => _playbackViewModel?.IsPlaying == true);
+            gate.Register("正在编辑", () => TextEditorPanel?.Visibility == Visibility.Visible || _scoreCanvas != null || _scoreCanvasPreparing != null);
+            gate.Register("其他窗口正在操作", () => OwnedWindows.Cast<Window>().Any(w => w is not UpdateWindow && w is not VersionRollbackWindow));
+        }
+
         private async Task CheckForUpdatesAsync()
         {
             try
             {
-//#if DEBUG
-//                System.Diagnostics.Debug.WriteLine("[MainWindow] 开始检查更新...");
-//#endif
-                var policy = await GetStartupVersionPolicyDecisionAsync();
+                var coordinator = ImageColorChanger.Services.Updates.UpdateCoordinator.Instance;
+                ConfigureUpdateRuntimeGate();
                 var versionInfo = await UpdateService.CheckForUpdatesAsync();
-                
-                if (versionInfo != null)
-                {
-                    if (policy.RequiresUpgrade || policy.ShouldRecommend)
-                    {
-                        Dispatcher.Invoke(() => ShowStartupUpdatePolicyWindow(versionInfo));
-                    }
-                    else
-                    {
-                        Dispatcher.Invoke(() => ShowTitleUpdateNotice(versionInfo));
-                    }
-                }
-#if DEBUG
-                else
-                {
-                    Dispatcher.Invoke(HideTitleUpdateNotice);
-                    System.Diagnostics.Debug.WriteLine("[MainWindow] 当前已是最新版本");
-                }
-#else
-                else
-                {
-                    Dispatcher.Invoke(HideTitleUpdateNotice);
-                }
-#endif
+                if (versionInfo == null) { HideTitleUpdateNotice(); return; }
+                if (versionInfo.IsEmergency) _ = ApplyEmergencyUpdateAsync(versionInfo);
+                else if (versionInfo.Plan.Mode == "required") ShowStartupUpdatePolicyWindow(versionInfo);
+                else ShowTitleUpdateNotice(versionInfo);
             }
-            catch (Exception)
+            catch (Exception ex) { StartupPerfLogger.Error("Updater.Check.Failed", ex); HideTitleUpdateNotice(); }
+        }
+
+        private bool _emergencyUpdateInProgress;
+        private async Task ApplyEmergencyUpdateAsync(VersionInfo versionInfo)
+        {
+            if (_emergencyUpdateInProgress) return;
+            _emergencyUpdateInProgress = true;
+            string directory = null; bool launched = false;
+            var token = _startupDeferredWorkCts.Token;
+            try
             {
-//#if DEBUG
-//                System.Diagnostics.Debug.WriteLine("[MainWindow] 检查更新失败");
-//#endif
-                Dispatcher.Invoke(HideTitleUpdateNotice);
-                // 静默失败，不影响用户使用
+                var coordinator = ImageColorChanger.Services.Updates.UpdateCoordinator.Instance;
+                directory = await coordinator.DownloadAsync(versionInfo, null, token);
+                launched = await coordinator.InstallAsync(versionInfo, token);
+                if (!launched) throw new IOException(coordinator.LastError);
             }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception ex) { StartupPerfLogger.Error("Updater.Emergency.Failed", ex); ShowTitleUpdateNotice(versionInfo); }
+            finally { if (!launched) UpdateService.CleanupIncompleteDownload(directory); _emergencyUpdateInProgress = false; }
         }
 
         private async Task<ClientVersionPolicyDecision> GetStartupVersionPolicyDecisionAsync()

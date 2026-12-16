@@ -24,8 +24,9 @@ namespace ImageColorChanger.UI
         public static bool TryLoad(out ImageSource imageSource)
         {
             imageSource = null;
-
-            foreach (string candidatePath in EnumerateCandidatePaths(Random.Shared))
+            string[] candidates = EnumerateCandidatePaths(Random.Shared);
+            StartupPerfLogger.Mark("Splash.Load.Candidates", $"Count={candidates.Length}");
+            foreach (string candidatePath in candidates)
             {
                 if (string.IsNullOrWhiteSpace(candidatePath) || !File.Exists(candidatePath))
                 {
@@ -35,14 +36,16 @@ namespace ImageColorChanger.UI
                 try
                 {
                     imageSource = LoadBitmap(candidatePath);
-                    if (imageSource != null) return true;
+                    if (imageSource != null) { StartupPerfLogger.Mark("Splash.Load.Selected", candidatePath); return true; }
                 }
-                catch
+                catch (Exception ex)
                 {
+                    StartupPerfLogger.Error("Splash.Load.Failed", ex);
                     // 单张开屏图损坏时继续尝试其他图片，不能阻断应用启动。
                 }
             }
 
+            StartupPerfLogger.Mark("Splash.Load.NoImage", "No valid cache/local/fallback image; startup continues");
             return false;
         }
 

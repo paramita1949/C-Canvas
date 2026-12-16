@@ -24,6 +24,8 @@ namespace ImageColorChanger.Services
         public long ExpectedFileSize { get; set; }
         public string Sha256 { get; set; } = "";
         public List<string> DownloadUrls { get; set; } = new();
+        public string PackageType { get; set; } = "update";
+        public bool Emergency { get; set; }
         public int ManifestSchema { get; set; }
         public long ManifestExpiresAt { get; set; }
     }
@@ -34,7 +36,10 @@ namespace ImageColorChanger.Services
     public class VersionInfo
     {
         public string Version { get; set; } = "";
+        public Updates.UpdatePlan Plan { get; set; }
         public List<UpdateFileInfo> Files { get; set; } = new List<UpdateFileInfo>();
+        public string PackageType => Files.FirstOrDefault()?.PackageType ?? "update";
+        public bool IsEmergency => Files.Count == 1 && Files[0].ManifestSchema >= 2 && Files[0].Emergency;
         public string ReleaseNotes { get; set; } = "";
         
         // 兼容旧代码
@@ -65,48 +70,18 @@ namespace ImageColorChanger.Services
         private static string[] _downloadBaseUrls = new[] { PermanentDownloadBaseUrl };
         private static string _currentBaseUrl = PermanentDownloadBaseUrl;
 
-        private static string LATEST_VERSION_URL => _currentBaseUrl + "/latest.txt";
         private static readonly string[] VERSION_DIR_PREFIXES = new[] { "v", "V" };
         private static readonly string[] VERSION_LIST_FILES = new[] { "versions.txt" };
         
         // 尝试自动发现的文件名列表（如果 files.txt 不存在时使用）
         // 优先级：压缩包 > DLL > 资源文件 > 配置文件
-        private static readonly string[] COMMON_UPDATE_FILES = new[]
-        {
-            // 压缩包（优先）
-            "update.zip",
-            "update.7z",
-            "update.rar",
-            "updata.zip",
-            "updata.7z",
-            "updata.rar",
-            "Canvas-Update.zip",
-            "Canvas-Update.7z",
-            "Canvas-Update.rar",
-
-            // 主程序文件
-            "CanvasCast.dll",
-            "CanvasCast.exe",
-
-            // 资源文件
-            "Resources.pak",
-
-            // 配置文件
-            "appsettings.json",
-            "config.json",
-
-            // 其他可能的更新文件
-            "*.dll",
-            "*.pak",
-            "*.exe"
-        };
-        
         private static readonly UpdateEndpointSelector EndpointSelector = new();
         private static HttpClient _httpClient = CreateDefaultHttpClient();
         private const int RollbackRequestTimeoutSeconds = 6;
         private static TimeSpan _downloadHeaderTimeout = TimeSpan.FromSeconds(8);
         private static TimeSpan _downloadIdleTimeout = TimeSpan.FromSeconds(15);
         public static string LastDownloadError { get; private set; } = "";
+        public static string LastInstallationError { get; private set; } = "";
 
         internal static void SetDownloadTimeoutsForTests(TimeSpan? headerTimeout = null, TimeSpan? idleTimeout = null,
             TimeSpan? speedWindow = null, long? minimumBytesPerSecond = null)
@@ -240,77 +215,13 @@ namespace ImageColorChanger.Services
         /// <summary>
         /// 获取可回退版本列表（仅返回小于等于当前版本且存在 files.txt 的版本）
         /// </summary>
+        public static Task<string?> GetTotalUpdateNotesAsync(CancellationToken token = default) =>
+            TryGetStringWithTimeoutAsync(PermanentDownloadBaseUrl + "/read.txt", MetadataRequestTimeoutSeconds, token);
+
         public static async Task<List<string>> GetRollbackVersionsAsync()
         {
-            var currentVersion = GetCurrentVersion();
-            var versions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            // 尝试从版本清单文件中提取版本
-            foreach (var listFile in VERSION_LIST_FILES)
-            {
-                var listLoaded = false;
-                var baseUrls = GetDownloadBaseUrlsSnapshot();
-                for (int i = 0; i < baseUrls.Length; i++)
-                {
-                    try
-                    {
-                        var url = $"{baseUrls[i]}/{listFile}";
-                        var content = await TryGetStringWithTimeoutAsync(url, RollbackRequestTimeoutSeconds);
-                        if (string.IsNullOrWhiteSpace(content))
-                        {
-                            continue;
-                        }
-
-                        foreach (var v in ExtractVersions(content))
-                        {
-                            versions.Add(v);
-                        }
-
-                        // 同一份清单在多个镜像通常一致，拿到一份即可
-                        listLoaded = true;
-                        break;
-                    }
-                    catch
-                    {
-                        // 单个地址失败不影响整体
-                    }
-                }
-
-                if (listLoaded)
-                {
-                    // 优先读取 next list file
-                    continue;
-                }
-            }
-
-            // latest 兜底
-            var latestBaseUrls = GetDownloadBaseUrlsSnapshot();
-            for (int i = 0; i < latestBaseUrls.Length; i++)
-            {
-                try
-                {
-                    var latest = await TryGetStringWithTimeoutAsync($"{latestBaseUrls[i]}/latest.txt", RollbackRequestTimeoutSeconds);
-                    var normalized = NormalizeVersion(latest);
-                    if (!string.IsNullOrEmpty(normalized))
-                    {
-                        versions.Add(normalized);
-                        break;
-                    }
-                }
-                catch
-                {
-                    // 忽略
-                }
-            }
-
-            // 列表阶段只做版本过滤，不预检 files.txt。
-            // files.txt 在用户点击回退时，通过 GetVersionInfoAsync/GetUpdateFilesListAsync 再校验。
-            var result = versions
-                .Where(version => CompareVersions(version, currentVersion) < 0)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderByDescending(v => v, Comparer<string>.Create(CompareVersions))
-                .ToList();
-
-            return result;
+            var options = await Updates.UpdateCoordinator.Instance.GetRollbackOptionsAsync();
+            return options.Select(option => option.Version).Distinct().ToList();
         }
 
         /// <summary>
@@ -318,24 +229,9 @@ namespace ImageColorChanger.Services
         /// </summary>
         public static async Task<VersionInfo?> GetVersionInfoAsync(string version)
         {
-            var normalized = NormalizeVersion(version);
-            if (string.IsNullOrEmpty(normalized))
-            {
-                return null;
-            }
-
-            var files = await GetUpdateFilesListAsync(normalized);
-            if (files.Count == 0)
-            {
-                return null;
-            }
-
-            return new VersionInfo
-            {
-                Version = normalized,
-                Files = files,
-                ReleaseNotes = (await GetVersionReadmeAsync(normalized)) ?? ""
-            };
+            var options = await Updates.UpdateCoordinator.Instance.GetRollbackOptionsAsync();
+            var option = options.FirstOrDefault(item => item.Version == version);
+            return option == null ? null : await Updates.UpdateCoordinator.Instance.CheckAsync("rollback", version, option.PackageType);
         }
 
         /// <summary>
@@ -343,45 +239,12 @@ namespace ImageColorChanger.Services
         /// </summary>
         public static async Task<string?> GetVersionReadmeAsync(string version)
         {
-            var normalized = NormalizeVersion(version);
-            if (string.IsNullOrEmpty(normalized))
-            {
-                return null;
-            }
-
-            foreach (var baseUrl in GetOrderedDownloadBaseUrlsSnapshot())
-            {
-                foreach (var url in BuildReadmeUrls(baseUrl, normalized))
-                {
-                    var content = await TryGetStringWithTimeoutAsync(url, RollbackRequestTimeoutSeconds);
-                    if (!string.IsNullOrWhiteSpace(content))
-                    {
-                        EndpointSelector.MarkSuccess(baseUrl);
-                        return content;
-                    }
-                }
-            }
-            return null;
+            var options = await Updates.UpdateCoordinator.Instance.GetRollbackOptionsAsync();
+            return options.FirstOrDefault(item => item.Version == version)?.ReleaseNotes;
         }
 
         /// <summary>更新窗口直接读取根目录唯一的总更新日志 read.txt，不按版本拆分或拼接。</summary>
-        private static async Task<string> GetUpdateReleaseNotesAsync()
-        {
-            var baseUrls = new[] { PermanentDownloadBaseUrl }
-                .Concat(GetOrderedDownloadBaseUrlsSnapshot())
-                .Distinct(StringComparer.OrdinalIgnoreCase);
-            foreach (var baseUrl in baseUrls)
-            {
-                var content = await TryGetStringWithTimeoutAsync(
-                    $"{baseUrl}/read.txt", RollbackRequestTimeoutSeconds);
-                if (!string.IsNullOrWhiteSpace(content))
-                {
-                    EndpointSelector.MarkSuccess(baseUrl);
-                    return content;
-                }
-            }
-            return string.Empty;
-        }
+
 
         /// <summary>
         /// 获取当前应用程序版本（最佳实践：优先产品版本 Version/InformationalVersion）
@@ -444,170 +307,17 @@ namespace ImageColorChanger.Services
         /// </summary>
         public static async Task<VersionInfo?> CheckForUpdatesAsync()
         {
-            LastCheckFailedToReachAnyEndpoint = false;
-
-            // 候选地址按“最近可用优先、失败地址靠后”排序，避免每次都从卡住的地址开始。
-            var candidates = GetOrderedDownloadBaseUrlsSnapshot();
-            if (candidates.Count == 0)
-            {
-                LastCheckFailedToReachAnyEndpoint = true;
-                return null;
-            }
-
-            // 整个检查（含健康探测）共用一个硬上限，保证手动“检查升级”一定能在有限时间内给出反馈。
-            var overallDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(_updateCheckOverallTimeoutSeconds);
-
-            // 先并行探测各地址的 latest.txt，抢到第一个可用地址；这样不会串行卡死在单个地址上。
-            var healthyBaseUrl = await ResolveHealthyBaseUrlAsync(candidates, CancellationToken.None);
-
-            var attemptOrder = new List<string>();
-            if (!string.IsNullOrEmpty(healthyBaseUrl))
-            {
-                attemptOrder.Add(healthyBaseUrl);
-            }
-
-            attemptOrder.AddRange(candidates.Where(url =>
-                !string.Equals(url, healthyBaseUrl, StringComparison.OrdinalIgnoreCase)));
-
-            // 每个地址的超时时间（秒）
-            var timeouts = new[] { 12, 8, 8 };
-            var reachedAnyEndpoint = false;
-
-            for (int i = 0; i < attemptOrder.Count; i++)
-            {
-                if (DateTime.UtcNow >= overallDeadline)
-                {
-                    break;
-                }
-
-                var baseUrl = attemptOrder[i];
-
-                // 每个地址重试2次
-                for (int retry = 0; retry < 2; retry++)
-                {
-                    var remaining = overallDeadline - DateTime.UtcNow;
-                    if (remaining <= TimeSpan.Zero)
-                    {
-                        break;
-                    }
-
-                    // 单地址超时同时受整体预算约束，避免重试把总耗时放大到不可控。
-                    var plannedTimeout = i < timeouts.Length ? timeouts[i] : 8;
-                    var timeout = Math.Max(1, Math.Min(plannedTimeout, (int)Math.Ceiling(remaining.TotalSeconds)));
-                    var timeoutBudget = TimeSpan.FromSeconds(timeout);
-                    var attemptStartedAt = DateTime.UtcNow;
-
-                    try
-                    {
-                        _currentBaseUrl = baseUrl;
-                        // 为每个地址设置独立超时
-                        using (var cts = new CancellationTokenSource(timeoutBudget))
-                        {
-                            var (result, reachable) = await CheckForUpdatesInternalAsync(cts.Token);
-
-                            if (!reachable)
-                            {
-                                // 该地址没有任何有效响应（超时/连不上/没有 latest.txt）：进入冷却，换下一个地址。
-                                EndpointSelector.MarkFailure(baseUrl);
-
-                                // 已经等满本次请求的实际预算说明是“卡住”而不是“快速失败”，重试同一个地址没有意义。
-                                var effectiveBudget = TimeSpan.FromSeconds(Math.Min(timeout, MetadataRequestTimeoutSeconds));
-                                var stalled = DateTime.UtcNow - attemptStartedAt >= effectiveBudget - TimeSpan.FromSeconds(1);
-                                if (retry == 1 || stalled)
-                                    break;
-
-                                await Task.Delay(500);
-                                continue;
-                            }
-
-                            // 成功获取到结果（无论是有新版本还是已是最新版本）
-                            EndpointSelector.MarkSuccess(baseUrl);
-                            reachedAnyEndpoint = true;
-                            return result;
-                        }
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        EndpointSelector.MarkFailure(baseUrl);
-
-                        // 如果是最后一次重试，跳出重试循环，尝试下一个地址
-                        if (retry == 1)
-                            break;
-
-                        // 否则短暂等待后重试当前地址
-                        await Task.Delay(500);
-                    }
-                    catch (Exception)
-                    {
-                        EndpointSelector.MarkFailure(baseUrl);
-                        // 网络错误，跳出重试循环，尝试下一个地址
-                        break;
-                    }
-                }
-            }
-
-            // 所有地址都失败：调用方可据此区分“已是最新版本”和“网络/服务器不可达”。
-            LastCheckFailedToReachAnyEndpoint = !reachedAnyEndpoint;
-            return null;
+            var coordinator = Updates.UpdateCoordinator.Instance;
+            _lastCheckedVersionInfo = await coordinator.CheckAsync();
+            LastCheckFailedToReachAnyEndpoint = coordinator.LastCheckStatus != "none" && coordinator.LastCheckStatus != "plan";
+            return _lastCheckedVersionInfo;
         }
 
         /// <summary>
         /// 并行探测候选地址的 latest.txt，返回第一个可用地址；全部失败返回 null。
         /// 单地址时直接返回该地址，避免额外探测开销。
         /// </summary>
-        private static async Task<string?> ResolveHealthyBaseUrlAsync(IReadOnlyList<string> candidates, CancellationToken cancellationToken)
-        {
-            if (candidates.Count == 0)
-            {
-                return null;
-            }
 
-            if (candidates.Count == 1)
-            {
-                return candidates[0];
-            }
-
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            linked.CancelAfter(TimeSpan.FromSeconds(_healthProbeOverallTimeoutSeconds));
-            var token = linked.Token;
-
-            var probes = candidates
-                .Select(async baseUrl =>
-                {
-                    var latest = await TryGetStringWithTimeoutAsync($"{baseUrl}/latest.txt", _healthProbeTimeoutSeconds, token);
-                    return (baseUrl, version: NormalizeVersion(latest ?? string.Empty));
-                })
-                .ToList();
-
-            while (probes.Count > 0)
-            {
-                var finished = await Task.WhenAny(probes);
-                probes.Remove(finished);
-
-                (string baseUrl, string? version) probe;
-                try
-                {
-                    probe = await finished;
-                }
-                catch
-                {
-                    continue;
-                }
-
-                if (!string.IsNullOrEmpty(probe.version))
-                {
-                    EndpointSelector.MarkSuccess(probe.baseUrl);
-                    return probe.baseUrl;
-                }
-
-                if (!token.IsCancellationRequested)
-                {
-                    EndpointSelector.MarkFailure(probe.baseUrl);
-                }
-            }
-
-            return null;
-        }
 
         /// <summary>
         /// 检查是否有新版本（内部实现）。
@@ -615,47 +325,7 @@ namespace ImageColorChanger.Services
         /// 第二个值用于区分“确实已是最新版本”和“该地址根本连不上/没有 latest.txt”，
         /// 否则超时会被当作“已是最新版本”，UI 就会给出错误反馈。
         /// </summary>
-        private static async Task<(VersionInfo? versionInfo, bool reachable)> CheckForUpdatesInternalAsync(CancellationToken cancellationToken = default)
-        {
-            // 下载 latest.txt 获取最新版本号
-            var latestVersion = await TryGetStringWithTimeoutAsync(LATEST_VERSION_URL, MetadataRequestTimeoutSeconds, cancellationToken);
-            if (string.IsNullOrWhiteSpace(latestVersion))
-            {
-                return (null, false);
-            }
-            latestVersion = NormalizeVersion(latestVersion);
 
-            // 验证版本号格式（支持3位或4位版本号，如 5.3.5 或 5.8.6.3）
-            if (string.IsNullOrEmpty(latestVersion))
-            {
-                return (null, false);
-            }
-
-            // 比较版本号
-            var currentVersion = GetCurrentVersion();
-
-            if (CompareVersions(latestVersion, currentVersion) > 0)
-            {
-                // 获取更新文件列表
-                var files = await GetUpdateFilesListAsync(latestVersion, cancellationToken);
-                
-                var versionInfo = new VersionInfo
-                {
-                    Version = latestVersion,
-                    Files = files,
-                    ReleaseNotes = await GetUpdateReleaseNotesAsync()
-                };
-                
-                // 保存版本信息供UI使用
-                _lastCheckedVersionInfo = versionInfo;
-                
-                return (versionInfo, true);
-            }
-            
-            // 没有新版本，清除缓存
-            _lastCheckedVersionInfo = null;
-            return (null, true);
-        }
 
         /// <summary>
         /// 通用重试机制（引用类型）
@@ -728,165 +398,12 @@ namespace ImageColorChanger.Services
         /// <summary>
         /// 获取更新文件列表
         /// </summary>
-        private static async Task<List<UpdateFileInfo>> GetUpdateFilesListAsync(string version, CancellationToken cancellationToken = default)
-        {
-            var package = await TryGetUpdatePackageAsync(version, cancellationToken).ConfigureAwait(false);
-            if (package != null) return new List<UpdateFileInfo> { package.ToFileInfo() };
-            var files = new List<UpdateFileInfo>();
-            
-            try
-            {
-                // 优先尝试从服务器获取文件列表（同样按“最近可用地址优先”排序）
-                string? filesList = null;
-                var baseUrls = GetOrderedDownloadBaseUrlsSnapshot();
-                foreach (var baseUrl in baseUrls)
-                {
-                    foreach (var filesListUrl in BuildFilesListUrls(baseUrl, version))
-                    {
-                        filesList = await TryGetStringWithTimeoutAsync(filesListUrl, MetadataRequestTimeoutSeconds, cancellationToken);
-                        if (!string.IsNullOrWhiteSpace(filesList))
-                        {
-                            _currentBaseUrl = baseUrl;
-                            EndpointSelector.MarkSuccess(baseUrl);
-                            break;
-                        }
-                    }
-                    if (!string.IsNullOrWhiteSpace(filesList))
-                    {
-                        break;
-                    }
-                }
 
-                if (string.IsNullOrWhiteSpace(filesList))
-                {
-                    throw new HttpRequestException("files.txt not found");
-                }
-
-                var fileNames = filesList.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                
-                foreach (var fileName in fileNames)
-                {
-                    var trimmedName = fileName.Trim();
-                    if (!string.IsNullOrEmpty(trimmedName))
-                    {
-                        files.Add(new UpdateFileInfo
-                        {
-                            FileName = trimmedName,
-                            DownloadUrl = $"{_currentBaseUrl}/v{version}/{trimmedName}",
-                            FileSize = 0
-                        });
-                    }
-                }
-
-            }
-            catch (HttpRequestException)
-            {
-                // HTTP请求异常（网络错误、SSL错误等），尝试自动发现文件
-                files = await DiscoverFilesAsync(version, cancellationToken);
-            }
-            catch (Exception)
-            {
-                // 其他异常（超时、格式错误等），尝试自动发现文件
-                files = await DiscoverFilesAsync(version, cancellationToken);
-            }
-            
-            return files;
-        }
 
         /// <summary>
         /// 自动发现版本文件夹中的文件（按优先级尝试地址，找到文件后立即返回）
         /// </summary>
-        private static async Task<List<UpdateFileInfo>> DiscoverFilesAsync(string version, CancellationToken cancellationToken = default)
-        {
-            var files = new List<UpdateFileInfo>();
-            
-            // 过滤掉通配符模式（无法通过HTTP HEAD请求检查）
-            var concreteFileNames = COMMON_UPDATE_FILES
-                .Where(f => !f.Contains("*"))
-                .ToList();
-            
-            // 按健康优先顺序尝试下载地址，一旦找到文件就立即返回
-            var baseUrls = GetOrderedDownloadBaseUrlsSnapshot();
-            for (int i = 0; i < baseUrls.Count; i++)
-            {
-                // 升级检查的整体预算用尽时不再继续探测，避免把反馈时间拖长。
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    break;
-                }
 
-                var baseUrl = baseUrls[i];
-                var basePaths = BuildVersionBasePaths(baseUrl, version);
-                var addressHasError = false;
-                
-                foreach (var basePath in basePaths)
-                {
-                    // 尝试发现常见文件
-                    foreach (var fileName in concreteFileNames)
-                    {
-                        var fileUrl = basePath + fileName;
-                        try
-                        {
-                            // 使用HEAD请求检查文件是否存在（设置超时，并受升级检查整体预算约束）
-                            using (var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
-                            using (var request = new HttpRequestMessage(HttpMethod.Head, fileUrl))
-                            {
-                                cts.CancelAfter(TimeSpan.FromSeconds(10));
-                                var response = await _httpClient.SendAsync(request, cts.Token);
-                                if (response.IsSuccessStatusCode)
-                                {
-                                    files.Add(new UpdateFileInfo
-                                    {
-                                        FileName = fileName,
-                                        DownloadUrl = fileUrl,
-                                        FileSize = response.Content.Headers.ContentLength ?? 0
-                                    });
-                                }
-                            }
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            // 超时
-                            addressHasError = true;
-                            // 如果这个地址超时，跳过剩余文件，尝试下一个地址
-                            break;
-                        }
-                        catch (HttpRequestException)
-                        {
-                            // HTTP请求异常（网络错误、SSL错误等）
-                            addressHasError = true;
-                            // 如果这个地址有网络问题，跳过剩余文件，尝试下一个地址
-                            break;
-                        }
-                        catch (Exception)
-                        {
-                            // 其他异常
-                            addressHasError = true;
-                            // 如果这个地址有问题，跳过剩余文件，尝试下一个地址
-                            break;
-                        }
-                    }
-                }
-                
-                // 如果这个地址有网络错误，记录并继续尝试下一个地址
-                if (addressHasError && files.Count == 0)
-                {
-                    EndpointSelector.MarkFailure(baseUrl);
-                    continue;
-                }
-                
-                // 如果在这个地址找到了文件，立即返回（不再尝试其他地址）
-                // 下载时会自动轮询多个地址
-                if (files.Count > 0)
-                {
-                    EndpointSelector.MarkSuccess(baseUrl);
-                    return files;
-                }
-            }
-            
-            // 所有地址都尝试完，未找到任何文件
-            return files;
-        }
 
         /// <summary>
         /// 根据基础URL构建文件下载地址
@@ -998,13 +515,13 @@ namespace ImageColorChanger.Services
                         catch (OperationCanceledException ex)
                         {
                             LastDownloadError = "连接或接收更新数据超时，请重试或使用浏览器下载。";
-                            Trace.WriteLine($"[Updater] timeout {downloadUrl}: {ex}");
+                            ImageColorChanger.Utils.StartupPerfLogger.Error("Updater.Download.SourceTimeout", ex);
                             break; // 无数据的地址不再原地重试，直接切换下载源。
                         }
                         catch (Exception ex) when (ex is HttpRequestException || ex is IOException)
                         {
                             LastDownloadError = ex.Message;
-                            Trace.WriteLine($"[Updater] failed {downloadUrl}: {ex}");
+                            ImageColorChanger.Utils.StartupPerfLogger.Error("Updater.Download.SourceFailed", ex);
                             // 如果是最后一次重试，跳出重试循环，尝试下一个地址
                             if (retry == 1)
                                 break;
@@ -1038,24 +555,9 @@ namespace ImageColorChanger.Services
                     throw new Exception("未找到更新文件。\n\n请在服务器上创建 files.txt 文件，列出需要更新的文件。\n例如：\nupdate.zip\nCanvas Cast.dll");
                 }
 
-                // 用户可能在更新窗口停留很久；下载前绕过缓存，重取同版本的最新通道顺序。
-                var requiredServerPlan = versionInfo.Files.Any(file => file.ManifestSchema >= 2);
-                var latestPackage = await TryGetUpdatePackageAsync(versionInfo.Version, cancellationToken,
-                    forceRefresh: true).ConfigureAwait(false);
-                if (latestPackage != null)
-                {
-                    if (requiredServerPlan && latestPackage.SchemaVersion < 2)
-                        throw new IOException("服务端暂不支持更新下载通道，请重新检查更新。");
-                    versionInfo = new VersionInfo
-                    {
-                        Version = versionInfo.Version, ReleaseNotes = versionInfo.ReleaseNotes,
-                        Files = new List<UpdateFileInfo> { latestPackage.ToFileInfo() }
-                    };
-                }
-                else if (requiredServerPlan)
-                {
-                    throw new IOException("无法刷新更新下载通道，请检查网络后重试。");
-                }
+                if (versionInfo.Plan == null) throw new IOException("缺少服务端升级计划，请重新检查更新");
+                versionInfo.Plan.Validate(GetCurrentVersion());
+                versionInfo = versionInfo.Plan.ToVersionInfo();
 
                 // 创建临时目录
                 tempDir = Path.Combine(Path.GetTempPath(), "CanvasCastUpdate", Guid.NewGuid().ToString("N"));
@@ -1100,6 +602,8 @@ namespace ImageColorChanger.Services
                 }
                 
                 cancellationToken.ThrowIfCancellationRequested();
+                _ = UpdateTransaction.CreatePlan(tempDir, AppDomain.CurrentDomain.BaseDirectory, versionInfo.Version, versionInfo.PackageType, versionInfo.Plan?.Package.InstallManifestSha256);
+                ImageColorChanger.Utils.StartupPerfLogger.Mark("Updater.Download.Ready", $"Version={versionInfo.Version}; Type={versionInfo.PackageType}; Emergency={versionInfo.IsEmergency}");
                 return tempDir; // 返回临时目录路径
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -1127,188 +631,8 @@ namespace ImageColorChanger.Services
             catch (UnauthorizedAccessException ex) { Trace.WriteLine($"[Updater] cleanup: {ex.Message}"); }
         }
 
-        /// <summary>
-        /// 应用更新（可能重启程序或启动独立程序）
-        /// 如果更新包含独立的 EXE 文件，则启动该文件；否则正常更新并重启
-        /// </summary>
-        public static bool ApplyUpdate(string updateDir)
-        {
-            try
-            {
-                if (!Directory.Exists(updateDir))
-                {
-                    return false;
-                }
+        /// <summary>生成独立更新事务；不再按包内第一个EXE猜测安装器。</summary>
 
-                // 获取当前程序目录和主程序路径
-                var currentDir = AppDomain.CurrentDomain.BaseDirectory;
-                var currentExePath = Process.GetCurrentProcess().MainModule?.FileName ??
-                                    Path.Combine(currentDir, "CanvasCast.exe");
-                var updaterScript = Path.Combine(Path.GetTempPath(), "update_canvas.bat");
-
-                // 获取所有需要更新的文件（包括子目录）
-                var updateFiles = Directory.GetFiles(updateDir, "*.*", SearchOption.AllDirectories);
-                if (updateFiles.Length == 0)
-                {
-                    return false;
-                }
-
-                //  检查是否有独立的 EXE 文件（特殊处理）
-                var standaloneExeFiles = updateFiles
-                    .Where(f => f.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                    .Where(f => !Path.GetFileName(f).Equals("CanvasCast.exe", StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-                
-                if (standaloneExeFiles.Count > 0)
-                {
-                    // 有独立的 EXE 文件，直接启动它
-                    var exeToRun = standaloneExeFiles[0]; // 取第一个 EXE 文件
-
-                    try
-                    {
-                        // 启动独立的 EXE 文件
-                        var exeProcessInfo = new ProcessStartInfo
-                        {
-                            FileName = exeToRun,
-                            UseShellExecute = true,
-                            WorkingDirectory = Path.GetDirectoryName(exeToRun)
-                        };
-
-                        Process.Start(exeProcessInfo);
-
-                        // 退出当前程序
-                        System.Windows.Application.Current.Shutdown();
-                        return true;
-                    }
-                    catch (Exception)
-                    {
-                        return false;
-                    }
-                }
-
-                // 构建备份命令
-                var backupCommands = new System.Text.StringBuilder();
-                var updateCommands = new System.Text.StringBuilder();
-                var restoreCommands = new System.Text.StringBuilder();
-                var cleanupCommands = new System.Text.StringBuilder();
-                var skippedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                {
-                    // 用户本地配置文件，升级时必须保留，避免用户偏好被更新包默认值覆盖
-                    "config.json"
-                };
-
-                foreach (var sourceFile in updateFiles)
-                {
-                    // 计算相对路径，支持子目录结构
-                    var relativePath = Path.GetRelativePath(updateDir, sourceFile);
-                    if (skippedFiles.Contains(relativePath) ||
-                        skippedFiles.Contains(Path.GetFileName(relativePath)))
-                    {
-                        continue;
-                    }
-
-                    var targetFile = Path.Combine(currentDir, relativePath);
-                    var targetDir = Path.GetDirectoryName(targetFile);
-                    var backupFile = targetFile + ".bak";
-
-                    // 如果目标文件在子目录中，确保目录存在
-                    if (!string.IsNullOrEmpty(targetDir) && targetDir != currentDir)
-                    {
-                        updateCommands.AppendLine($"if not exist \"{targetDir}\" mkdir \"{targetDir}\"");
-                    }
-
-                    // 备份旧文件
-                    backupCommands.AppendLine($"if exist \"{targetFile}\" (");
-                    backupCommands.AppendLine($"    copy \"{targetFile}\" \"{backupFile}\" > nul 2>&1");
-                    backupCommands.AppendLine($")");
-
-                    // 复制新文件
-                    updateCommands.AppendLine($"copy /Y \"{sourceFile}\" \"{targetFile}\" > nul 2>&1");
-                    updateCommands.AppendLine($"if %errorlevel% neq 0 set UPDATE_FAILED=1");
-
-                    // 恢复备份（失败时）
-                    restoreCommands.AppendLine($"if exist \"{backupFile}\" (");
-                    restoreCommands.AppendLine($"    copy /Y \"{backupFile}\" \"{targetFile}\" > nul 2>&1");
-                    restoreCommands.AppendLine($")");
-
-                    // 清理备份
-                    cleanupCommands.AppendLine($"del \"{backupFile}\" > nul 2>&1");
-                }
-
-                // 获取当前进程ID和EXE文件名
-                var currentProcessId = Process.GetCurrentProcess().Id;
-                var exeFileName = Path.GetFileName(currentExePath);
-
-                // 创建更新脚本（静默模式，无窗口）
-                var scriptContent = $@"@echo off
-chcp 65001 > nul 2>&1
-
-REM 等待主程序进程完全退出（最多等待30秒）
-echo Waiting for process {currentProcessId} to exit...
-set WAIT_COUNT=0
-:WAIT_LOOP
-tasklist /FI ""PID eq {currentProcessId}"" 2>nul | find ""{currentProcessId}"" >nul
-if %errorlevel% equ 0 (
-    if %WAIT_COUNT% lss 30 (
-        timeout /t 1 /nobreak > nul 2>&1
-        set /a WAIT_COUNT+=1
-        goto WAIT_LOOP
-    ) else (
-        echo Process still running after 30 seconds, attempting update anyway...
-    )
-)
-
-REM 额外等待确保文件句柄释放
-timeout /t 1 /nobreak > nul 2>&1
-
-REM 备份旧文件
-{backupCommands}
-
-REM 复制新文件
-set UPDATE_FAILED=0
-{updateCommands}
-
-if %UPDATE_FAILED% neq 0 (
-    REM 更新失败，恢复备份
-{restoreCommands}
-    exit /b 1
-)
-
-REM 清理备份和临时文件
-{cleanupCommands}
-rd /s /q ""{updateDir}"" > nul 2>&1
-
-REM 重启程序（使用当前运行的程序路径）
-timeout /t 1 /nobreak > nul 2>&1
-start """" ""{currentExePath}""
-
-REM 删除自身
-(goto) 2>nul & del ""%~f0"" > nul 2>&1
-exit
-";
-
-                File.WriteAllText(updaterScript, scriptContent, System.Text.Encoding.UTF8);
-
-                // 启动更新脚本（隐藏窗口，静默执行）
-                var processInfo = new ProcessStartInfo
-                {
-                    FileName = updaterScript,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    WindowStyle = ProcessWindowStyle.Hidden
-                };
-
-                Process.Start(processInfo);
-
-                // 退出当前程序
-                System.Windows.Application.Current.Shutdown();
-                return true;
-            }
-            catch (Exception)
-            {
-                return false;
-            }
-        }
 
         /// <summary>
         /// 比较版本号
@@ -1382,7 +706,19 @@ exit
                 if (extension == ".zip")
                 {
                     // 使用 .NET 内置的 ZIP 解压
-                    ZipFile.ExtractToDirectory(archivePath, extractPath, true);
+                    using var archive = ZipFile.OpenRead(archivePath);
+                    if (archive.Entries.Count > 8192 || archive.Entries.Sum(e => e.Length) > 2L * 1024 * 1024 * 1024)
+                        throw new InvalidDataException("更新包解压后过大");
+                    var entries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var entry in archive.Entries)
+                    {
+                        string relative = entry.FullName.Replace('\\', '/').TrimEnd('/');
+                        string target = UpdateTransaction.ResolvePath(extractPath, relative);
+                        if (!entries.Add(relative) || ((entry.ExternalAttributes >> 16) & 0xf000) == 0xa000)
+                            throw new InvalidDataException("更新包包含重复路径或符号链接");
+                        if (entry.FullName.EndsWith('/')) Directory.CreateDirectory(target);
+                        else { Directory.CreateDirectory(Path.GetDirectoryName(target)!); entry.ExtractToFile(target, false); }
+                    }
                 }
                 else if (extension == ".7z" || extension == ".rar")
                 {
@@ -1493,44 +829,7 @@ exit
             return urls.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
-        private static async Task<bool> HasFilesListAsync(string version)
-        {
-            var baseUrls = GetDownloadBaseUrlsSnapshot();
-            for (int i = 0; i < baseUrls.Length; i++)
-            {
-                foreach (var url in BuildFilesListUrls(baseUrls[i], version))
-                {
-                    try
-                    {
-                        using var request = new HttpRequestMessage(HttpMethod.Head, url);
-                        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(RollbackRequestTimeoutSeconds));
-                        using var response = await _httpClient.SendAsync(request, cts.Token);
-                        if (response.IsSuccessStatusCode)
-                        {
-                            return true;
-                        }
 
-                        // 某些网盘镜像不支持 HEAD
-                        if (response.StatusCode == System.Net.HttpStatusCode.MethodNotAllowed)
-                        {
-                            using var getRequest = new HttpRequestMessage(HttpMethod.Get, url);
-                            using var getCts = new CancellationTokenSource(TimeSpan.FromSeconds(RollbackRequestTimeoutSeconds));
-                            using var getResponse = await _httpClient.SendAsync(getRequest, HttpCompletionOption.ResponseHeadersRead, getCts.Token);
-                            if (getResponse.IsSuccessStatusCode)
-                            {
-                                return true;
-                            }
-                        }
-                    }
-                    catch
-                    {
-                        // 忽略单个地址
-                    }
-                }
-            }
-
-            return false;
-        }
 
         private static async Task<string?> TryGetStringWithTimeoutAsync(string url, int timeoutSeconds, CancellationToken externalToken = default)
         {

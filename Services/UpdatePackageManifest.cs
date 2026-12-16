@@ -20,6 +20,9 @@ namespace ImageColorChanger.Services
         public string FileName { get; set; } = "";
         public string OfficialUrl { get; set; } = "";
         public string Sha256 { get; set; } = "";
+        public string InstallManifestSha256 { get; set; } = "";
+        public string PackageType { get; set; } = "update";
+        public bool Emergency { get; set; }
         public long Size { get; set; }
         public List<string> DownloadUrls { get; set; } = new();
 
@@ -51,11 +54,21 @@ namespace ImageColorChanger.Services
             var version = Text("version");
             var name = Text("file_name");
             var hash = Text("sha256");
+            var installHash = Text("install_manifest_sha256");
+            if (installHash.Length > 0 && !Regex.IsMatch(installHash, @"\A[a-fA-F0-9]{64}\z")) return null;
             var official = $"https://github.com/Booyong/yongmu/releases/download/v{version}/Canvas-Update.zip";
+            var kind = Text("package_type"); if (kind.Length == 0) kind = "update";
+            if (kind != "update" && kind != "full") return null;
+            bool emergency = false;
+            if (value.TryGetProperty("emergency", out var urgency))
+            {
+                if (urgency.ValueKind != JsonValueKind.True && urgency.ValueKind != JsonValueKind.False) return null;
+                emergency = urgency.GetBoolean();
+            }
             var schema = 1;
             if (value.TryGetProperty("schema_version", out var schemaValue) &&
                 (schemaValue.ValueKind != JsonValueKind.Number || !schemaValue.TryGetInt32(out schema))) return null;
-            if (schema != 1 && schema != CurrentSchemaVersion) return null;
+            if (schema != 1 && schema != CurrentSchemaVersion || schema == 1 && (kind != "update" || emergency)) return null;
             if (!Regex.IsMatch(version, @"\A\d+\.\d+\.\d+\.\d+\z") || version.Length > 31 ||
                 !Regex.IsMatch(hash, @"\A[a-fA-F0-9]{64}\z") ||
                 !value.TryGetProperty("size", out var sizeValue) || sizeValue.ValueKind != JsonValueKind.Number || !sizeValue.TryGetInt64(out var size) ||
@@ -97,9 +110,9 @@ namespace ImageColorChanger.Services
             }
             return candidates.Count == 0 ? null : new UpdatePackageManifest
             {
-                SchemaVersion = schema, ExpiresAt = expiresAt,
+                SchemaVersion = schema, ExpiresAt = expiresAt, PackageType = kind, Emergency = emergency,
                 Version = version, FileName = name, OfficialUrl = Text("url"), Sha256 = hash.ToLowerInvariant(),
-                Size = size, DownloadUrls = candidates
+                Size = size, DownloadUrls = candidates, InstallManifestSha256 = installHash.ToLowerInvariant()
             };
         }
 
@@ -107,7 +120,7 @@ namespace ImageColorChanger.Services
         {
             FileName = FileName, DownloadUrl = DownloadUrls[0], FileSize = Size,
             ExpectedFileSize = Size, Sha256 = Sha256, DownloadUrls = DownloadUrls.ToList(),
-            ManifestSchema = SchemaVersion, ManifestExpiresAt = ExpiresAt
+            ManifestSchema = SchemaVersion, ManifestExpiresAt = ExpiresAt, PackageType = PackageType, Emergency = Emergency
         };
     }
 }
