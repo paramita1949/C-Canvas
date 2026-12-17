@@ -40,8 +40,6 @@
     <Compile Remove="BuildTools\**" />
     <EmbeddedResource Include="Services\UpdateTransactionRunner.ps1" LogicalName="CanvasCast.UpdateTransactionRunner.ps1" />
       <EmbeddedResource Include="Services\Updates\InstallerUpdateRunner.ps1" LogicalName="CanvasCast.InstallerUpdateRunner.ps1" />
-    <Content Include="Services\Updates\CanvasStart.cmd" Link="CanvasStart.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="Services\Updates\CanvasRecovery.ps1" Link="CanvasRecovery.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Compile Remove="Canvas.TextEditor.Tests\**" />
     <Page Remove="Canvas.TextEditor.Tests\**" />
     <EmbeddedResource Remove="Canvas.TextEditor.Tests\**" />
@@ -297,6 +295,8 @@
     <Message Text="[清理发布] 移除win-x86的libvlc..." Importance="high" />
     <!-- 删除32位libvlc（64位程序不需要） -->
     <RemoveDir Directories="$(PublishDir)libvlc\win-x86" ContinueOnError="true" />
+    <!-- 不将仅供诊断转储的 .NET 工具带入正式发布包 -->
+    <Delete Files="$(PublishDir)createdump.exe" />
     <Message Text="[清理发布] 清理完成" Importance="high" />
   </Target>
   <!-- Pack resources after build -->
