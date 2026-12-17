@@ -447,20 +447,29 @@ jobs:
 
         $repoApi = "https://api.github.com/repos/${{ github.repository }}"
         $latestRelease = $null
+        $canComparePrevious = $false
         try {
           $latestRelease = Invoke-RestMethod -Uri "$repoApi/releases/latest" -Headers $apiHeaders
           echo "检测到上一个Release: $($latestRelease.tag_name)"
         } catch {
-          echo "未找到历史Release，新增文件包将包含当前全部文件"
+          echo "未找到历史Release，跳过新增文件对比"
         }
 
         if ($latestRelease -and $latestRelease.assets) {
           $prevAsset = $latestRelease.assets | Where-Object { $_.name -eq "YongMu.zip" } | Select-Object -First 1
           if ($prevAsset) {
-            Invoke-WebRequest -Uri $prevAsset.browser_download_url -Headers $apiHeaders -OutFile $prevZip
-            Expand-Archive -Path $prevZip -DestinationPath $prevExtract -Force
+            try {
+              # Private release assets must be downloaded through the authenticated API.
+              $assetHeaders = @{} + $apiHeaders
+              $assetHeaders['Accept'] = 'application/octet-stream'
+              Invoke-WebRequest -Uri $prevAsset.url -Headers $assetHeaders -OutFile $prevZip
+              Expand-Archive -Path $prevZip -DestinationPath $prevExtract -Force
+              $canComparePrevious = $true
+            } catch {
+              Write-Warning "上一版完整包不可用，跳过新增文件对比；当前完整包和更新包已生成。"
+            }
           } else {
-            echo "上一个Release未找到 YongMu.zip，新增文件包将包含当前全部文件"
+            echo "上一个Release未找到 YongMu.zip，跳过新增文件对比"
           }
         }
 
@@ -468,12 +477,12 @@ jobs:
           $_.FullName.Substring((Resolve-Path "publish").Path.Length + 1).Replace('\','/')
         } | Sort-Object | Set-Content -Path $currentListFile -Encoding UTF8
 
-        if (Test-Path $prevExtract) {
+        if ($canComparePrevious -and (Test-Path $prevExtract)) {
           Get-ChildItem -Path $prevExtract -File -Recurse | ForEach-Object {
             $_.FullName.Substring((Resolve-Path $prevExtract).Path.Length + 1).Replace('\','/')
           } | Sort-Object | Set-Content -Path $prevListFile -Encoding UTF8
         } else {
-          "" | Set-Content -Path $prevListFile -Encoding UTF8
+          Copy-Item -LiteralPath $currentListFile -Destination $prevListFile -Force
         }
 
         $currentFiles = Get-Content $currentListFile | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
@@ -492,7 +501,8 @@ jobs:
           }
           echo "新增文件数量: $($addedFiles.Count)"
         } else {
-          "No added files compared to previous release." | Set-Content -Path (Join-Path $addedDir "README.txt") -Encoding UTF8
+          $comparisonNote = if ($canComparePrevious) { "No added files compared to previous release." } else { "Previous release archive unavailable; added-file comparison skipped. Current full and update packages are complete." }
+          $comparisonNote | Set-Content -Path (Join-Path $addedDir "README.txt") -Encoding UTF8
           echo "新增文件数量: 0"
         }
 
