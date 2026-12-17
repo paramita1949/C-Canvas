@@ -22,7 +22,7 @@ using WpfDataFormats = System.Windows.DataFormats;
 
 namespace ImageColorChanger.UI
 {
-    /// <summary>图片与码谱共用配色窗口；色盘不依赖具体渲染器，业务调用由目标适配器负责。</summary>
+    /// <summary>图片变色、背景与码谱共用配色窗口；业务调用由目标适配器负责。</summary>
     public partial class ColorSettingsWindow : Window
     {
         private readonly ColorSettingsTarget _target;
@@ -53,7 +53,7 @@ namespace ImageColorChanger.UI
             WpfDataObject.AddPastingHandler(HexInput, Value_Pasting);
             Title = HeadingText.Text = _target.Title;
             ModeRow.Visibility = RoleRow.Visibility = _target.SupportsSplit ? Visibility.Visible : Visibility.Collapsed;
-            StatusText.Text = _target.SupportsSplit ? "颜色对全部码谱生效" : "选色立即应用到当前图片";
+            StatusText.Text = _target.InitialStatus;
             if (!_target.SupportsSplit) Height = 660;
             MaxHeight = SystemParameters.WorkArea.Height;
             MinHeight = Math.Min(MinHeight, MaxHeight); Height = Math.Min(Height, MaxHeight);
@@ -215,7 +215,7 @@ namespace ImageColorChanger.UI
                 _target.ApplyColor(hex, _lyrics);
                 _recentCandidate = hex; _recentTimer.Stop(); _recentTimer.Start();
                 RefreshColors(!_dragging && !HueSlider.IsMouseCaptureWithin);
-                StatusText.Foreground = Theme("BrushMediaDialogMuted"); StatusText.Text = _target.SupportsSplit ? "已保存，全部码谱同步更新" : "已保存，当前图片已变色";
+                StatusText.Foreground = Theme("BrushMediaDialogMuted"); StatusText.Text = _target.AppliedStatus;
             }
             catch (Exception ex)
             {

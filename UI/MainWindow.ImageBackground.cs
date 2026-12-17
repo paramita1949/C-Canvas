@@ -32,22 +32,33 @@ namespace ImageColorChanger.UI
             _projectionManager?.SetImageBackgroundColor(normalized);
         }
 
+        private ColorSettingsWindow _imageBackgroundSettingsWindow;
+
         private void OpenImageBackgroundColorPicker()
         {
-            using (var colorDialog = new System.Windows.Forms.ColorDialog())
+            if (_imageBackgroundSettingsWindow != null)
             {
-                System.Windows.Media.Color current = ((SolidColorBrush)ImageBackgroundBrush).Color;
-                colorDialog.Color = System.Drawing.Color.FromArgb(current.R, current.G, current.B);
-                colorDialog.AllowFullOpen = true;
-                colorDialog.FullOpen = true;
-
-                if (colorDialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
-                {
-                    string selected = $"#{colorDialog.Color.R:X2}{colorDialog.Color.G:X2}{colorDialog.Color.B:X2}";
-                    ApplyImageBackgroundColor(selected);
-                    ShowStatus($"已设置图片背景色: {selected}");
-                }
+                _imageBackgroundSettingsWindow.Activate();
+                return;
             }
+            var config = _configManager ?? Core.ConfigManager.Instance;
+            try
+            {
+                if (config.ColorPalette == null)
+                    config.BindColorPalette(new ImageColorChanger.Services.UiSettingsStore(DatabaseManagerService));
+            }
+            catch (Exception ex) { ShowStatus("颜色库读取失败：" + ex.Message); return; }
+            var target = new ImageColorChanger.UI.Controls.Common.ImageBackgroundColorSettingsTarget(
+                config, null, hex => ApplyImageBackgroundColor(hex));
+            var window = new ColorSettingsWindow(target);
+            if (IsLoaded) window.Owner = this;
+            _imageBackgroundSettingsWindow = window;
+            window.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_imageBackgroundSettingsWindow, window))
+                    _imageBackgroundSettingsWindow = null;
+            };
+            window.Show();
         }
 
         private static SolidColorBrush CreateImageBackgroundBrush(string colorHex)

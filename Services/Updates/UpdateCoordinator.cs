@@ -110,6 +110,21 @@ namespace ImageColorChanger.Services.Updates
                     Current.Plan = response.Plan;
                     // The UI probes are rechecked after the network await; new activity never gets silently interrupted.
                     if (RuntimeGate.BlockingReason != null) throw new IOException("运行状态已改变，请结束当前操作后重试更新");
+                    if (Current.Plan.PackageType == "installer")
+                    {
+                        SetState(UpdateSessionState.HandingOff);
+                        var transaction = await InstallerUpdate.LaunchAsync(Current.PackageDirectory, AppDomain.CurrentDomain.BaseDirectory, Current, response.AuthorizationExpiresAt, token);
+                        try
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if (RuntimeGate.BlockingReason != null) throw new IOException("运行状态已改变，安装包未执行");
+                            Current.TransactionDirectory = transaction;
+                            SetState(UpdateSessionState.Installing);
+                            System.Windows.Application.Current.Shutdown();
+                            return true;
+                        }
+                        catch { InstallerUpdate.Cancel(transaction); throw; }
+                    }
                     var plan = UpdateTransaction.CreatePlan(Current.PackageDirectory, AppDomain.CurrentDomain.BaseDirectory, Current.Plan.TargetVersion, Current.Plan.Package.PackageType, Current.Plan.Package.InstallManifestSha256);
                     plan.SessionId = Current.SessionId; plan.PlanId = Current.Plan.PlanId;
                     plan.AuthorizationExpiresAt = response.AuthorizationExpiresAt;

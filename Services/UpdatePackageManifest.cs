@@ -58,7 +58,7 @@ namespace ImageColorChanger.Services
             if (installHash.Length > 0 && !Regex.IsMatch(installHash, @"\A[a-fA-F0-9]{64}\z")) return null;
             var official = $"https://github.com/Booyong/yongmu/releases/download/v{version}/Canvas-Update.zip";
             var kind = Text("package_type"); if (kind.Length == 0) kind = "update";
-            if (kind != "update" && kind != "full") return null;
+            if (kind != "update" && kind != "full" && kind != "installer") return null;
             bool emergency = false;
             if (value.TryGetProperty("emergency", out var urgency))
             {
@@ -77,7 +77,7 @@ namespace ImageColorChanger.Services
             long expiresAt = 0;
             if (schema == 2)
             {
-                if (!Regex.IsMatch(name, @"\A[A-Za-z0-9][A-Za-z0-9_. -]{0,120}\.zip\z", RegexOptions.IgnoreCase) ||
+                if (!Regex.IsMatch(name, kind == "installer" ? @"\A[A-Za-z0-9][A-Za-z0-9_. -]{0,120}\.exe\z" : @"\A[A-Za-z0-9][A-Za-z0-9_. -]{0,120}\.zip\z", RegexOptions.IgnoreCase) ||
                     name.Contains("..") || Regex.IsMatch(name, @"\A(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])\.", RegexOptions.IgnoreCase) ||
                     !value.TryGetProperty("expires_at", out var expiry) || expiry.ValueKind != JsonValueKind.Number ||
                     !expiry.TryGetInt64(out expiresAt) || expiresAt <= DateTimeOffset.UtcNow.ToUnixTimeSeconds() ||

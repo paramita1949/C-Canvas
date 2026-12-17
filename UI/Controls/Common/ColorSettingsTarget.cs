@@ -6,7 +6,7 @@ using ImageColorChanger.Services.OnlineScores;
 
 namespace ImageColorChanger.UI.Controls.Common
 {
-    /// <summary>配色窗口只操作目标接口；图片像素与码谱渲染各自实现，不由UI猜测状态。</summary>
+    /// <summary>配色窗口只操作目标接口；图片变色、背景与码谱各自实现，不由UI猜测状态。</summary>
     public abstract class ColorSettingsTarget : IDisposable
     {
         protected readonly ConfigManager Config;
@@ -15,6 +15,8 @@ namespace ImageColorChanger.UI.Controls.Common
         { Config = config ?? throw new ArgumentNullException(nameof(config)); _available = available ?? (() => true); }
         public abstract string Title { get; }
         public abstract bool SupportsSplit { get; }
+        public virtual string InitialStatus => SupportsSplit ? "颜色对全部码谱生效" : "选色立即应用到当前图片";
+        public virtual string AppliedStatus => SupportsSplit ? "已保存，全部码谱同步更新" : "已保存，当前图片已变色";
         public abstract string PrimaryColor { get; }
         public virtual string SecondaryColor => PrimaryColor;
         public virtual bool SameColor => true;
@@ -23,8 +25,8 @@ namespace ImageColorChanger.UI.Controls.Common
         protected void NotifyChanged() => Changed?.Invoke();
         protected void EnsureAvailable()
         { if (!IsAvailable) throw new InvalidOperationException("当前画面已切换，请为当前图片或码谱重新打开配色窗口"); }
-        public List<ColorPreset> GetPresets() => Config.GetStructuredScoreColorPresets();
-        public List<ColorPreset> GetCommonPresets() => Config.GetBuiltInColorPresets();
+        public virtual List<ColorPreset> GetPresets() => Config.GetStructuredScoreColorPresets();
+        public virtual List<ColorPreset> GetCommonPresets() => Config.GetBuiltInColorPresets();
         private readonly List<string> _recent = new();
         public IReadOnlyList<string> GetRecentColors() => Config.ColorPalette?.RecentColors ?? _recent;
         public IReadOnlyList<ImageColorChanger.Services.SavedPaletteColor> GetSavedColors() => Config.ColorPalette?.SavedColors ??
@@ -84,5 +86,30 @@ namespace ImageColorChanger.UI.Controls.Common
         public override string PrimaryColor => $"#{Config.TargetColorR:X2}{Config.TargetColorG:X2}{Config.TargetColorB:X2}";
         public override void ApplyColor(string hex, bool secondary)
         { EnsureAvailable(); StructuredScoreDocument.ParseTextColor(hex); _apply(hex); NotifyChanged(); }
+    }
+
+    public sealed class ImageBackgroundColorSettingsTarget : ColorSettingsTarget
+    {
+        private readonly Action<string> _apply;
+        public ImageBackgroundColorSettingsTarget(ConfigManager config, Func<bool> available, Action<string> apply) : base(config, available)
+        {
+            _apply = apply ?? throw new ArgumentNullException(nameof(apply));
+            Config.ImageBackgroundColorChanged += OnChanged;
+        }
+        public override string Title => "图片背景";
+        public override bool SupportsSplit => false;
+        public override string InitialStatus => "用于图片显示区域";
+        public override string AppliedStatus => "已保存，图片背景已更新";
+        public override string PrimaryColor => ImageBackgroundColorCatalog.Normalize(Config.ImageBackgroundColor);
+        public override List<ColorPreset> GetCommonPresets() => ImageBackgroundColorCatalog.Presets.Select(p =>
+        {
+            var color = StructuredScoreDocument.ParseTextColor(p.Hex);
+            return new ColorPreset { Name = p.Name, R = color.Red, G = color.Green, B = color.Blue, IsBuiltIn = true };
+        }).ToList();
+        public override List<ColorPreset> GetPresets() => GetCommonPresets();
+        public override void ApplyColor(string hex, bool secondary)
+        { EnsureAvailable(); StructuredScoreDocument.ParseTextColor(hex); _apply(hex); }
+        private void OnChanged(string hex) => NotifyChanged();
+        public override void Dispose() => Config.ImageBackgroundColorChanged -= OnChanged;
     }
 }

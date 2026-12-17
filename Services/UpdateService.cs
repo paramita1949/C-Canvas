@@ -602,7 +602,10 @@ namespace ImageColorChanger.Services
                 }
                 
                 cancellationToken.ThrowIfCancellationRequested();
-                _ = UpdateTransaction.CreatePlan(tempDir, AppDomain.CurrentDomain.BaseDirectory, versionInfo.Version, versionInfo.PackageType, versionInfo.Plan?.Package.InstallManifestSha256);
+                if (versionInfo.PackageType == "installer")
+                    Updates.InstallerUpdate.ValidatePackage(tempDir, versionInfo.Plan);
+                else
+                    _ = UpdateTransaction.CreatePlan(tempDir, AppDomain.CurrentDomain.BaseDirectory, versionInfo.Version, versionInfo.PackageType, versionInfo.Plan?.Package.InstallManifestSha256);
                 ImageColorChanger.Utils.StartupPerfLogger.Mark("Updater.Download.Ready", $"Version={versionInfo.Version}; Type={versionInfo.PackageType}; Emergency={versionInfo.IsEmergency}");
                 return tempDir; // 返回临时目录路径
             }

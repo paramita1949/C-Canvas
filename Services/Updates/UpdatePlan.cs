@@ -35,7 +35,7 @@ namespace ImageColorChanger.Services.Updates
             if (SchemaVersion != 1 || !Regex.IsMatch(PlanId ?? "", "\\A[a-f0-9]{64}\\z") ||
                 string.IsNullOrWhiteSpace(PolicyRevision) || PolicyRevision.Length > 80 || Channel != "stable" || IsExpired ||
                 SourceVersion != currentVersion || !Version.TryParse(SourceVersion, out var source) || !Version.TryParse(TargetVersion, out var target) ||
-                DataCompatibility != "backward-compatible" || package == null || package.Version != TargetVersion || package.SchemaVersion != 2 ||
+                !(DataCompatibility == "backward-compatible" && package?.PackageType != "installer" || DataCompatibility == "installer-managed" && package?.PackageType == "installer") || package == null || package.Version != TargetVersion || package.SchemaVersion != 2 ||
                 !(Mode == "optional" || Mode == "required" || Mode == "emergency") || package.Emergency != (Mode == "emergency") ||
                 !(Operation == "upgrade" && target > source || Operation == "downgrade" && target < source || Operation == "repair" && target == source))
                 throw new InvalidDataException("服务端升级计划无效、已过期或不兼容");

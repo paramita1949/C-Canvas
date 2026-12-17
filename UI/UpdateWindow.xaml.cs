@@ -32,7 +32,7 @@ namespace ImageColorChanger.UI
 
         private void InitializeUI()
         {
-            HeaderTitleText.Text = _versionInfo.PackageType == "full" ? $"完整安装 V{_versionInfo.Version}" : $"更新到 V{_versionInfo.Version}";
+            HeaderTitleText.Text = _versionInfo.PackageType == "installer" ? $"安装更新 V{_versionInfo.Version}" : $"更新到 V{_versionInfo.Version}";
             VersionText.Text = $"当前 V{UpdateService.GetCurrentVersion()}";
             ReleaseNotesText.Text = string.IsNullOrWhiteSpace(_versionInfo.ReleaseNotes)
                 ? "暂无更新说明。" : _versionInfo.ReleaseNotes.Trim();
@@ -117,7 +117,7 @@ namespace ImageColorChanger.UI
                 DownloadProgress.Value = 100;
                 for (int i = 5; i > 0; i--)
                 {
-                    ProgressText.Text = $"下载完成，{i}秒后重启（可取消）";
+                    ProgressText.Text = _versionInfo.PackageType == "installer" ? $"下载完成，{i}秒后启动安装包（可取消）" : $"下载完成，{i}秒后重启（可取消）";
                     await Task.Delay(1000, token);
                 }
                 token.ThrowIfCancellationRequested();
