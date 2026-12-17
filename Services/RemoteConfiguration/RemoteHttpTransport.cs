@@ -11,14 +11,14 @@ namespace ImageColorChanger.Services.RemoteConfiguration
 {
     internal static class RemoteHttpTransport
     {
-        public static HttpClient CreateClient(TimeSpan timeout)
+        public static HttpClient CreateClient(TimeSpan timeout, TimeSpan? connectTimeout = null)
         {
             var handler = new SocketsHttpHandler
             {
                 AllowAutoRedirect = false,
                 UseCookies = false,
                 UseProxy = false,
-                ConnectTimeout = TimeSpan.FromSeconds(5),
+                ConnectTimeout = connectTimeout ?? TimeSpan.FromSeconds(5),
                 PooledConnectionLifetime = TimeSpan.FromMinutes(5),
                 MaxResponseHeadersLength = 32,
                 ConnectCallback = async (context, token) =>
@@ -69,7 +69,7 @@ namespace ImageColorChanger.Services.RemoteConfiguration
             !string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase) &&
             (!IPAddress.TryParse(uri.Host, out var address) || IsPublicAddress(address));
 
-        internal static async Task<byte[]> ReadLimitedAsync(HttpContent content, int limit, CancellationToken token)
+        internal static async Task<byte[]> ReadLimitedAsync(HttpContent content, int limit, CancellationToken token, Action<long> progress = null)
         {
             if (content.Headers.ContentLength > limit) throw new InvalidDataException("Response exceeds size limit.");
             await using var stream = await content.ReadAsStreamAsync(token).ConfigureAwait(false);
@@ -80,6 +80,7 @@ namespace ImageColorChanger.Services.RemoteConfiguration
             {
                 if (result.Length + count > limit) throw new InvalidDataException("Response exceeds size limit.");
                 result.Write(buffer, 0, count);
+                progress?.Invoke(result.Length);
             }
             return result.ToArray();
         }

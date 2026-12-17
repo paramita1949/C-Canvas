@@ -23,7 +23,37 @@ namespace ImageColorChanger.Services.RemoteConfiguration
     internal sealed class SplashAssetConfiguration
     {
         [JsonPropertyName("enabled")] public bool Enabled { get; set; }
+        [JsonPropertyName("download_policy")] public SplashDownloadPolicy DownloadPolicy { get; set; }
         [JsonPropertyName("images")] public SplashAssetEntry[] Images { get; set; } = Array.Empty<SplashAssetEntry>();
+    }
+    internal sealed class SplashDownloadPolicy
+    {
+        [JsonPropertyName("version")] public int Version { get; set; }
+        [JsonPropertyName("source_timeout_seconds")] public int SourceTimeoutSeconds { get; set; }
+        [JsonPropertyName("headers_timeout_seconds")] public int HeadersTimeoutSeconds { get; set; }
+        [JsonPropertyName("idle_timeout_seconds")] public int IdleTimeoutSeconds { get; set; }
+        [JsonPropertyName("image_timeout_seconds")] public int ImageTimeoutSeconds { get; set; }
+        [JsonPropertyName("batch_timeout_seconds")] public int BatchTimeoutSeconds { get; set; }
+        [JsonPropertyName("max_retries")] public int MaxRetries { get; set; }
+        [JsonPropertyName("retry_delay_seconds")] public int RetryDelaySeconds { get; set; }
+        [JsonPropertyName("failure_mode")] public string FailureMode { get; set; }
+
+        // Compatibility only: new servers always deliver an explicit, validated policy.
+        internal static SplashDownloadPolicy Legacy => new() { Version = 1, SourceTimeoutSeconds = 120,
+            HeadersTimeoutSeconds = 30, IdleTimeoutSeconds = 120, ImageTimeoutSeconds = 480,
+            BatchTimeoutSeconds = 7200, MaxRetries = 0, RetryDelaySeconds = 0, FailureMode = "next_source" };
+
+        internal void Validate()
+        {
+            if (Version != 1 || SourceTimeoutSeconds < 1 || SourceTimeoutSeconds > 600 ||
+                HeadersTimeoutSeconds < 1 || HeadersTimeoutSeconds > 120 ||
+                IdleTimeoutSeconds < 1 || IdleTimeoutSeconds > 120 ||
+                ImageTimeoutSeconds < 1 || ImageTimeoutSeconds > 1800 ||
+                BatchTimeoutSeconds < 1 || BatchTimeoutSeconds > 7200 ||
+                MaxRetries < 0 || MaxRetries > 3 || RetryDelaySeconds < 0 || RetryDelaySeconds > 30 ||
+                (FailureMode != "next_source" && FailureMode != "stop"))
+                throw new InvalidDataException("Unsupported or invalid splash download policy.");
+        }
     }
     internal sealed class SplashAssetCache
     {
@@ -37,6 +67,7 @@ namespace ImageColorChanger.Services.RemoteConfiguration
         internal static void Validate(SplashAssetConfiguration configuration)
         {
             if (configuration?.Images == null || configuration.Images.Length > 32) throw new InvalidDataException("Invalid image count.");
+            configuration.DownloadPolicy?.Validate();
             var ids = new HashSet<string>(StringComparer.Ordinal);
             long total = 0;
             foreach (var image in configuration.Images)
