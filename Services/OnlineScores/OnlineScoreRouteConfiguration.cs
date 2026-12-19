@@ -20,7 +20,7 @@ namespace ImageColorChanger.Services.OnlineScores
     // 只有验签后的公开地址才能接收应用/设备头。私钥不进入客户端或配置。
     internal sealed class OnlineScoreRouteConfiguration : IRemoteConfigurationExchangeHandler
     {
-        internal const string PublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEESGQYtn0hvFeDue7/V5GibN91H/ToG3ubkJkFR7SzfPptD9alR4HRc6BPn9uRJTlsXYu8qX7KVKZhrJ/ixWpGA==";
+        internal const string PublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEmxvXVEoGJwluU1V1Qj5NvMPdJjU9PR9AzMgs+Vi52dgoke3VoSZmfOzboH9ptndFxBDFMOK3dJ/XgG/XsNkhRA==";
         internal static readonly Uri DefaultApi = new("https://api.shigeben.xyz/api/");
         internal static OnlineScoreRouteConfiguration Shared { get; } = new();
         private readonly object _sync = new();
