@@ -57,8 +57,12 @@ namespace ImageColorChanger.Services
                     {
                         action = "update-package", version, manifest_schema = UpdatePackageManifest.CurrentSchemaVersion
                     }), Encoding.UTF8, "application/json");
-                    using var response = await _httpClient.PostAsync(baseUrl.TrimEnd('/') + AuthEndpointCatalog.ClientUsageReportEndpoint, content, timeout.Token).ConfigureAwait(false);
+                    using var exchange = new RemoteConfiguration.ClientDeliveryExchange("update");
+                    using var request = new HttpRequestMessage(HttpMethod.Post, baseUrl.TrimEnd('/') + AuthEndpointCatalog.ClientUsageReportEndpoint) { Content = content };
+                    exchange.Prepare(request);
+                    using var response = await _httpClient.SendAsync(request, timeout.Token).ConfigureAwait(false);
                     if (!response.IsSuccessStatusCode) continue;
+                    await exchange.DecodeResponseAsync(response, timeout.Token).ConfigureAwait(false);
                     using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false));
                     var modernResponse = document.RootElement.TryGetProperty("manifest_schema", out var schema) &&
                         schema.ValueKind == JsonValueKind.Number && schema.TryGetInt32(out var number) && number >= 2;

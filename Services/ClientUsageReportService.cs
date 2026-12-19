@@ -90,9 +90,13 @@ namespace ImageColorChanger.Services
                     try
                     {
                         using var content = new StringContent(json, Encoding.UTF8, "application/json");
-                        using var response = await _httpClient.PostAsync(url, content, cancellationToken).ConfigureAwait(false);
+                        using var exchange = new RemoteConfiguration.ClientDeliveryExchange("update");
+                        using var request = new HttpRequestMessage(HttpMethod.Post, url) { Content = content };
+                        exchange.Prepare(request);
+                        using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
                         if (response.IsSuccessStatusCode)
                         {
+                            await exchange.DecodeResponseAsync(response, cancellationToken).ConfigureAwait(false);
                             var responseJson = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                             LastPolicy = ParseVersionPolicyDecision(responseJson);
                             UpdateService.SetDownloadBaseUrls(LastPolicy.UpdateBaseUrls);

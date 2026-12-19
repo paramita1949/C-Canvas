@@ -22,6 +22,9 @@ namespace ImageColorChanger.Services.OnlineScores
         private readonly string _path;
         private readonly Func<DateTimeOffset> _now;
         private readonly Dictionary<string, Health> _health = new(StringComparer.OrdinalIgnoreCase);
+        // HTTP 探测耗时与整张图片下载耗时不可混排；只在当前进程/网络中使用。
+        private readonly Dictionary<string, (double Milliseconds, DateTimeOffset At)> _probes = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly TimeSpan ProbeLifetime = TimeSpan.FromMinutes(5);
         public ScoreDownloadNodePolicy(string path, Func<DateTimeOffset> now = null)
         {
             _path = path; _now = now ?? (() => DateTimeOffset.UtcNow);
@@ -52,16 +55,24 @@ namespace ImageColorChanger.Services.OnlineScores
         {
             lock (_sync)
                 return advertised.Where(h => Get(h).RetryAfter <= _now())
-                    .OrderByDescending(h => Verified(Get(h)))
+                    .OrderBy(h => FreshProbe(h) ? _probes[h.AbsoluteUri].Milliseconds : double.MaxValue)
+                    .ThenByDescending(h => Verified(Get(h)))
                     .ThenBy(h => Get(h).Milliseconds > 0 ? Get(h).Milliseconds : double.MaxValue)
                     .ThenBy(h => Get(h).Failures).ToArray();
         }
         private bool Verified(Health h) => h.Failures == 0 && h.VerifiedAt > _now().AddDays(-7);
         public bool HasVerifiedNode(IReadOnlyList<Uri> hosts)
         { lock (_sync) return hosts.Any(h => Get(h).RetryAfter <= _now() && Verified(Get(h))); }
+        private bool FreshProbe(Uri host) => _probes.TryGetValue(host.AbsoluteUri, out var probe) &&
+            probe.At <= _now() && _now() - probe.At < ProbeLifetime;
+        public bool RequiresProbe(IReadOnlyList<Uri> hosts)
+        { lock (_sync) return hosts.Any(h => Get(h).RetryAfter <= _now() && !FreshProbe(h)); }
+        public void ResetNetworkMeasurements()
+        { lock (_sync) { _probes.Clear(); _health.Clear(); Save(); } }
         public void Reachable(Uri host, double milliseconds)
         {
-            lock (_sync) { var h = Get(host); if (!Verified(h)) h.Milliseconds = milliseconds; }
+            if (!double.IsFinite(milliseconds) || milliseconds < 0) return;
+            lock (_sync) _probes[host.AbsoluteUri] = (milliseconds, _now());
         }
         public void Success(Uri host, double milliseconds)
         {
@@ -75,6 +86,7 @@ namespace ImageColorChanger.Services.OnlineScores
         {
             lock (_sync)
             {
+                _probes.Remove(host.AbsoluteUri);
                 var h = Get(host); h.Failures = Math.Min(20, h.Failures + 1); h.FailureKind = kind;
                 h.RetryAfter = _now().AddSeconds(Math.Min(300, 30 * Math.Pow(2, Math.Min(4, h.Failures - 1)))); Save();
             }

@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Linq;
 
 namespace ImageColorChanger.Services.OnlineScores
 {
@@ -28,6 +29,7 @@ namespace ImageColorChanger.Services.OnlineScores
         private readonly Uri _downloadOrigin;
         private readonly ConcurrentDictionary<string, byte> _permittedOrigins = new(StringComparer.OrdinalIgnoreCase);
         private DeviceState _state;
+        private OnlineScoreRouteConfiguration _routes;
 
         public sealed class DeviceState
         {
@@ -46,6 +48,9 @@ namespace ImageColorChanger.Services.OnlineScores
         }
 
         internal void AllowAdvertisedDownloadHost(Uri host) => _permittedOrigins.TryAdd(host.GetLeftPart(UriPartial.Authority), 0);
+
+        internal PublicWebScoreAuthorizer(Uri downloadOrigin, OnlineScoreRouteConfiguration routes)
+            : this(downloadOrigin, OnlineScoreHttpTransport.Create(routes, TimeSpan.FromSeconds(15))) { _routes = routes; }
 
         private static string Decode(byte[] bytes)
         {
@@ -70,7 +75,7 @@ namespace ImageColorChanger.Services.OnlineScores
         {
             var uri = request.RequestUri;
             if (uri == null || uri.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(uri.UserInfo) ||
-                !(uri.Host == "api.shigeben.xyz" && uri.Port == 443 || _permittedOrigins.ContainsKey(uri.GetLeftPart(UriPartial.Authority))))
+                !(uri.Host == "api.shigeben.xyz" && uri.Port == 443 || _permittedOrigins.ContainsKey(uri.GetLeftPart(UriPartial.Authority)) || _routes?.Allows(uri) == true))
                 throw new ScoreIntegrationException("拒绝向未经配置的地址发送诗歌本设备认证头。");
             ct.ThrowIfCancellationRequested();
             if (uri.AbsolutePath.EndsWith("/download/ticket", StringComparison.OrdinalIgnoreCase))
@@ -114,16 +119,8 @@ namespace ImageColorChanger.Services.OnlineScores
                     await SaveStateAsync(ct); // 失败后继续使用同一设备标识，不创建一串新设备。
                 }
                 if (!string.IsNullOrEmpty(_state.DeviceId) && !string.IsNullOrEmpty(_state.Secret)) return;
-                using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.shigeben.xyz/api/statistics/v2");
-                ApplyApplicationHeaders(request, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-                request.Content = new StringContent(JsonSerializer.Serialize(new
-                {
-                    DeviceId = _state.InstallationId, AppName = "CanvasCast",
-                    Ver = typeof(PublicWebScoreAuthorizer).Assembly.GetName().Version?.ToString() ?? "", OS = "Windows"
-                }), Encoding.UTF8, "application/json");
-                using var response = await _registrationHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-                if (!response.IsSuccessStatusCode) throw new ScoreIntegrationException($"诗歌本设备登记失败（HTTP {(int)response.StatusCode}）。");
-                byte[] bytes = await ShigebenClient.ReadBoundedAsync(response.Content, 64 * 1024, ct);
+                if (_routes != null) await _routes.RefreshAsync(false, ct).ConfigureAwait(false);
+                byte[] bytes = await RegisterDeviceAsync(ct).ConfigureAwait(false);
                 using var json = JsonDocument.Parse(bytes);
                 var result = ShigebenClient.RequireResult(json.RootElement, JsonValueKind.Object);
                 string status = ReadString(result, "deviceStatus");
@@ -136,6 +133,36 @@ namespace ImageColorChanger.Services.OnlineScores
                 await SaveStateAsync(ct);
             }
             finally { DeviceGate.Release(); }
+        }
+
+        private async Task<byte[]> RegisterDeviceAsync(CancellationToken ct)
+        {
+            var hosts = _routes?.ApiRoutes.Select(route => route.BaseUri) ?? new[] { OnlineScoreRouteConfiguration.DefaultApi };
+            string body = JsonSerializer.Serialize(new
+            {
+                DeviceId = _state.InstallationId, AppName = "CanvasCast",
+                Ver = typeof(PublicWebScoreAuthorizer).Assembly.GetName().Version?.ToString() ?? "", OS = "Windows"
+            });
+            Exception last = null;
+            foreach (var api in hosts)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(api, "statistics/v2"));
+                ApplyApplicationHeaders(request, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+                try
+                {
+                    using var response = await _registrationHttp.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                    if ((int)response.StatusCode is 500 or 502 or 503 or 504)
+                        throw new HttpRequestException("诗歌本设备登记线路暂不可用。", null, response.StatusCode);
+                    if (!response.IsSuccessStatusCode)
+                        throw new ScoreIntegrationException($"诗歌本设备登记失败（HTTP {(int)response.StatusCode}）。");
+                    return await ShigebenClient.ReadBoundedAsync(response.Content, 64 * 1024, ct).ConfigureAwait(false);
+                }
+                catch (HttpRequestException ex) { ct.ThrowIfCancellationRequested(); last = ex; }
+                catch (OperationCanceledException ex) when (!ct.IsCancellationRequested) { last = ex; }
+            }
+            if (_routes != null) await _routes.RefreshAsync(true, ct).ConfigureAwait(false);
+            throw new HttpRequestException("诗歌本设备登记线路暂不可用；未更换设备标识。", last);
         }
 
         public static string DecodeIssuedSecret(string deviceId, string encrypted)

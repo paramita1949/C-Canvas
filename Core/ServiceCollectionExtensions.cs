@@ -153,6 +153,8 @@ namespace ImageColorChanger.Core
             services.AddSingleton<ClientUsageReportService>();
             // 独立于认证/升级的远程配置通道，业务模块通过处理器扩展。
             services.AddSingleton<Services.RemoteConfiguration.IRemoteConfigurationHandler, Services.RemoteConfiguration.SplashAssetSynchronizer>();
+            services.AddSingleton<Services.RemoteConfiguration.IRemoteConfigurationHandler>(
+                _ => Services.OnlineScores.OnlineScoreRouteConfiguration.Shared);
             services.AddSingleton<Services.RemoteConfiguration.RemoteConfigurationService>();
             services.AddSingleton<ILicenseStore, ProtectedLicenseStore>();
             services.AddSingleton<ISignedLicenseVerifier, SignedLicenseVerifier>();

@@ -171,8 +171,10 @@ namespace ImageColorChanger.Services.RemoteConfiguration
             string temporary = Path.Combine(_root, Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
-                File.WriteAllText(temporary, JsonSerializer.Serialize(configuration));
-                File.Move(temporary, Path.Combine(_root, "current.json"), overwrite: true);
+                byte[] clear = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(configuration));
+                try { File.WriteAllBytes(temporary, ProtectedData.Protect(clear, null, DataProtectionScope.CurrentUser)); }
+                finally { CryptographicOperations.ZeroMemory(clear); }
+                File.Move(temporary, Path.Combine(_root, "current.dpapi"), overwrite: true);
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
@@ -181,10 +183,16 @@ namespace ImageColorChanger.Services.RemoteConfiguration
         {
             try
             {
-                string path = Path.Combine(_root, "current.json");
+                string path = Path.Combine(_root, "current.dpapi");
+                bool legacy = !File.Exists(path);
+                if (legacy) path = Path.Combine(_root, "current.json");
                 if (!File.Exists(path) || new FileInfo(path).Length > 65536) return Array.Empty<string>();
-                var configuration = JsonSerializer.Deserialize<SplashAssetConfiguration>(File.ReadAllText(path));
+                byte[] clear = legacy ? File.ReadAllBytes(path) : ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser);
+                SplashAssetConfiguration configuration;
+                try { configuration = JsonSerializer.Deserialize<SplashAssetConfiguration>(clear); }
+                finally { CryptographicOperations.ZeroMemory(clear); }
                 Validate(configuration);
+                if (legacy) Commit(configuration);
                 if (!configuration.Enabled) return Array.Empty<string>();
                 var now = DateTimeOffset.UtcNow;
                 return configuration.Images.Where(image => (!image.StartAt.HasValue || image.StartAt <= now) &&

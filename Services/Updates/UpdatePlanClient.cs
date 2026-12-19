@@ -23,8 +23,12 @@ namespace ImageColorChanger.Services.Updates
                 try
                 {
                     using var content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
-                    using var response = await Client.PostAsync(endpoint.TrimEnd('/') + AuthEndpointCatalog.ClientUsageReportEndpoint, content, cancellationToken).ConfigureAwait(false);
+                    using var exchange = new RemoteConfiguration.ClientDeliveryExchange("update");
+                    using var request = new HttpRequestMessage(HttpMethod.Post, endpoint.TrimEnd('/') + AuthEndpointCatalog.ClientUsageReportEndpoint) { Content = content };
+                    exchange.Prepare(request);
+                    using var response = await Client.SendAsync(request, cancellationToken).ConfigureAwait(false);
                     if (!response.IsSuccessStatusCode) continue;
+                    await exchange.DecodeResponseAsync(response, cancellationToken).ConfigureAwait(false);
                     using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
                     var root = document.RootElement;
                     if (!root.TryGetProperty("success", out var success) || success.ValueKind != JsonValueKind.True)

@@ -63,6 +63,7 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                 foreach (var endpoint in DefaultEndpoints)
                 {
                     token.ThrowIfCancellationRequested();
+                    var exchanges = new Dictionary<string, IRemoteConfigurationExchange>();
                     try
                     {
                         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -70,13 +71,23 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                         var requestToken = timeout.Token;
                         if (!IsTrustedEndpoint(endpoint)) throw new InvalidDataException("Untrusted configuration endpoint.");
                         StartupPerfLogger.Mark("Remote.Configuration.Request", $"Host={endpoint.Host}");
-                        using var response = await _client.GetAsync(endpoint, HttpCompletionOption.ResponseHeadersRead, requestToken).ConfigureAwait(false);
+                        using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
+                        using var delivery = new ClientDeliveryExchange("runtime_config");
+                        delivery.Prepare(request);
+                        foreach (var handler in _handlers.Values.OfType<IRemoteConfigurationExchangeHandler>())
+                        {
+                            var exchange = handler.CreateExchange();
+                            exchanges.Add(handler.ModuleKey, exchange);
+                            exchange.PrepareRequest(request);
+                        }
+                        using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestToken).ConfigureAwait(false);
                         StartupPerfLogger.Mark("Remote.Configuration.Response", $"Host={endpoint.Host}; Status={(int)response.StatusCode}");
                         response.EnsureSuccessStatusCode();
                         if (response.Content.Headers.ContentType?.MediaType != "application/json")
                             throw new InvalidDataException("Configuration must be JSON.");
-                        var bytes = await RemoteHttpTransport.ReadLimitedAsync(response.Content, 65536, requestToken).ConfigureAwait(false);
-                        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 16 });
+                        var bytes = await RemoteHttpTransport.ReadLimitedAsync(response.Content, 262144, requestToken).ConfigureAwait(false);
+                        using var encrypted = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 24 });
+                        using var document = delivery.Decode(encrypted.RootElement);
                         var root = document.RootElement;
                         if (root.ValueKind != JsonValueKind.Object ||
                             !root.TryGetProperty("schema_version", out var schema) || !schema.TryGetInt32(out int version) || version != 1 ||
@@ -92,7 +103,12 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                         foreach (var module in modules.EnumerateObject())
                         {
                             if (!_handlers.TryGetValue(module.Name, out var handler)) { StartupPerfLogger.Mark("Remote.Module.Unknown", module.Name); continue; }
-                            try { await handler.ApplyAsync(module.Value, token).ConfigureAwait(false); }
+                            try
+                            {
+                                if (exchanges.TryGetValue(module.Name, out var exchange))
+                                    await exchange.ApplyAsync(module.Value, token).ConfigureAwait(false);
+                                else await handler.ApplyAsync(module.Value, token).ConfigureAwait(false);
+                            }
                             catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                             catch (Exception ex) { modulesSucceeded = false; StartupPerfLogger.Error("Remote.Module.Failed." + module.Name, ex); }
                         }
@@ -100,6 +116,7 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                     catch (Exception ex) { StartupPerfLogger.Error("Remote.Configuration.Failed." + endpoint.Host, ex); }
+                    finally { foreach (var exchange in exchanges.Values) exchange.Dispose(); }
                 }
                 return false;
             }

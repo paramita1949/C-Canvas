@@ -92,15 +92,23 @@ namespace ImageColorChanger.Services
             return await TryMultipleApiUrlsAsync(async (apiUrl) =>
             {
                 var requestContent = new StringContent(jsonContent, Encoding.UTF8, "application/json");
+                using var request = new HttpRequestMessage(HttpMethod.Post, apiUrl + endpoint) { Content = requestContent };
+                using var exchange = endpoint == VERIFY_ENDPOINT || endpoint == HEARTBEAT_ENDPOINT
+                    ? new RemoteConfiguration.ClientDeliveryExchange("auth") : null;
+                exchange?.Prepare(request);
+                HttpResponseMessage response;
                 if (perRequestTimeoutSeconds.HasValue)
                 {
                     using (var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(perRequestTimeoutSeconds.Value)))
                     {
-                        return await _httpClient.PostAsync(apiUrl + endpoint, requestContent, cts.Token);
+                        response = await _httpClient.SendAsync(request, cts.Token);
+                        if (exchange != null) await exchange.DecodeResponseAsync(response, cts.Token);
+                        return response;
                     }
                 }
-
-                return await _httpClient.PostAsync(apiUrl + endpoint, requestContent);
+                response = await _httpClient.SendAsync(request);
+                if (exchange != null) await exchange.DecodeResponseAsync(response);
+                return response;
             }, timeoutSeconds: timeoutSeconds, allowFailoverOnFailure: allowFailoverOnFailure);
         }
 
