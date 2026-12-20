@@ -58,26 +58,11 @@ namespace ImageColorChanger.Services
 #nullable enable
 
     /// <summary>
-    /// 自动更新服务（基于 Cloudflare R2）
+    /// 服务端升级计划的下载与校验执行器
     /// </summary>
     public partial class UpdateService
     {
-        // 唯一永久升级地址：只保留 pan.019890311.xyz，客户端不再内置任何 IP 或其它域名镜像。
-        // 网站版本策略下发时覆盖该地址；下发为空或失败时始终回落到这个永久域名。
-        public const string PermanentDownloadBaseUrl = "https://pan.019890311.xyz/raw";
-
-        private static readonly object DownloadEndpointGate = new();
-        private static string[] _downloadBaseUrls = new[] { PermanentDownloadBaseUrl };
-        private static string _currentBaseUrl = PermanentDownloadBaseUrl;
-
-        private static readonly string[] VERSION_DIR_PREFIXES = new[] { "v", "V" };
-        private static readonly string[] VERSION_LIST_FILES = new[] { "versions.txt" };
-        
-        // 尝试自动发现的文件名列表（如果 files.txt 不存在时使用）
-        // 优先级：压缩包 > DLL > 资源文件 > 配置文件
         private static readonly UpdateEndpointSelector EndpointSelector = new();
-        private static HttpClient _httpClient = CreateDefaultHttpClient();
-        private const int RollbackRequestTimeoutSeconds = 6;
         private static TimeSpan _downloadHeaderTimeout = TimeSpan.FromSeconds(8);
         private static TimeSpan _downloadIdleTimeout = TimeSpan.FromSeconds(15);
         public static string LastDownloadError { get; private set; } = "";
@@ -100,9 +85,6 @@ namespace ImageColorChanger.Services
         private static int _healthProbeOverallTimeoutSeconds = DefaultHealthProbeOverallTimeoutSeconds;
         private static int _healthProbeTimeoutSeconds = DefaultHealthProbeTimeoutSeconds;
 
-        // 单次 latest.txt/files.txt 请求的超时（内部实现共用同一个值）。
-        private const int MetadataRequestTimeoutSeconds = 8;
-        
         // 保存最新检查到的版本信息（用于显示更新提示）
         private static VersionInfo? _lastCheckedVersionInfo = null;
 
@@ -117,18 +99,9 @@ namespace ImageColorChanger.Services
 
         }
 
-        private static HttpClient CreateDefaultHttpClient()
-        {
-            var client = new HttpClient();
-            client.DefaultRequestHeaders.Add("User-Agent", "Canvas-Cast-Updater");
-            client.Timeout = TimeSpan.FromMinutes(5);
-            return client;
-        }
-
         /// <summary>测试注入用：替换内部 HttpClient（传 null 恢复默认）。</summary>
         internal static void SetHttpClientForTests(HttpClient? client)
         {
-            _httpClient = client ?? CreateDefaultHttpClient();
             _packageHttpClient = client ?? CreatePackageHttpClient();
         }
 
@@ -157,66 +130,17 @@ namespace ImageColorChanger.Services
         /// </summary>
         public static bool LastCheckFailedToReachAnyEndpoint { get; private set; }
 
-        public static IReadOnlyList<string> GetDownloadBaseUrls()
+        // 兼容旧调用者，但不再保存基础地址或内置网盘回退。
+        public static IReadOnlyList<string> GetDownloadBaseUrls() => Array.Empty<string>();
+        public static void SetDownloadBaseUrls(IEnumerable<string>? baseUrls) { }
+
+        /// <summary>只返回最近服务端计划中的更新记录，不发起独立日志请求。</summary>
+        public static Task<string?> GetTotalUpdateNotesAsync(CancellationToken token = default)
         {
-            return GetDownloadBaseUrlsSnapshot();
+            token.ThrowIfCancellationRequested();
+            return Task.FromResult<string?>(Updates.UpdateCoordinator.Instance.Current?.Plan.ReleaseNotes
+                ?? _lastCheckedVersionInfo?.ReleaseNotes ?? "");
         }
-
-        public static void SetDownloadBaseUrls(IEnumerable<string>? baseUrls)
-        {
-            var normalized = (baseUrls ?? Array.Empty<string>())
-                .Select(NormalizeDownloadBaseUrl)
-                .Where(url => !string.IsNullOrEmpty(url))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-
-            lock (DownloadEndpointGate)
-            {
-                // 空列表不再关闭升级链路，而是回到唯一永久地址，保证客户端始终有一个可用升级源。
-                var effective = normalized.Length > 0 ? normalized : new[] { PermanentDownloadBaseUrl };
-                _downloadBaseUrls = effective;
-                _currentBaseUrl = effective[0];
-            }
-
-            // 地址集合变了，之前的健康记录不再适用。
-            EndpointSelector.Reset();
-        }
-
-        private static string[] GetDownloadBaseUrlsSnapshot()
-        {
-            lock (DownloadEndpointGate)
-            {
-                return _downloadBaseUrls.ToArray();
-            }
-        }
-
-        /// <summary>按“最近可用地址优先、失败地址靠后”的顺序取候选地址快照。</summary>
-        internal static IReadOnlyList<string> GetOrderedDownloadBaseUrlsSnapshot()
-        {
-            return EndpointSelector.Order(GetDownloadBaseUrlsSnapshot());
-        }
-
-        private static string NormalizeDownloadBaseUrl(string? value)
-        {
-            if (string.IsNullOrWhiteSpace(value) || !Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri))
-            {
-                return string.Empty;
-            }
-
-            if ((uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
-                !string.IsNullOrEmpty(uri.UserInfo) || UpdatePackageManifest.IsGitHubHost(uri.Host))
-            {
-                return string.Empty;
-            }
-
-            return uri.AbsoluteUri.TrimEnd('/');
-        }
-
-        /// <summary>
-        /// 获取可回退版本列表（仅返回小于等于当前版本且存在 files.txt 的版本）
-        /// </summary>
-        public static Task<string?> GetTotalUpdateNotesAsync(CancellationToken token = default) =>
-            TryGetStringWithTimeoutAsync(PermanentDownloadBaseUrl + "/read.txt", MetadataRequestTimeoutSeconds, token);
 
         public static async Task<List<string>> GetRollbackVersionsAsync()
         {
@@ -235,15 +159,18 @@ namespace ImageColorChanger.Services
         }
 
         /// <summary>
-        /// 获取指定版本的更新说明（read.txt）
+        /// 获取服务端登记的指定版本更新说明
         /// </summary>
         public static async Task<string?> GetVersionReadmeAsync(string version)
         {
             var options = await Updates.UpdateCoordinator.Instance.GetRollbackOptionsAsync();
-            return options.FirstOrDefault(item => item.Version == version)?.ReleaseNotes;
+            var option = options.FirstOrDefault(item => item.Version == version);
+            if (option == null) return null;
+            var response = await new Updates.UpdatePlanClient().RequestAsync("update-plan", "rollback", version, option.PackageType);
+            if (response.Status != "plan") throw new IOException(response.Message ?? "无法取得该版本的更新记录");
+            return response.Plan.ReleaseNotes;
         }
 
-        /// <summary>更新窗口直接读取根目录唯一的总更新日志 read.txt，不按版本拆分或拼接。</summary>
 
 
         /// <summary>
@@ -314,106 +241,6 @@ namespace ImageColorChanger.Services
         }
 
         /// <summary>
-        /// 并行探测候选地址的 latest.txt，返回第一个可用地址；全部失败返回 null。
-        /// 单地址时直接返回该地址，避免额外探测开销。
-        /// </summary>
-
-
-        /// <summary>
-        /// 检查是否有新版本（内部实现）。
-        /// 返回 (版本信息, 是否读到了该地址的 latest.txt)：
-        /// 第二个值用于区分“确实已是最新版本”和“该地址根本连不上/没有 latest.txt”，
-        /// 否则超时会被当作“已是最新版本”，UI 就会给出错误反馈。
-        /// </summary>
-
-
-        /// <summary>
-        /// 通用重试机制（引用类型）
-        /// </summary>
-        private static async Task<T?> RetryAsync<T>(Func<Task<T?>> operation, int maxRetries = 3, int retryDelayMs = 2000) where T : class
-        {
-            int attempt = 0;
-            Exception? lastException = null;
-
-            while (attempt < maxRetries)
-            {
-                try
-                {
-                    attempt++;
-                    var result = await operation();
-                    return result;
-                }
-                catch (Exception ex)
-                {
-                    lastException = ex;
-                    
-                    // 如果不是最后一次尝试，等待后重试
-                    if (attempt < maxRetries)
-                    {
-                        await Task.Delay(retryDelayMs);
-                    }
-                }
-            }
-
-            return null;
-        }
-
-        /// <summary>
-        /// 通用重试机制（布尔返回值）
-        /// </summary>
-        private static async Task<bool> RetryAsync(Func<Task<bool>> operation, int maxRetries = 3, int retryDelayMs = 2000)
-        {
-            int attempt = 0;
-            Exception? lastException = null;
-
-            while (attempt < maxRetries)
-            {
-                try
-                {
-                    attempt++;
-                    var result = await operation();
-                    if (result)
-                    {
-                        return true;
-                    }
-                    
-                    // 如果返回false但没有异常，不重试（比如404情况）
-                    return false;
-                }
-                catch (Exception ex)
-                {
-                    lastException = ex;
-                    
-                    // 如果不是最后一次尝试，等待后重试
-                    if (attempt < maxRetries)
-                    {
-                        await Task.Delay(retryDelayMs);
-                    }
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// 获取更新文件列表
-        /// </summary>
-
-
-        /// <summary>
-        /// 自动发现版本文件夹中的文件（按优先级尝试地址，找到文件后立即返回）
-        /// </summary>
-
-
-        /// <summary>
-        /// 根据基础URL构建文件下载地址
-        /// </summary>
-        private static string BuildFileDownloadUrl(string baseUrl, string version, string fileName)
-        {
-            return $"{baseUrl}/v{version}/{fileName}";
-        }
-
-        /// <summary>
         /// 从多个地址尝试下载单个文件（带轮询）
         /// </summary>
         /// <returns>返回 (是否成功, 下载的字节数)</returns>
@@ -421,14 +248,12 @@ namespace ImageColorChanger.Services
             UpdateFileInfo file, VersionInfo versionInfo, string filePath, long currentDownloadedBytes,
             IProgress<(long, long)>? progress, CancellationToken cancellationToken)
         {
-            // 使用固定的本次下载快照，按服务端清单顺序尝试，包括网盘和其它备用通道。
+            // 使用固定的本次下载快照，只按服务端下发的加速线路顺序尝试。
             var candidates = GetPackageDownloadCandidates(file, versionInfo);
             for (int i = 0; i < candidates.Count; i++)
             {
                 var downloadUrl = candidates[i];
-                var baseUrl = GetDownloadBaseUrlsSnapshot().FirstOrDefault(value =>
-                    downloadUrl.StartsWith(value.TrimEnd('/') + "/", StringComparison.OrdinalIgnoreCase)) ??
-                    new Uri(downloadUrl).GetLeftPart(UriPartial.Authority);
+                var baseUrl = new Uri(downloadUrl).GetLeftPart(UriPartial.Authority);
 
                     // 每个地址重试2次
                     for (int retry = 0; retry < 2; retry++)
@@ -439,7 +264,7 @@ namespace ImageColorChanger.Services
                             using var headerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                             headerCts.CancelAfter(_downloadHeaderTimeout);
                             using (var response = await SendPackageRequestAsync(downloadUrl, headerCts.Token,
-                                requireHttps: file.ManifestSchema >= 2).ConfigureAwait(false))
+                                requireHttps: true).ConfigureAwait(false))
                             {
                                 // 如果文件不存在（404），尝试下一个地址
                                 if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
@@ -552,7 +377,7 @@ namespace ImageColorChanger.Services
                 // 检查文件列表是否为空
                 if (versionInfo.Files == null || versionInfo.Files.Count == 0)
                 {
-                    throw new Exception("未找到更新文件。\n\n请在服务器上创建 files.txt 文件，列出需要更新的文件。\n例如：\nupdate.zip\nCanvas Cast.dll");
+                    throw new IOException("服务端未提供更新包，请重新检查更新。");
                 }
 
                 if (versionInfo.Plan == null) throw new IOException("缺少服务端升级计划，请重新检查更新");
@@ -632,40 +457,6 @@ namespace ImageColorChanger.Services
             try { Directory.Delete(directory, true); }
             catch (IOException ex) { Trace.WriteLine($"[Updater] cleanup: {ex.Message}"); }
             catch (UnauthorizedAccessException ex) { Trace.WriteLine($"[Updater] cleanup: {ex.Message}"); }
-        }
-
-        /// <summary>生成独立更新事务；不再按包内第一个EXE猜测安装器。</summary>
-
-
-        /// <summary>
-        /// 比较版本号
-        /// </summary>
-        private static int CompareVersions(string version1, string version2)
-        {
-            try
-            {
-                version1 = NormalizeVersion(version1) ?? version1;
-                version2 = NormalizeVersion(version2) ?? version2;
-
-                var v1Parts = version1.Split('.');
-                var v2Parts = version2.Split('.');
-                var maxLength = Math.Max(v1Parts.Length, v2Parts.Length);
-
-                for (int i = 0; i < maxLength; i++)
-                {
-                    var v1Part = i < v1Parts.Length ? int.Parse(v1Parts[i]) : 0;
-                    var v2Part = i < v2Parts.Length ? int.Parse(v2Parts[i]) : 0;
-
-                    if (v1Part > v2Part) return 1;
-                    if (v1Part < v2Part) return -1;
-                }
-
-                return 0;
-            }
-            catch
-            {
-                return 0;
-            }
         }
 
         /// <summary>
@@ -758,134 +549,5 @@ namespace ImageColorChanger.Services
             });
         }
 
-        private static string? NormalizeVersion(string? version)
-        {
-            if (string.IsNullOrWhiteSpace(version))
-            {
-                return null;
-            }
-
-            var input = version.Trim();
-            if (input.StartsWith("V", StringComparison.OrdinalIgnoreCase))
-            {
-                input = input.Substring(1);
-            }
-
-            if (!Regex.IsMatch(input, @"^\d+\.\d+\.\d+(\.\d+)?$"))
-            {
-                return null;
-            }
-
-            return input;
-        }
-
-        private static IEnumerable<string> ExtractVersions(string content)
-        {
-            var matches = Regex.Matches(content, @"V?(\d+\.\d+\.\d+(?:\.\d+)?)", RegexOptions.IgnoreCase);
-            foreach (Match match in matches)
-            {
-                var normalized = NormalizeVersion(match.Value);
-                if (!string.IsNullOrEmpty(normalized))
-                {
-                    yield return normalized;
-                }
-            }
-        }
-
-        private static List<string> BuildVersionBasePaths(string baseUrl, string version)
-        {
-            return VERSION_DIR_PREFIXES.Select(prefix => $"{baseUrl}/{prefix}{version}/").ToList();
-        }
-
-        private static List<string> BuildFilesListUrls(string baseUrl, string version)
-        {
-            var urls = new List<string>();
-
-            // 兼容 v5.9.9.8 / V5.9.9.8
-            urls.AddRange(VERSION_DIR_PREFIXES.Select(prefix => $"{baseUrl}/{prefix}{version}/files.txt"));
-            // 兼容 5.9.9.8（无前缀）
-            urls.Add($"{baseUrl}/{version}/files.txt");
-
-            // 兼容大小写文件名差异
-            urls.AddRange(VERSION_DIR_PREFIXES.Select(prefix => $"{baseUrl}/{prefix}{version}/Files.txt"));
-            urls.Add($"{baseUrl}/{version}/Files.txt");
-
-            return urls.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        }
-
-        private static List<string> BuildFileDownloadCandidateUrls(string baseUrl, string version, string fileName)
-        {
-            return VERSION_DIR_PREFIXES
-                .Select(prefix => $"{baseUrl}/{prefix}{version}/{fileName}")
-                .ToList();
-        }
-
-        private static List<string> BuildReadmeUrls(string baseUrl, string version)
-        {
-            var urls = new List<string>();
-
-            urls.AddRange(VERSION_DIR_PREFIXES.Select(prefix => $"{baseUrl}/{prefix}{version}/read.txt"));
-            urls.Add($"{baseUrl}/{version}/read.txt");
-            urls.AddRange(VERSION_DIR_PREFIXES.Select(prefix => $"{baseUrl}/{prefix}{version}/Read.txt"));
-            urls.Add($"{baseUrl}/{version}/Read.txt");
-
-            return urls.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        }
-
-
-
-        private static async Task<string?> TryGetStringWithTimeoutAsync(string url, int timeoutSeconds, CancellationToken externalToken = default)
-        {
-            try
-            {
-                using var cts = CancellationTokenSource.CreateLinkedTokenSource(externalToken);
-                cts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-                using var request = new HttpRequestMessage(HttpMethod.Get, url);
-                using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-                if (!response.IsSuccessStatusCode)
-                {
-                    return null;
-                }
-
-                var bytes = await response.Content.ReadAsByteArrayAsync(cts.Token);
-                if (bytes == null || bytes.Length == 0)
-                {
-                    return string.Empty;
-                }
-
-                return DecodeTextPayload(bytes);
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        private static string DecodeTextPayload(byte[] bytes)
-        {
-            var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-            try
-            {
-                return utf8.GetString(bytes);
-            }
-            catch (DecoderFallbackException)
-            {
-                // Fall through to GB18030 for legacy ANSI/GBK mirror content.
-            }
-
-            try
-            {
-                var gb18030 = Encoding.GetEncoding("GB18030");
-                return gb18030.GetString(bytes);
-            }
-            catch
-            {
-                return Encoding.UTF8.GetString(bytes);
-            }
-        }
     }
 }
-
-
-
-

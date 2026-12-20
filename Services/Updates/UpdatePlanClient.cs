@@ -17,7 +17,8 @@ namespace ImageColorChanger.Services.Updates
             UpdatePlan plan = null, CancellationToken cancellationToken = default)
         {
             var body = new { action, app_version = UpdateService.GetCurrentVersion(), channel = "stable", platform = "windows", architecture = "x64",
-                install_manifest_schema = 1, health_protocol = 1, installer_protocol = 1, intent, target_version = target, package_type = kind, plan };
+                install_manifest_schema = 1, health_protocol = 1, installer_protocol = 1, update_transport = "github-only",
+                release_notes_scope = "total", intent, target_version = target, package_type = kind, plan };
             foreach (var endpoint in AuthEndpointCatalog.ApiBaseUrls)
             {
                 try

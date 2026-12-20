@@ -53,6 +53,8 @@ namespace ImageColorChanger.Services
                 { VideoSeekDiagnostics.Log(requestId, "failure.cooldown", LastFailure); return null; }
             }
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
+            // 取消/超时后后台仍可能持有 gate；不能在 linked 被释放后再读取它的 Token。
+            var decodeToken = linked.Token;
             VideoSeekDiagnostics.Log(requestId, "gate.wait");
             if (!await _decodeGate.WaitAsync(TimeSpan.FromSeconds(2), linked.Token).ConfigureAwait(false))
             { LastFailure = "Preview decoder busy (possibly waiting for native cleanup)."; VideoSeekDiagnostics.Log(requestId, "gate.timeout", LastFailure); return null; }
@@ -67,7 +69,7 @@ namespace ImageColorChanger.Services
                     try
                     {
                         _decoder ??= new PreviewDecoder(requestId);
-                        var frame = await _decoder.DecodeAsync(file.FullName, target, duration, displayWidth, displayHeight, requestId, linked.Token).ConfigureAwait(false);
+                        var frame = await _decoder.DecodeAsync(file.FullName, target, duration, displayWidth, displayHeight, requestId, decodeToken).ConfigureAwait(false);
                         ready.TrySetResult(frame);
                     }
                     catch (OperationCanceledException) { ready.TrySetCanceled(); }
@@ -122,7 +124,7 @@ namespace ImageColorChanger.Services
                 _sessionId = id;
                 VideoSeekDiagnostics.Log(id, "decoder.create.begin", "previewHardwareDecode=false output=vmem reuse=true");
                 LibVLCSharp.Shared.Core.Initialize();
-                _engine = new LibVLC(VideoSeekDiagnostics.Enabled, "--no-audio", "--no-video-title-show", "--avcodec-hw=none", "--no-drop-late-frames", "--no-skip-frames");
+                _engine = new LibVLC(false, "--no-audio", "--no-video-title-show", "--vout=vmem", "--avcodec-hw=none", "--no-drop-late-frames", "--no-skip-frames");
                 if (VideoSeekDiagnostics.Enabled) _engine.Log += (s, e) =>
                 { if (Interlocked.Increment(ref _nativeLogs) <= 160) VideoSeekDiagnostics.Log(Volatile.Read(ref _active)?.Id ?? _sessionId, "preview.native", $"{e.Level} {e.Module}: {e.Message}"); };
                 _player = new LibVLCSharp.Shared.MediaPlayer(_engine) { EnableHardwareDecoding = false, EnableMouseInput = false, EnableKeyInput = false, Mute = true, Volume = 0 };
@@ -177,7 +179,8 @@ namespace ImageColorChanger.Services
                     if (r == null || Volatile.Read(ref r.Issued) == 0) return;
                     Interlocked.Exchange(ref r.LastTime, e.Time);
                     if (Interlocked.Increment(ref r.TimeEvents) <= 5) VideoSeekDiagnostics.Log(r.Id, "seek.clock", $"actual={e.Time} target={r.Target}");
-                    if (e.Time >= r.Target + (r.NearEnd ? -80 : 200) && e.Time <= r.Target + 1000 && Interlocked.Exchange(ref r.Ready, 1) == 0)
+                    // 忽略 Time setter 的同值合成事件，首个向前推进的原生时钟即可确认 seek。
+                    if (e.Time > r.Target && e.Time <= r.Target + 1000 && Interlocked.Exchange(ref r.Ready, 1) == 0)
                         VideoSeekDiagnostics.Log(r.Id, "seek.confirmed", $"actual={e.Time} target={r.Target}");
                 };
                 _player.Playing += (s, e) => VideoSeekDiagnostics.Log(_sessionId, "player.playing");

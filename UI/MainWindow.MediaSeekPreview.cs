@@ -6,6 +6,8 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using MouseEventArgs = System.Windows.Input.MouseEventArgs;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
+using Point = System.Windows.Point;
+using Size = System.Windows.Size;
 using ImageColorChanger.Services;
 
 namespace ImageColorChanger.UI
@@ -23,6 +25,34 @@ namespace ImageColorChanger.UI
         private int _seekPreviewDuplicateEvents;
         private bool _seekPreviewQueued;
         private double _seekPreviewQueuedValue, _seekPreviewQueuedX;
+        private double _seekPreviewPointerX;
+
+        private CustomPopupPlacement[] PlaceMediaSeekPreview(Size popupSize, Size targetSize, Point offset)
+        {
+            var slider = MediaProgressSlider;
+            var origin = slider.PointToScreen(new Point());
+            var area = System.Windows.Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(this).Handle).WorkingArea;
+            var fromDevice = PresentationSource.FromVisual(slider)?.CompositionTarget?.TransformFromDevice
+                ?? System.Windows.Media.Matrix.Identity;
+            var topLeft = fromDevice.Transform(new Point(area.Left - origin.X, area.Top - origin.Y));
+            var bottomRight = fromDevice.Transform(new Point(area.Right - origin.X, area.Bottom - origin.Y));
+            double x = Math.Clamp(_seekPreviewPointerX - popupSize.Width / 2,
+                topLeft.X, Math.Max(topLeft.X, bottomRight.X - popupSize.Width));
+            double y = -popupSize.Height - 10;
+            if (y < topLeft.Y) y = targetSize.Height + 10;
+            y = Math.Clamp(y, topLeft.Y, Math.Max(topLeft.Y, bottomRight.Y - popupSize.Height));
+            // 只给一个已限制在主窗口显示器内的位置，避免 Top 的自动右对齐再叠加偏移。
+            return new[] { new CustomPopupPlacement(new Point(x - _seekPreviewPointerX, y), PopupPrimaryAxis.None) };
+        }
+
+        private void UpdateMediaSeekPreviewPlacement(double pointerX)
+        {
+            _seekPreviewPointerX = pointerX;
+            var popup = MediaPlayerSectionView.VideoSeekPreviewPopupControl;
+            popup.CustomPopupPlacementCallback ??= PlaceMediaSeekPreview;
+            // PlacementRectangle 的变化会重新定位已经打开的 Popup；不依赖重复设置同值 offset。
+            popup.PlacementRectangle = new Rect(pointerX, 0, 1, Math.Max(1, MediaProgressSlider.ActualHeight));
+        }
 
         private double GetMediaProgressAtPointer(MouseEventArgs e)
         {
@@ -105,7 +135,7 @@ namespace ImageColorChanger.UI
             { CloseMediaSeekPreview(); return; }
             long milliseconds = (long)(duration * Math.Clamp(value / 100d, 0, 1));
             long bucket = Math.Clamp(milliseconds, 0, Math.Max(0, duration - 120)) / 500;
-            view.VideoSeekPreviewPopupControl.HorizontalOffset = Math.Clamp(pointerX - 134, 0, Math.Max(0, MediaProgressSlider.ActualWidth - 268));
+            UpdateMediaSeekPreviewPlacement(pointerX);
             if (_seekPreviewBucket == bucket && string.Equals(_seekPreviewPath, path, StringComparison.OrdinalIgnoreCase))
             {
                 _seekPreviewQueued = false;
@@ -132,11 +162,11 @@ namespace ImageColorChanger.UI
             {
                 bool hadImage = view.VideoSeekPreviewImageControl.Source != null;
                 if (!hadImage) view.VideoSeekPreviewTimeLabel.Text = VideoSeekPreviewService.FormatTime(milliseconds);
-                view.VideoSeekPreviewPopupControl.HorizontalOffset = Math.Clamp(pointerX - 134, 0, Math.Max(0, MediaProgressSlider.ActualWidth - 268));
+                UpdateMediaSeekPreviewPlacement(pointerX);
                 view.VideoSeekPreviewStatusLabel.Text = "预览加载中…";
                 view.VideoSeekPreviewStatusLabel.Visibility = hadImage ? Visibility.Collapsed : Visibility.Visible;
                 view.VideoSeekPreviewPopupControl.IsOpen = true;
-                await Task.Delay(50, request.Token); // 同桶已去重；不同目标只保留最后一个请求。
+                await Task.Delay(16, request.Token); // 同桶去重和单个最新目标已限制请求，不再固定等待 50ms。
                 VideoSeekDiagnostics.Log(requestId, "ui.debounce.ready");
                 _videoSeekPreviewService ??= new VideoSeekPreviewService();
                 var size = _videoPlayerManager.GetVideoSize();

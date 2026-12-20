@@ -32,6 +32,9 @@ namespace ImageColorChanger.Services.Updates
         public void Validate(string currentVersion)
         {
             var package = Package;
+            if (!PackageJson.TryGetProperty("transport", out var transport) ||
+                transport.ValueKind != JsonValueKind.String || transport.GetString() != "github-only")
+                throw new InvalidDataException("升级服务器尚未提供 GitHub 加速计划，请稍后重试。");
             if (SchemaVersion != 1 || !Regex.IsMatch(PlanId ?? "", "\\A[a-f0-9]{64}\\z") ||
                 string.IsNullOrWhiteSpace(PolicyRevision) || PolicyRevision.Length > 80 || Channel != "stable" || IsExpired ||
                 SourceVersion != currentVersion || !Version.TryParse(SourceVersion, out var source) || !Version.TryParse(TargetVersion, out var target) ||

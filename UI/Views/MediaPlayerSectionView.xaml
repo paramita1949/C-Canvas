@@ -66,7 +66,7 @@
 
                 <Popup x:Name="VideoSeekPreviewPopup"
                        PlacementTarget="{Binding ElementName=MediaProgressSlider}"
-                       Placement="Top" VerticalOffset="-10"
+                       Placement="Custom"
                        AllowsTransparency="True" StaysOpen="True" IsHitTestVisible="False">
                     <Border Background="#2C2C2C" BorderBrush="#606060" BorderThickness="1"
                             CornerRadius="6" Padding="6">

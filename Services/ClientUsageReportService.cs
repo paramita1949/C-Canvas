@@ -74,6 +74,7 @@ namespace ImageColorChanger.Services
                     ["app_version"] = appVersion,
                     ["channel"] = "stable",
                     ["manifest_schema"] = UpdatePackageManifest.CurrentSchemaVersion.ToString(),
+                    ["update_transport"] = "github-only",
                     ["os_version"] = SafeGet(_osVersionProvider),
                     ["device_name"] = SafeGet(_deviceNameProvider)
                 };
@@ -99,8 +100,7 @@ namespace ImageColorChanger.Services
                             await exchange.DecodeResponseAsync(response, cancellationToken).ConfigureAwait(false);
                             var responseJson = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
                             LastPolicy = ParseVersionPolicyDecision(responseJson);
-                            UpdateService.SetDownloadBaseUrls(LastPolicy.UpdateBaseUrls);
-                            UpdateService.SetUpdatePackageManifest(LastPolicy.UpdatePackage);
+                            // 统计响应不能改变升级计划或添加本地下载回退。
                             return LastPolicy;
                         }
                     }

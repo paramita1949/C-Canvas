@@ -627,56 +627,8 @@ jobs:
         name: 咏慕投影 ${{ steps.get_version.outputs.full_version }}
         draft: false
         prerelease: false
-        generate_release_notes: true
-        body: |
-          ## 🎉 咏慕投影 ${{ steps.get_version.outputs.full_version }}
-
-          ### Build Information
-          - `Version`: ${{ steps.get_version.outputs.app_version }}
-          - `Commit`: ${{ github.sha }}
-          - `Branch`: ${{ github.ref_name }}
-          - `Workflow Run`: ${{ github.run_number }}
-          - `Built At (UTC)`: ${{ steps.get_version.outputs.built_at_utc }}
-
-          ### 📦 下载说明
-
-          本次发布提供四种文件，请根据需要选择：
-
-          #### 🆕 新用户 - 完整安装包
-          - 📥 下载 `YongMu.zip`
-          - 📂 解压到任意目录
-          - ▶️ 运行 `CanvasCast.exe`
-
-          #### 🔄 老用户 - 增量更新（推荐）
-          - 📥 下载 `Canvas-Update.zip`
-          - 📂 解压并覆盖（含核心程序及可选配置、必要依赖，不包含 `data/splash` 开屏图片，保留已有图片）
-          - 🔁 覆盖原程序目录中的同名文件
-          - ▶️ 重启程序即可
-
-          #### 📦 资源更新包
-          - 📥 下载 `Resources.zip`
-          - 📂 解压得到 `Resources.pak`
-          - 🔁 覆盖原程序目录中的同名文件
-          - ▶️ 重启程序即可
-
-          #### ➕ 新增文件包（对比上一版本）
-          - 📥 下载 `Added-Files.zip`
-          - 📂 内含“相对上一版新增”的文件
-          - 🔁 仅当你按需补丁更新时使用
-
-          > **提示**:
-          > - `Canvas-Update.zip`、`Resources.zip` 与 `Added-Files.zip` 为独立文件
-          > - GitHub Release 中已包含本次构建信息，便于查看版本、提交和构建时间
-          > - 如果只是代码逻辑更新，只需替换 `CanvasCast.dll`
-          > - 如果包含资源更新，请下载并解压 `Resources.zip` 后替换 `Resources.pak`
-          > - 如果主程序有更新，需要替换 `CanvasCast.exe`
-
-          ### ⚙️ 系统要求
-          - Windows 10 或更高版本
-          - .NET 8.0 Runtime (如未安装会自动提示下载)
-
-          ### 📝 更新日志
-          请查看下方自动生成的变更记录
+        generate_release_notes: false
+        body_path: updata/read.txt
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     

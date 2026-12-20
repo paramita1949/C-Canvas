@@ -45,9 +45,7 @@ namespace ImageColorChanger.Services.Updates
                 if (response.Status != "plan") { Current = null; return null; }
                 if (Current?.Plan.PlanId != response.Plan.PlanId) Current = new UpdateSession { Plan = response.Plan };
                 else Current.Plan = response.Plan;
-                // The update window displays the single authoritative root log, without per-version merging.
-                var notes = await UpdateService.GetTotalUpdateNotesAsync(token);
-                if (!string.IsNullOrWhiteSpace(notes)) Current.Plan.ReleaseNotes = notes;
+                // 更新记录随服务端计划下发；客户端不另取网盘日志或覆盖计划内容。
                 SetState(UpdateSessionState.Offered);
                 return Current.Plan.ToVersionInfo();
             }
