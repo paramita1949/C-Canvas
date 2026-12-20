@@ -201,12 +201,16 @@ namespace ImageColorChanger.UI
             UpdateOnlineScoreResultCount();
             try
             {
-                foreach (var score in results)
+                using var parallel = new SemaphoreSlim(2, 2);
+                await Task.WhenAll(results.Select(async score =>
                 {
-                    ct.ThrowIfCancellationRequested();
-                    if (!IsCurrentOnlineScoreSearch(version)) return;
-                    await UpdateOnlineScoreKindHintAsync(score);
-                }
+                    await parallel.WaitAsync(ct);
+                    try
+                    {
+                        if (IsCurrentOnlineScoreSearch(version)) await UpdateOnlineScoreKindHintAsync(score);
+                    }
+                    finally { parallel.Release(); }
+                }));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
             finally

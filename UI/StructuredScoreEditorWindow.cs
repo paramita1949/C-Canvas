@@ -764,21 +764,22 @@ namespace ImageColorChanger.UI
                 {
                     // 几何标识属于编辑草稿，不在分析/预览过程中修改原文档。
                     // 来源未知的旧手动数字也先按原配置建立标识，不能直接绑定新字号。
-                    if (manualPage && pageGeometry == null)
+                    if (layout != StructuredScoreLayout.LongPage && manualPage && pageGeometry == null)
                         pageGeometry = StructuredScoreDocument.ManualPaginationGeometryKey(StructuredScoreLayoutRenderer.BandIdentity(_original.Notation, StructuredScoreLayout.Paginated, cts.Token, _original.RenderChords, _original.EffectiveRenderStyle), _original.RenderChords, _original.EffectiveRenderStyle);
-                    if (manualCombined && combinedGeometry == null)
+                    if (layout != StructuredScoreLayout.LongPage && manualCombined && combinedGeometry == null)
                         combinedGeometry = StructuredScoreDocument.ManualPaginationGeometryKey(StructuredScoreLayoutRenderer.BandIdentity(_original.Notation, StructuredScoreLayout.Combined, cts.Token, _original.RenderChords, _original.EffectiveRenderStyle), _original.RenderChords, _original.EffectiveRenderStyle);
                     // 初次加载不是修改谱文，也必须核对旧数字是否属于当前布局引擎。
                     bool layoutOnly = !sourceChanged || !reset && source == _original.Notation;
-                    bool reflowPage = layoutOnly && !reconfirmedCuts && manualPage &&
+                    bool reflowPage = layout != StructuredScoreLayout.LongPage && layoutOnly && !reconfirmedCuts && manualPage &&
                         ManualPageLinesNeedReflow(pageGeometry, source, StructuredScoreLayout.Paginated, renderChords, renderStyle, cts.Token);
-                    bool reflowCombined = layoutOnly && !reconfirmedCuts && manualCombined &&
+                    bool reflowCombined = layout != StructuredScoreLayout.LongPage && layoutOnly && !reconfirmedCuts && manualCombined &&
                         ManualPageLinesNeedReflow(combinedGeometry, source, StructuredScoreLayout.Combined, renderChords, renderStyle, cts.Token);
-                    var availability = new StructuredScoreDocument { Notation = source, RenderRevision = renderRevision, RenderChordsOverride = renderChords, RenderStyle=renderStyle, RenderStyleOverride=renderStyle,
+                    var analysisStyle = StructuredScoreRenderStyle.ForLayout(renderStyle, layout);
+                    var availability = new StructuredScoreDocument { Notation = source, RenderRevision = renderRevision, RenderChordsOverride = renderChords, RenderStyle=analysisStyle, RenderStyleOverride=analysisStyle,
                         CombinedPageLines = reflowCombined ? null : combinedPlan, CombinedPageLinesManual = reflowCombined ? false : combinedManual };
                     bool canCombine = availability.PrepareSinglePageCombinedAvailability(cts.Token);
                     var selected = layout == StructuredScoreLayout.Combined && !canCombine ? StructuredScoreLayout.Paginated : layout;
-                    var plan = selected==StructuredScoreLayout.LongPage ? StructuredScoreLayoutRenderer.MeasureBandLines(source,cts.Token,renderChords,renderStyle) :
+                    var plan = selected==StructuredScoreLayout.LongPage ? StructuredScoreLayoutRenderer.MeasureBandLines(source,cts.Token,renderChords,analysisStyle,StructuredScoreLayout.LongPage) :
                         StructuredScoreLayoutRenderer.CreatePageLines(source,selected,cts.Token,renderChords,renderStyle);
                     var sourceCounts = ExtendedScoreNotationRenderer.SourceRowCounts(source, cts.Token);
                     int sourceRows = selected == StructuredScoreLayout.Combined ? sourceCounts[0] : sourceCounts.Sum();

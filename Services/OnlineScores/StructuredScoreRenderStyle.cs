@@ -11,6 +11,10 @@ namespace ImageColorChanger.Services.OnlineScores
     {
         // 新会话首选；旧文件缺失字段时仍沿用原标准版快照默认值。
         public const string DefaultPresetId = "adaptive-4x3-v1";
+        // 长页不做智能字号搜索或大字重排，不修改分页/合页的持久方案。
+        internal static StructuredScoreRenderStyle ForLayout(StructuredScoreRenderStyle style, StructuredScoreLayout layout) =>
+            layout == StructuredScoreLayout.LongPage && style?.BasePresetId != "standard-4x3-v1"
+                ? CreatePreset("standard-4x3-v1") : style;
         public int SchemaVersion { get; set; } = 1;
         public string BasePresetId { get; set; } = "standard-4x3-v1";
         public int BasePresetVersion { get; set; } = 1;

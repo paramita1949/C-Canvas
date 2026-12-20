@@ -23,6 +23,7 @@ namespace ImageColorChanger.Services.OnlineScores
             // 草稿/作业冻结优先；旧人工几何仍由同一原生链路精确重现，不搬旧坐标。
             var style = draft ?? (song.UseEmbeddedRenderStyle ? song.RenderStyle : null) ??
                 Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(song.OriginPath);
+            style = StructuredScoreRenderStyle.ForLayout(style, song.Layout);
             if (style?.IsAdaptive == true)
             {
                 bool manual = song.Layout == StructuredScoreLayout.Paginated && song.PageLinesManual == true ||

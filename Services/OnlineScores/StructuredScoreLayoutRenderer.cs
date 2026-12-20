@@ -17,9 +17,9 @@ namespace ImageColorChanger.Services.OnlineScores
         internal const int AutomaticRowsPerPage = 5;
         private const float Scale = 1920f / 1800f, BottomMargin = 42;
         private static float OutputScale(StructuredScoreRenderStyle style) => (style?.Snapshot.PageWidth ?? Width)/1800f;
-        internal static int[][] MeasureBandLines(string source,CancellationToken ct,bool renderChords,StructuredScoreRenderStyle renderStyle)
+        internal static int[][] MeasureBandLines(string source,CancellationToken ct,bool renderChords,StructuredScoreRenderStyle renderStyle,StructuredScoreLayout layout=StructuredScoreLayout.Paginated)
         {
-            renderStyle=AdaptiveScoreLayoutPlanner.ResolveStyle(source, StructuredScoreLayout.Paginated, ct, renderChords, renderStyle);
+            renderStyle=AdaptiveScoreLayoutPlanner.ResolveStyle(source, layout, ct, renderChords, renderStyle);
             int count=ExtendedScoreNotationRenderer.VerseCount(source,ct);var result=new int[count][];
             for(int verse=0;verse<count;verse++)
             {using var score=ExtendedScoreNotationRenderer.Record(source,verse,ct,measureOnly:true,renderChords:renderChords,renderStyle:renderStyle);result[verse]=new[]{score.Bands.Count};}

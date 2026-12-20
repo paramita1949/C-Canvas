@@ -55,6 +55,7 @@ namespace ImageColorChanger.Services.OnlineScores
         public static AdaptiveScoreLayoutPlan CreatePlan(string source, StructuredScoreLayout layout, CancellationToken ct,
             bool renderChords = false, StructuredScoreRenderStyle renderStyle = null)
         {
+            if (layout == StructuredScoreLayout.LongPage) throw new ScoreIntegrationException("长页固定使用标准版，不进行智能分页规划。");
             renderStyle ??= StructuredScoreRenderStyle.CreatePreset("adaptive-4x3-v1"); renderStyle.Validate();
             if (!renderStyle.IsAdaptive) throw new ScoreIntegrationException("智能规划只能使用adaptive-4x3-v1。");
             bool combined = layout == StructuredScoreLayout.Combined;
@@ -109,6 +110,9 @@ namespace ImageColorChanger.Services.OnlineScores
             lock (Gate) { if (Cache.Count >= 8) Cache.Clear(); Cache[key] = result; } return result;
         }
         internal static StructuredScoreRenderStyle ResolveStyle(string source, StructuredScoreLayout layout, CancellationToken ct, bool chords, StructuredScoreRenderStyle style)
-            => style?.IsAdaptive == true && !style.AdaptiveResolved ? CreatePlan(source, layout, ct, chords, style).EffectiveStyle : style;
+        {
+            style = StructuredScoreRenderStyle.ForLayout(style, layout);
+            return style?.IsAdaptive == true && !style.AdaptiveResolved ? CreatePlan(source, layout, ct, chords, style).EffectiveStyle : style;
+        }
     }
 }

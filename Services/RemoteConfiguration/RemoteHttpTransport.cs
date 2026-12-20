@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,9 +26,10 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                 {
                     var addresses = await Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, token).ConfigureAwait(false);
                     StartupPerfLogger.Mark("Remote.Http.Dns", $"Host={context.DnsEndPoint.Host}; Addresses={string.Join(",", addresses.Select(a => a.ToString()))}; Public={addresses.Count(IsPublicAddress)}");
+                    bool tunnel = HasActiveMetaTunnel();
                     foreach (var address in addresses)
                     {
-                        if (!IsPublicAddress(address)) continue;
+                        if (!IsPublicAddress(address) && !IsTrustedTunnelAddress(context.InitialRequestMessage.RequestUri, address, tunnel)) continue;
                         var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
                         try
                         {
@@ -61,6 +63,26 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                 !(b[0] == 0x20 && b[1] == 1 && (b[2] < 2 || (b[2] == 0x0d && b[3] == 0xb8))) &&
                 !(b[0] == 0x20 && b[1] == 2) &&
                 !(b[0] == 0x3f && b[1] == 0xff && (b[2] & 0xf0) == 0);
+        }
+
+        internal static bool IsTrustedTunnelAddress(Uri request, IPAddress address, bool tunnelActive)
+        {
+            // 仅两个固定 HTTPS 配置入口支持系统 Meta Tunnel 的瞬时 Fake-IP。
+            // 不把它当官方 IP、不用于素材 URL、不允许 loopback/私网或改变 URL/Host/SNI。
+            if (!tunnelActive || request == null || !RemoteConfigurationService.IsTrustedEndpoint(request)) return false;
+            if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+            var bytes = address.GetAddressBytes();
+            return bytes.Length == 4 && bytes[0] == 198 && (bytes[1] == 18 || bytes[1] == 19) ||
+                bytes.Length == 16 && bytes[0] == 0x20 && bytes[1] == 1 && bytes[2] == 0 && bytes[3] == 2 && bytes[4] == 0 && bytes[5] == 0;
+        }
+
+        private static bool HasActiveMetaTunnel()
+        {
+            try { return NetworkInterface.GetAllNetworkInterfaces().Any(n => n.OperationalStatus == OperationalStatus.Up &&
+                (n.Description.Contains("Meta Tunnel", StringComparison.OrdinalIgnoreCase) ||
+                 n.Description.Contains("Mihomo", StringComparison.OrdinalIgnoreCase) ||
+                 n.Description.Contains("Clash", StringComparison.OrdinalIgnoreCase))); }
+            catch (NetworkInformationException) { return false; }
         }
 
         internal static bool IsSafeAssetUri(Uri uri) => uri != null && uri.IsAbsoluteUri &&

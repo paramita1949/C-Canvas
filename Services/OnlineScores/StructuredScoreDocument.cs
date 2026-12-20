@@ -434,6 +434,8 @@ namespace ImageColorChanger.Services.OnlineScores
             if (!ExtendedScoreNotationRenderer.CanCombine(Notation, ct)) return false;
             // Prepare只替换字段，不写数组元素；浅快照不复制歌词，也不更新分页版本。
             var combined = RenderSnapshot();
+            // 长页中的合页可用性检查也只测标准版，不触发原文件夹智能方案。
+            if (Layout == StructuredScoreLayout.LongPage) combined.RenderStyleOverride = EffectiveRenderStyle;
             combined.Layout = StructuredScoreLayout.Combined;
             try
             {

@@ -31,6 +31,7 @@ namespace ImageColorChanger.Services.OnlineScores
         private OnlineScoreRouteSnapshot _snapshot;
         private DateTimeOffset _nextRefresh, _lastAttempt;
         private OnlineScorePoolDetector _poolDetector;
+        private Task _backgroundRefresh;
         internal OnlineScorePoolDetector PoolDetector
         {
             get { lock (_sync) return _poolDetector ??= new OnlineScorePoolDetector(
@@ -150,7 +151,26 @@ namespace ImageColorChanger.Services.OnlineScores
         }
 
         // 首次、定期和故障刷新限频，不依赖诗歌本 API 的 DNS。
-        internal async Task RefreshAsync(bool afterFailure, CancellationToken ct)
+        internal Task RefreshAsync(bool afterFailure, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (afterFailure) return RefreshCoreAsync(true, ct);
+            lock (_sync)
+            {
+                if (_now() >= _nextRefresh && (_backgroundRefresh == null || _backgroundRefresh.IsCompleted))
+                    _backgroundRefresh = Task.Run(async () =>
+                    {
+                        var clock = System.Diagnostics.Stopwatch.StartNew();
+                        try { await RefreshCoreAsync(false, CancellationToken.None).ConfigureAwait(false); }
+                        catch (Exception ex) { ShigebenClient.LogPipeline("stage=routes-refresh-failed type=" + ex.GetType().Name); }
+                        finally { ShigebenClient.LogPipeline("stage=routes-refresh-background ms=" + clock.ElapsedMilliseconds); }
+                    });
+            }
+            // 立即使用未过期验签缓存；首次未收到配置时仍只用既有官方 API/官方发现路径。
+            return Task.CompletedTask;
+        }
+
+        private async Task RefreshCoreAsync(bool afterFailure, CancellationToken ct)
         {
             await _refreshGate.WaitAsync(ct).ConfigureAwait(false);
             try
@@ -203,8 +223,8 @@ namespace ImageColorChanger.Services.OnlineScores
             finally { lock (_sync) _poolDetector?.Dispose(); }
         }
 
-        internal Task DetectPoolAsync(CancellationToken ct, bool force = false) => Current?.AddressPool == null
-            ? Task.CompletedTask : PoolDetector.DetectAsync(ct, force);
+        internal Task DetectPoolAsync(CancellationToken ct, bool force = false, bool download = false) => Current?.AddressPool == null
+            ? Task.CompletedTask : PoolDetector.DetectAsync(ct, force, download);
 
         internal IReadOnlyList<IPAddress> AddressesFor(string host, int port) =>
             ApiRoutes.Concat(Current?.DownloadRoutes ?? Array.Empty<OnlineScoreRoute>())
