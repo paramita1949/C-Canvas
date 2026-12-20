@@ -15,7 +15,8 @@ namespace ImageColorChanger.Services.OnlineScores
 {
     internal sealed record OnlineScoreRoute(Uri BaseUri, IReadOnlyList<IPAddress> Addresses, int Priority);
     internal sealed record OnlineScoreRouteSnapshot(string Revision, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt,
-        int RefreshMinutes, IReadOnlyList<OnlineScoreRoute> ApiRoutes, IReadOnlyList<OnlineScoreRoute> DownloadRoutes);
+        int RefreshMinutes, IReadOnlyList<OnlineScoreRoute> ApiRoutes, IReadOnlyList<OnlineScoreRoute> DownloadRoutes,
+        IReadOnlyList<Uri> AddressPool = null, string ContentHash = null);
 
     // 只有验签后的公开地址才能接收应用/设备头。私钥不进入客户端或配置。
     internal sealed class OnlineScoreRouteConfiguration : IRemoteConfigurationExchangeHandler
@@ -29,6 +30,12 @@ namespace ImageColorChanger.Services.OnlineScores
         private readonly string _cachePath;
         private OnlineScoreRouteSnapshot _snapshot;
         private DateTimeOffset _nextRefresh, _lastAttempt;
+        private OnlineScorePoolDetector _poolDetector;
+        internal OnlineScorePoolDetector PoolDetector
+        {
+            get { lock (_sync) return _poolDetector ??= new OnlineScorePoolDetector(
+                () => Current?.AddressPool ?? Array.Empty<Uri>(), OnlineScoreHttpTransport.Create(this, TimeSpan.FromSeconds(6)), _now); }
+        }
         public string ModuleKey => "online_scores";
 
         internal OnlineScoreRouteConfiguration(string cachePath = null, Func<DateTimeOffset> now = null)
@@ -44,7 +51,7 @@ namespace ImageColorChanger.Services.OnlineScores
                     try
                     {
                         using var document = JsonDocument.Parse(clear); _snapshot = Validate(document.RootElement, _now());
-                        _nextRefresh = _now().AddMinutes(_snapshot.RefreshMinutes);
+                        _nextRefresh = _snapshot.AddressPool != null ? default : _now().AddMinutes(_snapshot.RefreshMinutes);
                     }
                     finally { CryptographicOperations.ZeroMemory(clear); }
                 }
@@ -61,6 +68,8 @@ namespace ImageColorChanger.Services.OnlineScores
             get
             {
                 var snapshot = Current;
+                if (snapshot?.AddressPool != null)
+                    return PoolDetector.SearchAddresses.Select(uri => new OnlineScoreRoute(uri, Array.Empty<IPAddress>(), 0)).ToArray();
                 return snapshot?.ApiRoutes.Count > 0 ? snapshot.ApiRoutes :
                     new[] { new OnlineScoreRoute(DefaultApi, Array.Empty<IPAddress>(), 0) };
             }
@@ -99,8 +108,11 @@ namespace ImageColorChanger.Services.OnlineScores
             private readonly OnlineScoreRouteConfiguration _owner;
             private readonly ECDiffieHellman _key = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
             internal Exchange(OnlineScoreRouteConfiguration owner) { _owner = owner; }
-            public void PrepareRequest(HttpRequestMessage request) =>
+            public void PrepareRequest(HttpRequestMessage request)
+            {
                 request.Headers.Add("X-Canvas-Route-Key", Convert.ToBase64String(_key.ExportSubjectPublicKeyInfo()));
+                request.Headers.Add("X-Canvas-Route-Version", "2");
+            }
             public async Task ApplyAsync(JsonElement configuration, CancellationToken ct)
             {
                 ct.ThrowIfCancellationRequested();
@@ -150,8 +162,12 @@ namespace ImageColorChanger.Services.OnlineScores
                     _lastAttempt = _now();
                     _nextRefresh = _now().AddMinutes(5);
                 }
-                using var service = new RemoteConfigurationService(new[] { this });
-                await service.RefreshAsync(ct).ConfigureAwait(false);
+                // 先独立增量通道，旧后台尚无地址池时才回退旧运行配置通道。
+                var endpoints = RemoteConfigurationService.DefaultEndpoints.Select(uri => new Uri(uri, "/api/client/score-address-pool"))
+                    .Concat(Current?.AddressPool == null ? RemoteConfigurationService.DefaultEndpoints : Array.Empty<Uri>()).ToArray();
+                using var service = new RemoteConfigurationService(new[] { this }, endpoints, () => Current?.ContentHash);
+                bool success = await service.RefreshAsync(ct).ConfigureAwait(false);
+                if (success) lock (_sync) _nextRefresh = _now().AddMinutes(_snapshot?.RefreshMinutes ?? 30);
             }
             finally { _refreshGate.Release(); }
         }
@@ -168,7 +184,27 @@ namespace ImageColorChanger.Services.OnlineScores
             uri.Host == root.Host && uri.Port == root.Port && uri.AbsolutePath.StartsWith(root.AbsolutePath, StringComparison.Ordinal);
 
         internal bool Allows(Uri uri) => uri != null && uri.Scheme == "https" && string.IsNullOrEmpty(uri.UserInfo) &&
-            ApiRoutes.Concat(Current?.DownloadRoutes ?? Array.Empty<OnlineScoreRoute>()).Any(route => Matches(uri, route.BaseUri));
+            (Current?.AddressPool?.Any(root => Matches(uri, root)) == true ||
+             ApiRoutes.Concat(Current?.DownloadRoutes ?? Array.Empty<OnlineScoreRoute>()).Any(route => Matches(uri, route.BaseUri)));
+
+        internal async Task RunPoolDetectionAsync(CancellationToken ct)
+        {
+            try
+            {
+                // 与启动远程配置通道共用生命周期；不阻塞主窗口，不创建第二份播放器/业务客户端。
+                while (!ct.IsCancellationRequested)
+                {
+                    await RefreshAsync(false, ct).ConfigureAwait(false);
+                    if (Current?.AddressPool != null) await PoolDetector.DetectAsync(ct).ConfigureAwait(false);
+                    await Task.Delay(TimeSpan.FromMinutes(1), ct).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            finally { lock (_sync) _poolDetector?.Dispose(); }
+        }
+
+        internal Task DetectPoolAsync(CancellationToken ct, bool force = false) => Current?.AddressPool == null
+            ? Task.CompletedTask : PoolDetector.DetectAsync(ct, force);
 
         internal IReadOnlyList<IPAddress> AddressesFor(string host, int port) =>
             ApiRoutes.Concat(Current?.DownloadRoutes ?? Array.Empty<OnlineScoreRoute>())
@@ -191,7 +227,8 @@ namespace ImageColorChanger.Services.OnlineScores
                     throw new InvalidDataException("歌谱线路配置签名无效。");
                 using var json = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 12 });
                 var root = json.RootElement;
-                if (root.GetProperty("version").GetInt32() != 1) throw new InvalidDataException("歌谱线路协议无效。");
+                int version = root.GetProperty("version").GetInt32();
+                if (version is not (1 or 2)) throw new InvalidDataException("歌谱线路协议无效。");
                 string revision = root.GetProperty("revision").GetString();
                 var issued = DateTimeOffset.FromUnixTimeSeconds(root.GetProperty("issued_at").GetInt64());
                 var expires = root.GetProperty("expires_at").GetDateTimeOffset();
@@ -200,6 +237,18 @@ namespace ImageColorChanger.Services.OnlineScores
                     expires <= now || expires <= issued || expires > issued.AddDays(31) || interval < 5 || interval > 1440)
                     throw new InvalidDataException("歌谱线路配置时间或刷新间隔无效。");
                 bool enabled = root.GetProperty("enabled").GetBoolean();
+                if (version == 2)
+                {
+                    var values = root.GetProperty("address_pool");
+                    if (values.ValueKind != JsonValueKind.Array || values.GetArrayLength() > 64)
+                        throw new InvalidDataException("地址池数量无效。");
+                    var pool = values.EnumerateArray().Select(value => NormalizePoolAddress(value.GetString())).Distinct().ToArray();
+                    if (enabled && pool.Length == 0) throw new InvalidDataException("地址池不能为空。");
+                    string hash = root.TryGetProperty("content_hash", out var hashValue) ? hashValue.GetString() : null;
+                    if (hash != null && (hash.Length != 64 || !hash.All(Uri.IsHexDigit))) throw new InvalidDataException("地址池哈希无效。");
+                    return new(revision, issued, expires, interval, Array.Empty<OnlineScoreRoute>(), Array.Empty<OnlineScoreRoute>(),
+                        enabled ? pool : Array.Empty<Uri>(), hash);
+                }
                 var api = ReadRoutes(root.GetProperty("api_routes"));
                 var downloads = ReadRoutes(root.GetProperty("download_routes"));
                 if (enabled && api.Count == 0) throw new InvalidDataException("歌谱搜索线路不能为空。");
@@ -239,6 +288,16 @@ namespace ImageColorChanger.Services.OnlineScores
                 routes.Add(new(baseUri, addresses.Distinct().ToArray(), priority));
             }
             return routes.OrderBy(route => route.Priority).ToArray();
+        }
+
+        internal static Uri NormalizePoolAddress(string text)
+        {
+            if (text == null || text.Length > 2048 || !Uri.TryCreate(text, UriKind.Absolute, out var uri) ||
+                uri.Scheme != "https" || uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0 ||
+                uri.Host == "localhost" || uri.Host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
+                (IPAddress.TryParse(uri.Host.Trim('[', ']'), out var address) && !RemoteHttpTransport.IsPublicAddress(address)))
+                throw new InvalidDataException("地址池必须使用无凭据的 HTTPS 公网地址。");
+            return new Uri(uri.AbsoluteUri.TrimEnd('/') + "/");
         }
     }
 }

@@ -162,6 +162,12 @@ namespace ImageColorChanger
             if (Interlocked.Exchange(ref _remoteConfigurationStarted, 1) != 0) return;
             _ = Task.Run(async () =>
             {
+                try { await Services.OnlineScores.OnlineScoreRouteConfiguration.Shared.RunPoolDetectionAsync(RemoteConfigurationCancellation.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (RemoteConfigurationCancellation.IsCancellationRequested) { }
+                catch (Exception ex) { StartupPerfLogger.Error("App.OnlineScorePool.Failed", ex); }
+            });
+            _ = Task.Run(async () =>
+            {
                 try
                 {
                     var service = ServiceProvider.GetRequiredService<ImageColorChanger.Services.RemoteConfiguration.RemoteConfigurationService>();

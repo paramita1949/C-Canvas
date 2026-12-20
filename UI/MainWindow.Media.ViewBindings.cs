@@ -32,7 +32,21 @@ namespace ImageColorChanger.UI
             if (MenuMediaPlayModeLoopOne != null) MenuMediaPlayModeLoopOne.Click += MediaPlayModeMenuItem_Click;
             if (MenuMediaPlayModeLoopAll != null) MenuMediaPlayModeLoopAll.Click += MediaPlayModeMenuItem_Click;
 
-            if (MediaProgressSlider != null) MediaProgressSlider.ValueChanged += MediaProgressSlider_ValueChanged;
+            if (MediaProgressSlider != null)
+            {
+                MediaProgressSlider.ValueChanged += MediaProgressSlider_ValueChanged;
+                MediaProgressSlider.PreviewMouseLeftButtonDown += MediaProgressSlider_PreviewMouseLeftButtonDown;
+                MediaProgressSlider.PreviewMouseLeftButtonUp += MediaProgressSlider_PreviewMouseLeftButtonUp;
+                MediaProgressSlider.PreviewMouseMove += MediaProgressSlider_PreviewMouseMove;
+                MediaProgressSlider.MouseLeave += MediaProgressSlider_MouseLeave;
+                MediaProgressSlider.LostMouseCapture += MediaProgressSlider_LostMouseCapture;
+                MediaProgressSlider.PreviewKeyDown += MediaProgressSlider_PreviewKeyDown;
+                MediaPlayerSectionView.Unloaded += (sender, e) => CancelMediaProgressSeek();
+                if (MediaPlayerPanel != null) MediaPlayerPanel.IsVisibleChanged += (sender, e) =>
+                { if (e.NewValue is bool visible && !visible) CancelMediaProgressSeek(); };
+                Deactivated += (sender, e) => CancelMediaProgressSeek();
+                Closed += (sender, e) => { CancelMediaProgressSeek(false); _videoSeekPreviewService?.Dispose(); };
+            }
             if (VolumeSlider != null) VolumeSlider.ValueChanged += VolumeSlider_ValueChanged;
 
             _isMediaSectionEventsWired = true;

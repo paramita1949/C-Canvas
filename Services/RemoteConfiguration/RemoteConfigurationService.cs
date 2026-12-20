@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
+using System.Net;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -23,6 +24,8 @@ namespace ImageColorChanger.Services.RemoteConfiguration
         private readonly SemaphoreSlim _refreshGate = new(1, 1);
         private int _intervalHours = 6;
         private int _started;
+        private readonly Uri[] _endpoints = DefaultEndpoints;
+        private readonly Func<string> _acceptedHash;
 
         public RemoteConfigurationService(IEnumerable<IRemoteConfigurationHandler> handlers)
             : this(RemoteHttpTransport.CreateClient(TimeSpan.FromSeconds(5)), handlers) { }
@@ -33,11 +36,15 @@ namespace ImageColorChanger.Services.RemoteConfiguration
             _handlers = handlers.ToDictionary(h => h.ModuleKey, StringComparer.Ordinal);
         }
 
+        internal RemoteConfigurationService(IEnumerable<IRemoteConfigurationHandler> handlers, Uri[] endpoints, Func<string> acceptedHash)
+            : this(RemoteHttpTransport.CreateClient(TimeSpan.FromSeconds(5)), handlers)
+        { _endpoints = endpoints; _acceptedHash = acceptedHash; }
+
         internal static bool IsTrustedEndpoint(Uri uri) => uri != null && DefaultEndpoints.Any(endpoint =>
             uri.Scheme == "https" && uri.Port == 443 && string.IsNullOrEmpty(uri.UserInfo) &&
             string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.Fragment) &&
             string.Equals(uri.Host, endpoint.Host, StringComparison.OrdinalIgnoreCase) &&
-            uri.AbsolutePath == endpoint.AbsolutePath);
+            (uri.AbsolutePath == endpoint.AbsolutePath || uri.AbsolutePath == "/api/client/score-address-pool"));
 
         public async Task RunAsync(CancellationToken token)
         {
@@ -60,7 +67,7 @@ namespace ImageColorChanger.Services.RemoteConfiguration
             await _refreshGate.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                foreach (var endpoint in DefaultEndpoints)
+                foreach (var endpoint in _endpoints)
                 {
                     token.ThrowIfCancellationRequested();
                     var exchanges = new Dictionary<string, IRemoteConfigurationExchange>();
@@ -72,6 +79,9 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                         if (!IsTrustedEndpoint(endpoint)) throw new InvalidDataException("Untrusted configuration endpoint.");
                         StartupPerfLogger.Mark("Remote.Configuration.Request", $"Host={endpoint.Host}");
                         using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
+                        string hash = endpoint.AbsolutePath == "/api/client/score-address-pool" ? _acceptedHash?.Invoke() : null;
+                        if (hash != null && hash.Length == 64 && hash.All(Uri.IsHexDigit))
+                            request.Headers.TryAddWithoutValidation("If-None-Match", "\"pool-" + hash + "\"");
                         using var delivery = new ClientDeliveryExchange("runtime_config");
                         delivery.Prepare(request);
                         foreach (var handler in _handlers.Values.OfType<IRemoteConfigurationExchangeHandler>())
@@ -81,6 +91,12 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                             exchange.PrepareRequest(request);
                         }
                         using var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestToken).ConfigureAwait(false);
+                        if (response.StatusCode == HttpStatusCode.NotModified)
+                        {
+                            if (hash == null || _acceptedHash?.Invoke() != hash) throw new InvalidDataException("No valid cached address pool for 304.");
+                            StartupPerfLogger.Mark("Remote.Configuration.Unchanged", "Hash=" + hash);
+                            return true;
+                        }
                         StartupPerfLogger.Mark("Remote.Configuration.Response", $"Host={endpoint.Host}; Status={(int)response.StatusCode}");
                         response.EnsureSuccessStatusCode();
                         if (response.Content.Headers.ContentType?.MediaType != "application/json")

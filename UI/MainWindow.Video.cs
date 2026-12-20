@@ -83,6 +83,7 @@ namespace ImageColorChanger.UI
         /// </summary>
         private void OnVideoMediaChanged(object sender, string mediaPath)
         {
+            Dispatcher.Invoke(() => CancelMediaProgressSeek());
             // 自动选中正在播放的文件
             SelectMediaFileByPath(mediaPath);
         }
@@ -200,7 +201,9 @@ namespace ImageColorChanger.UI
         {
             Dispatcher.Invoke(() =>
             {
-                if (!_isUpdatingProgress)
+                if (_isSeekingMediaProgress && !string.Equals(_seekMediaPath, _videoPlayerManager?.CurrentMediaPath, StringComparison.OrdinalIgnoreCase))
+                    CancelMediaProgressSeek();
+                if (!_isUpdatingProgress && !_isSeekingMediaProgress)
                 {
                     _isUpdatingProgress = true;
                     
@@ -208,11 +211,8 @@ namespace ImageColorChanger.UI
                     MediaProgressSlider.Value = progress.position * 100;
                     
                     // 更新时间显示
-                    var currentSeconds = progress.currentTime / MILLISECONDS_PER_SECOND;
-                    var totalSeconds = progress.totalTime / MILLISECONDS_PER_SECOND;
-                    
-                    var currentStr = $"{currentSeconds / 60:00}:{currentSeconds % 60:00}";
-                    var totalStr = $"{totalSeconds / 60:00}:{totalSeconds % 60:00}";
+                    var currentStr = ImageColorChanger.Services.VideoSeekPreviewService.FormatTime(progress.currentTime);
+                    var totalStr = ImageColorChanger.Services.VideoSeekPreviewService.FormatTime(progress.totalTime);
                     
                     MediaCurrentTime.Text = currentStr;
                     MediaTotalTime.Text = totalStr;
@@ -409,6 +409,7 @@ namespace ImageColorChanger.UI
                 string type = hasVideo ? "视频" : "音频";
                 ShowStatus($"{type}: {fileName}");
                 _currentMediaHasVideoTrack = hasVideo;
+                if (!hasVideo) CloseMediaSeekPreview();
             }
             catch (Exception)
             {

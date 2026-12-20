@@ -64,6 +64,24 @@
                         Maximum="100"
                         Value="0"/>
 
+                <Popup x:Name="VideoSeekPreviewPopup"
+                       PlacementTarget="{Binding ElementName=MediaProgressSlider}"
+                       Placement="Top" VerticalOffset="-10"
+                       AllowsTransparency="True" StaysOpen="True" IsHitTestVisible="False">
+                    <Border Background="#2C2C2C" BorderBrush="#606060" BorderThickness="1"
+                            CornerRadius="6" Padding="6">
+                        <StackPanel>
+                            <Grid Width="256" Height="144" Background="#141414">
+                                <Image x:Name="VideoSeekPreviewImage" Stretch="Uniform"/>
+                                <TextBlock x:Name="VideoSeekPreviewStatus" Text="预览加载中…" Foreground="#BDBDBD"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="12"/>
+                            </Grid>
+                            <TextBlock x:Name="VideoSeekPreviewTime" Text="00:00" Foreground="White"
+                                       HorizontalAlignment="Center" FontSize="12" Margin="0,5,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </Popup>
+
                 <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center">
                     <TextBlock x:Name="MediaCurrentTime" Text="00:00" Foreground="White" FontSize="12"/>
                     <TextBlock Text=" / " Foreground="#999999" FontSize="12" Margin="5,0"/>

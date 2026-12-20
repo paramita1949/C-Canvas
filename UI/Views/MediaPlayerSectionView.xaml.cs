@@ -19,5 +19,9 @@ namespace ImageColorChanger.UI.Views
         public System.Windows.Controls.MenuItem MenuMediaPlayModeLoopOneItem => MenuMediaPlayModeLoopOne;
         public System.Windows.Controls.MenuItem MenuMediaPlayModeLoopAllItem => MenuMediaPlayModeLoopAll;
         public System.Windows.Controls.Slider VolumeSliderControl => VolumeSlider;
+        public System.Windows.Controls.Primitives.Popup VideoSeekPreviewPopupControl => VideoSeekPreviewPopup;
+        public System.Windows.Controls.Image VideoSeekPreviewImageControl => VideoSeekPreviewImage;
+        public System.Windows.Controls.TextBlock VideoSeekPreviewStatusLabel => VideoSeekPreviewStatus;
+        public System.Windows.Controls.TextBlock VideoSeekPreviewTimeLabel => VideoSeekPreviewTime;
     }
 }

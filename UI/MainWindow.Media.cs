@@ -60,8 +60,8 @@ namespace ImageColorChanger.UI
 
         private void MediaProgressSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
+            if (_isUpdatingProgress || _isSeekingMediaProgress) return;
             if (_videoPlayerManager == null && !EnsureVideoPlayerInitialized("MediaProgressSlider_ValueChanged")) return;
-            if (_isUpdatingProgress) return;
             
             float position = (float)(e.NewValue / 100.0);
             _videoPlayerManager.SetPosition(position);

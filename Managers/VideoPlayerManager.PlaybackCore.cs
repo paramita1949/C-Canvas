@@ -60,7 +60,17 @@ namespace ImageColorChanger.Managers
             try
             {
                 LibVLCSharp.Shared.Core.Initialize();
-                _libVLC = new LibVLC(BuildLibVlcOptions());
+                _libVLC = new LibVLC(ImageColorChanger.Services.VideoSeekDiagnostics.Enabled, BuildLibVlcOptions());
+                if (ImageColorChanger.Services.VideoSeekDiagnostics.Enabled)
+                {
+                    int gpuLogs = 0;
+                    _libVLC.Log += (sender, e) =>
+                    {
+                        if ((e.Module == "avcodec" || e.Module?.Contains("d3d") == true || e.Module?.Contains("dxva") == true) && Interlocked.Increment(ref gpuLogs) <= 120)
+                            ImageColorChanger.Services.VideoSeekDiagnostics.Log(0, "playback.native", $"{e.Level} {e.Module}: {e.Message}");
+                    };
+                    ImageColorChanger.Services.VideoSeekDiagnostics.Log(0, "playback.config", "vout=direct3d11 hardwareDecodeAllowed=true (actual decoder depends on device/codec)");
+                }
             }
             catch (Exception ex)
             {
@@ -419,6 +429,18 @@ namespace ImageColorChanger.Managers
             {
                 return 0;
             }
+        }
+
+        public (int Width, int Height) GetVideoSize()
+        {
+            try
+            {
+                if (_mediaPlayer == null) return (0, 0);
+                uint width = 0, height = 0;
+                return _mediaPlayer.Size(0, ref width, ref height) && width > 0 && height > 0
+                    ? ((int)width, (int)height) : (0, 0);
+            }
+            catch { return (0, 0); }
         }
 
         /// <summary>
