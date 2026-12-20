@@ -13,6 +13,8 @@ namespace ImageColorChanger.Utils
     {
         private static readonly object Gate = new();
         private static readonly Stopwatch Clock = Stopwatch.StartNew();
+        // 正常流程的逐步计时只在显式诊断时开启；错误日志不受此开关影响。
+        public static bool VerboseEnabled => Environment.GetEnvironmentVariable("CANVAS_VERBOSE_LOGS") == "1";
         public static string LogFilePath
         {
             get
@@ -28,11 +30,16 @@ namespace ImageColorChanger.Utils
         [Conditional("DEBUG")]
         public static void Initialize(string phase, string detail = null)
         {
-            Mark(phase, $"Version={Services.UpdateService.GetCurrentVersion()}; PID={Environment.ProcessId}; {detail}");
+            Write(phase, $"Version={Services.UpdateService.GetCurrentVersion()}; PID={Environment.ProcessId}; {detail}");
         }
 
         [Conditional("DEBUG")]
         public static void Mark(string phase, string detail = null)
+        {
+            if (VerboseEnabled) Write(phase, detail);
+        }
+
+        private static void Write(string phase, string detail)
         {
 #if DEBUG
             string line = $"{DateTimeOffset.Now:O} +{Clock.ElapsedMilliseconds}ms [T{Environment.CurrentManagedThreadId}] {phase} {Sanitize(detail ?? "")}";
@@ -54,7 +61,7 @@ namespace ImageColorChanger.Utils
         [Conditional("DEBUG")]
         public static void Error(string phase, Exception exception)
         {
-            Mark(phase, exception?.ToString());
+            if (exception != null) Write(phase, exception.ToString());
         }
 
         private static string Sanitize(string text) => Regex.Replace(text, @"https?://[^\s""'<>]+", match =>

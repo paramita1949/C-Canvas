@@ -18,7 +18,7 @@ namespace ImageColorChanger.Services.RemoteConfiguration
         private readonly string[] _localDirectories;
         private readonly SemaphoreSlim _gate = new(1, 1);
         public string ModuleKey => "splash";
-        public SplashAssetSynchronizer() : this(RemoteHttpTransport.CreateClient(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan), new SplashAssetCache(SplashAssetCache.DefaultRoot)) { }
+        public SplashAssetSynchronizer() : this(RemoteHttpTransport.CreateClient(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan, allowConfiguredAssetTunnel: true), new SplashAssetCache(SplashAssetCache.DefaultRoot)) { }
         internal SplashAssetSynchronizer(HttpClient client, SplashAssetCache cache, string[] localDirectories = null)
         {
             _client = client;

@@ -65,6 +65,9 @@ namespace ImageColorChanger.UI
 
         private void UpdateStructuredScoreActions()
         {
+            if(StructuredScorePresetButton!=null)StructuredScorePresetButton.ToolTip=
+                _structuredScore?.Layout==StructuredScoreLayout.LongPage
+                    ? StructuredScorePresetMenu.LongPageHint : "切换当前文件夹排版方案";
             bool available = CanShowStructuredScoreImage();
             if (StructuredScoreImageButton != null)
             {
@@ -260,26 +263,21 @@ namespace ImageColorChanger.UI
             if (_structuredScore == null || sender is not System.Windows.Controls.Button button) return;
             var config = Core.ConfigManager.Instance;
             var current = config.GetStructuredScoreFolderRenderStyle(_structuredScore.OriginPath);
-            string selected = current.BasePresetId;
             var menu = button.ContextMenu;
             menu.PlacementTarget = button;
             menu.Items.Clear();
-            foreach (var preset in StructuredScoreRenderStyle.Presets)
+            foreach (var item in StructuredScorePresetMenu.Create(_structuredScore.Layout,current,id=>
             {
-                var item = new MenuItem { Header = preset.Name, Tag = preset.Id, IsCheckable = true, IsChecked = selected == preset.Id };
-                item.Click += (_, _) =>
+                // 菜单打开期间版式也可能改变；长页不写文件夹偏好。
+                if(_structuredScore==null||_structuredScore.Layout==StructuredScoreLayout.LongPage)return;
+                try
                 {
-                    try
-                    {
-                        // 重选当前方案不覆盖当前文件夹已调整的字号。
-                        if (config.GetStructuredScoreFolderRenderStyle(_structuredScore.OriginPath).BasePresetId != preset.Id)
-                            config.SetStructuredScoreFolderRenderStyle(_structuredScore.OriginPath, StructuredScoreRenderStyle.CreatePreset(preset.Id));
-                        else if (!StructuredViewMatchesRenderStyle(_structuredCurrentView)) RefreshStructuredScorePreset();
-                    }
-                    catch (Exception ex) { ShowStatus("布局未保存：" + ex.Message); }
-                };
-                menu.Items.Add(item);
-            }
+                    if (config.GetStructuredScoreFolderRenderStyle(_structuredScore.OriginPath).BasePresetId != id)
+                        config.SetStructuredScoreFolderRenderStyle(_structuredScore.OriginPath, StructuredScoreRenderStyle.CreatePreset(id));
+                    else if (!StructuredViewMatchesRenderStyle(_structuredCurrentView)) RefreshStructuredScorePreset();
+                }
+                catch (Exception ex) { ShowStatus("布局未保存：" + ex.Message); }
+            }))menu.Items.Add(item);
             menu.IsOpen = true;
         }
 

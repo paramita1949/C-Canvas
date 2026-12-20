@@ -54,11 +54,11 @@ namespace ImageColorChanger.Services.OnlineScores
         public IReadOnlyList<Uri> Rank(IReadOnlyList<Uri> advertised)
         {
             lock (_sync)
-                return advertised.Where(h => Get(h).RetryAfter <= _now())
-                    .OrderBy(h => FreshProbe(h) ? _probes[h.AbsoluteUri].Milliseconds : double.MaxValue)
-                    .ThenByDescending(h => Verified(Get(h)))
-                    .ThenBy(h => Get(h).Milliseconds > 0 ? Get(h).Milliseconds : double.MaxValue)
-                    .ThenBy(h => Get(h).Failures).ToArray();
+                return advertised.Distinct().Where(h => Get(h).RetryAfter <= _now())
+                    .OrderByDescending(h => Verified(Get(h)))
+                    .ThenByDescending(h => Verified(Get(h)) ? Get(h).VerifiedAt : DateTimeOffset.MinValue)
+                    .ThenBy(h => Get(h).Failures > 0 ? 1 : 0)
+                    .ThenBy(h => Get(h).Failures).ToArray(); // 同组保持下发顺序；探测耗时不压过真实成功。
         }
         private bool Verified(Health h) => h.Failures == 0 && h.VerifiedAt > _now().AddDays(-7);
         public bool HasVerifiedNode(IReadOnlyList<Uri> hosts)

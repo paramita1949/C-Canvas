@@ -229,14 +229,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 {
                     File.Copy(downloaded, pending);
                     ct.ThrowIfCancellationRequested();
-                    // Same-title songs or user files never overwrite one another; an external creator can race safely.
-                    for (int suffix = 1; ; suffix++)
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        target = Path.Combine(DirectoryPath, name + (suffix == 1 ? "" : $" ({suffix})") + extension);
-                        try { File.Move(pending, target, overwrite: false); break; }
-                        catch (IOException) when (File.Exists(target) || Directory.Exists(target)) { }
-                    }
+                    target = MoveDownloadedFile(pending, DirectoryPath, name, extension, ct);
                 }
                 finally { if (File.Exists(pending)) File.Delete(pending); }
                 if (!structured && StructuredScoreDocument.TryReadPng(target) == null)
@@ -258,6 +251,19 @@ namespace ImageColorChanger.Services.OnlineScores
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
                 DownloadLock.Release();
+            }
+        }
+
+        internal static string MoveDownloadedFile(string pending, string directory, string name, string extension, CancellationToken ct)
+        {
+            // 已有同名歌谱是正常情况，不用抛异常来选择文件名；仍保留外部并发创建的保护。
+            for (int suffix = 1; ; suffix++)
+            {
+                ct.ThrowIfCancellationRequested();
+                string target = Path.Combine(directory, name + (suffix == 1 ? "" : $" ({suffix})") + extension);
+                if (File.Exists(target) || Directory.Exists(target)) continue;
+                try { File.Move(pending, target, overwrite: false); return target; }
+                catch (IOException) when (File.Exists(target) || Directory.Exists(target)) { }
             }
         }
 

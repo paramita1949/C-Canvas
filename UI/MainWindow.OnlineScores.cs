@@ -30,7 +30,8 @@ namespace ImageColorChanger.UI
         private bool _onlineScoreClosed;
         private OnlineScoreResult _pressedOnlineScore;
         private OnlineScoreLibrary _onlineScoreLibrary;
-        private readonly HashSet<OnlineScoreResult> _onlineScoreKindProbes = new();
+        private readonly HashSet<int> _onlineScoreKindProbes = new();
+        private readonly Dictionary<int,int> _onlineScoreResultIndexes = new();
         private readonly HashSet<string> _onlineScoreKindFailures = new(StringComparer.Ordinal);
         private long _onlineScoreKindEnrichmentVersion = -1;
         private bool _onlineScoreKindEnriching;
@@ -92,6 +93,7 @@ namespace ImageColorChanger.UI
             _pressedOnlineScore = null;
             _onlineScoreKindProbes.Clear();
             _onlineScoreKindFailures.Clear();
+            _onlineScoreResultIndexes.Clear();
             _onlineScoreKindEnriching = false;
             _onlineScoreKindPending = 0;
             _onlineScoreResults = Array.Empty<OnlineScoreResult>();
@@ -168,6 +170,10 @@ namespace ImageColorChanger.UI
         {
             var selected = OnlineScoreList.SelectedItem;
             _onlineScoreResults = OrderOnlineScoreResults(results, _onlineScoreLocalPaths);
+            _onlineScoreResultIndexes.Clear();
+            for(int i=0;i<_onlineScoreResults.Count;i++)_onlineScoreResultIndexes[_onlineScoreResults[i].Id]=i;
+            foreach(var score in _onlineScoreResults)
+                if(GetOnlineScoreClient().TryGetCachedCapabilities(score.Id,out var known))score.SetCapabilities(known);
             _onlineScoreResultView = new ListCollectionView(_onlineScoreResults.ToList());
             _onlineScoreResultView.Filter = item => item is OnlineScoreResult score && score.MatchesKind(_onlineScoreKind);
             OnlineScoreList.ItemsSource = _onlineScoreResultView;
@@ -240,14 +246,21 @@ namespace ImageColorChanger.UI
         private async Task UpdateOnlineScoreKindHintAsync(OnlineScoreResult score)
         {
             if (!IsOnlineScoreMode || _onlineScoreClosed || _onlineScoreSearchCts == null ||
-                score == null || !_onlineScoreKindProbes.Add(score)) return;
+                score == null || !_onlineScoreKindProbes.Add(score.Id)) return;
+            if (GetOnlineScoreClient().TryGetCachedCapabilities(score.Id,out var known))
+            {
+                bool wasVisible=score.MatchesKind(_onlineScoreKind);
+                score.SetCapabilities(known);
+                if(wasVisible!=score.MatchesKind(_onlineScoreKind))_onlineScoreResultView?.Refresh();
+                UpdateOnlineScoreResultCount();return;
+            } // 虚拟行重建/再次搜索/重启均按歌曲ID命中，不重探测。
             var ct = _onlineScoreSearchCts.Token;
             long version = _onlineScoreSearchVersion;
             string book = OnlineScoreBookKey(score);
             if (_onlineScoreKindFailures.Contains(book)) return;
             // 一行触发即合并本次结果中的同歌本行，防止虚拟行重复排队。
             var peers = _onlineScoreResults.Where(item => OnlineScoreBookKey(item) == book).ToArray();
-            foreach (var item in peers) _onlineScoreKindProbes.Add(item);
+            foreach (var item in peers) _onlineScoreKindProbes.Add(item.Id);
             ++_onlineScoreKindPending;
             UpdateOnlineScoreResultCount();
             try
@@ -280,13 +293,31 @@ namespace ImageColorChanger.UI
         private async void OnlineScoreResult_Loaded(object sender, RoutedEventArgs e)
         {
             if (sender is FrameworkElement row && row.IsLoaded && row.DataContext is OnlineScoreResult score)
-                await UpdateOnlineScoreKindHintAsync(score);
+            {
+                var current=UpdateOnlineScoreKindHintAsync(score);
+                WarmNextOnlineScoreTypes(score);
+                await current;
+            }
         }
         private async void OnlineScoreResult_DataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
         {
             // 回收虚拟行可能只换 DataContext，不再触发 Loaded。
             if (sender is FrameworkElement row && row.IsLoaded && row.DataContext is OnlineScoreResult score)
-                await UpdateOnlineScoreKindHintAsync(score);
+            {
+                var current=UpdateOnlineScoreKindHintAsync(score);
+                WarmNextOnlineScoreTypes(score);
+                await current;
+            }
+        }
+
+        private void WarmNextOnlineScoreTypes(OnlineScoreResult current)
+        {
+            // 只预取相邻20个结果中的最多两本，不扫描全站；同歌本/歌曲ID仍共享在途与缓存。
+            if(_onlineScoreClosed||_onlineScoreSearchCts==null||_onlineScoreSearchCts.IsCancellationRequested)return;
+            if(!_onlineScoreResultIndexes.TryGetValue(current.Id,out int index))return;
+            foreach(var score in _onlineScoreResults.Skip(index+1).Take(20).Where(x=>!_onlineScoreKindProbes.Contains(x.Id))
+                .GroupBy(OnlineScoreBookKey).Select(group=>group.First()).Take(2))
+                _=UpdateOnlineScoreKindHintAsync(score);
         }
         private static string OnlineScoreError(Exception ex) => ex is ScoreIntegrationException ? ex.Message :
             ex is HttpRequestException || ex is OperationCanceledException ? "网络连接或请求超时；主屏幕保持当前画面，请稍后重试。" :

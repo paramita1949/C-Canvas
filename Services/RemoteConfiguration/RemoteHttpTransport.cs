@@ -12,7 +12,7 @@ namespace ImageColorChanger.Services.RemoteConfiguration
 {
     internal static class RemoteHttpTransport
     {
-        public static HttpClient CreateClient(TimeSpan timeout, TimeSpan? connectTimeout = null)
+        public static HttpClient CreateClient(TimeSpan timeout, TimeSpan? connectTimeout = null, bool allowConfiguredAssetTunnel = false)
         {
             var handler = new SocketsHttpHandler
             {
@@ -29,7 +29,7 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                     bool tunnel = HasActiveMetaTunnel();
                     foreach (var address in addresses)
                     {
-                        if (!IsPublicAddress(address) && !IsTrustedTunnelAddress(context.InitialRequestMessage.RequestUri, address, tunnel)) continue;
+                        if (!IsPublicAddress(address) && !IsTrustedTunnelAddress(context.InitialRequestMessage.RequestUri, address, tunnel, allowConfiguredAssetTunnel)) continue;
                         var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
                         try
                         {
@@ -65,11 +65,16 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                 !(b[0] == 0x3f && b[1] == 0xff && (b[2] & 0xf0) == 0);
         }
 
-        internal static bool IsTrustedTunnelAddress(Uri request, IPAddress address, bool tunnelActive)
+        internal static bool IsTrustedTunnelAddress(Uri request, IPAddress address, bool tunnelActive, bool configuredAsset = false)
         {
-            // 仅两个固定 HTTPS 配置入口支持系统 Meta Tunnel 的瞬时 Fake-IP。
-            // 不把它当官方 IP、不用于素材 URL、不允许 loopback/私网或改变 URL/Host/SNI。
-            if (!tunnelActive || request == null || !RemoteConfigurationService.IsTrustedEndpoint(request)) return false;
+            // 固定配置入口及验签配置指定的开屏下载可使用系统TUN瞬时Fake-IP。
+            // 素材客户端显式启用；仍验证域名TLS，不放行私网/loopback，不持久化这些IP。
+            bool asset = configuredAsset && IsSafeAssetUri(request) && request.HostNameType == UriHostNameType.Dns &&
+                request.Host.TrimEnd('.').Contains('.') &&
+                !request.Host.TrimEnd('.').EndsWith(".local", StringComparison.OrdinalIgnoreCase) &&
+                !request.Host.TrimEnd('.').EndsWith(".internal", StringComparison.OrdinalIgnoreCase) &&
+                !request.Host.TrimEnd('.').EndsWith(".localhost", StringComparison.OrdinalIgnoreCase);
+            if (!tunnelActive || request == null || !(RemoteConfigurationService.IsTrustedEndpoint(request) || asset)) return false;
             if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
             var bytes = address.GetAddressBytes();
             return bytes.Length == 4 && bytes[0] == 198 && (bytes[1] == 18 || bytes[1] == 19) ||

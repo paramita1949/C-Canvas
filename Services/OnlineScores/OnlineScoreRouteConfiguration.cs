@@ -16,7 +16,7 @@ namespace ImageColorChanger.Services.OnlineScores
     internal sealed record OnlineScoreRoute(Uri BaseUri, IReadOnlyList<IPAddress> Addresses, int Priority);
     internal sealed record OnlineScoreRouteSnapshot(string Revision, DateTimeOffset IssuedAt, DateTimeOffset ExpiresAt,
         int RefreshMinutes, IReadOnlyList<OnlineScoreRoute> ApiRoutes, IReadOnlyList<OnlineScoreRoute> DownloadRoutes,
-        IReadOnlyList<Uri> AddressPool = null, string ContentHash = null);
+        IReadOnlyList<Uri> AddressPool = null, string ContentHash = null, int ProtocolVersion = 1);
 
     // 只有验签后的公开地址才能接收应用/设备头。私钥不进入客户端或配置。
     internal sealed class OnlineScoreRouteConfiguration : IRemoteConfigurationExchangeHandler
@@ -30,13 +30,7 @@ namespace ImageColorChanger.Services.OnlineScores
         private readonly string _cachePath;
         private OnlineScoreRouteSnapshot _snapshot;
         private DateTimeOffset _nextRefresh, _lastAttempt;
-        private OnlineScorePoolDetector _poolDetector;
         private Task _backgroundRefresh;
-        internal OnlineScorePoolDetector PoolDetector
-        {
-            get { lock (_sync) return _poolDetector ??= new OnlineScorePoolDetector(
-                () => Current?.AddressPool ?? Array.Empty<Uri>(), OnlineScoreHttpTransport.Create(this, TimeSpan.FromSeconds(6)), _now); }
-        }
         public string ModuleKey => "online_scores";
 
         internal OnlineScoreRouteConfiguration(string cachePath = null, Func<DateTimeOffset> now = null)
@@ -52,7 +46,7 @@ namespace ImageColorChanger.Services.OnlineScores
                     try
                     {
                         using var document = JsonDocument.Parse(clear); _snapshot = Validate(document.RootElement, _now());
-                        _nextRefresh = _snapshot.AddressPool != null ? default : _now().AddMinutes(_snapshot.RefreshMinutes);
+                        _nextRefresh = default; // 启动后台更新能力协商，不阻塞首个请求。
                     }
                     finally { CryptographicOperations.ZeroMemory(clear); }
                 }
@@ -69,8 +63,7 @@ namespace ImageColorChanger.Services.OnlineScores
             get
             {
                 var snapshot = Current;
-                if (snapshot?.AddressPool != null)
-                    return PoolDetector.SearchAddresses.Select(uri => new OnlineScoreRoute(uri, Array.Empty<IPAddress>(), 0)).ToArray();
+                // 旧混合池不能证明节点支持搜索；兼容期保留原主API，不再全池扫描。
                 return snapshot?.ApiRoutes.Count > 0 ? snapshot.ApiRoutes :
                     new[] { new OnlineScoreRoute(DefaultApi, Array.Empty<IPAddress>(), 0) };
             }
@@ -112,7 +105,7 @@ namespace ImageColorChanger.Services.OnlineScores
             public void PrepareRequest(HttpRequestMessage request)
             {
                 request.Headers.Add("X-Canvas-Route-Key", Convert.ToBase64String(_key.ExportSubjectPublicKeyInfo()));
-                request.Headers.Add("X-Canvas-Route-Version", "2");
+                request.Headers.Add("X-Canvas-Route-Version", "3");
             }
             public async Task ApplyAsync(JsonElement configuration, CancellationToken ct)
             {
@@ -215,16 +208,14 @@ namespace ImageColorChanger.Services.OnlineScores
                 while (!ct.IsCancellationRequested)
                 {
                     await RefreshAsync(false, ct).ConfigureAwait(false);
-                    if (Current?.AddressPool != null) await PoolDetector.DetectAsync(ct).ConfigureAwait(false);
                     await Task.Delay(TimeSpan.FromMinutes(1), ct).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-            finally { lock (_sync) _poolDetector?.Dispose(); }
         }
 
-        internal Task DetectPoolAsync(CancellationToken ct, bool force = false, bool download = false) => Current?.AddressPool == null
-            ? Task.CompletedTask : PoolDetector.DetectAsync(ct, force, download);
+        internal Task DetectPoolAsync(CancellationToken ct, bool force = false, bool download = false)
+        { ct.ThrowIfCancellationRequested(); return Task.CompletedTask; } // 兼容调用；改为真实请求失败后换线。
 
         internal IReadOnlyList<IPAddress> AddressesFor(string host, int port) =>
             ApiRoutes.Concat(Current?.DownloadRoutes ?? Array.Empty<OnlineScoreRoute>())
@@ -248,7 +239,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 using var json = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 12 });
                 var root = json.RootElement;
                 int version = root.GetProperty("version").GetInt32();
-                if (version is not (1 or 2)) throw new InvalidDataException("歌谱线路协议无效。");
+                if (version is not (1 or 2 or 3)) throw new InvalidDataException("歌谱线路协议无效。");
                 string revision = root.GetProperty("revision").GetString();
                 var issued = DateTimeOffset.FromUnixTimeSeconds(root.GetProperty("issued_at").GetInt64());
                 var expires = root.GetProperty("expires_at").GetDateTimeOffset();
@@ -257,6 +248,16 @@ namespace ImageColorChanger.Services.OnlineScores
                     expires <= now || expires <= issued || expires > issued.AddDays(31) || interval < 5 || interval > 1440)
                     throw new InvalidDataException("歌谱线路配置时间或刷新间隔无效。");
                 bool enabled = root.GetProperty("enabled").GetBoolean();
+                if (version == 3)
+                {
+                    var search=ReadRoutes(root.GetProperty("search_pool"));
+                    var download=ReadRoutes(root.GetProperty("download_pool"));
+                    if (enabled && search.Count==0) throw new InvalidDataException("搜索池不能为空。");
+                    string poolHash=root.TryGetProperty("content_hash",out var h)?h.GetString():null;
+                    if (poolHash!=null && (poolHash.Length!=64 || !poolHash.All(Uri.IsHexDigit))) throw new InvalidDataException("地址池哈希无效。");
+                    return new(revision,issued,expires,interval,enabled?search:Array.Empty<OnlineScoreRoute>(),
+                        enabled?download:Array.Empty<OnlineScoreRoute>(),null,poolHash,3);
+                }
                 if (version == 2)
                 {
                     var values = root.GetProperty("address_pool");
@@ -267,7 +268,7 @@ namespace ImageColorChanger.Services.OnlineScores
                     string hash = root.TryGetProperty("content_hash", out var hashValue) ? hashValue.GetString() : null;
                     if (hash != null && (hash.Length != 64 || !hash.All(Uri.IsHexDigit))) throw new InvalidDataException("地址池哈希无效。");
                     return new(revision, issued, expires, interval, Array.Empty<OnlineScoreRoute>(), Array.Empty<OnlineScoreRoute>(),
-                        enabled ? pool : Array.Empty<Uri>(), hash);
+                        enabled ? pool : Array.Empty<Uri>(), hash, 2);
                 }
                 var api = ReadRoutes(root.GetProperty("api_routes"));
                 var downloads = ReadRoutes(root.GetProperty("download_routes"));
@@ -282,7 +283,7 @@ namespace ImageColorChanger.Services.OnlineScores
 
         private static IReadOnlyList<OnlineScoreRoute> ReadRoutes(JsonElement array)
         {
-            if (array.ValueKind != JsonValueKind.Array || array.GetArrayLength() > 32)
+            if (array.ValueKind != JsonValueKind.Array || array.GetArrayLength() > 64)
                 throw new InvalidDataException("歌谱线路数量无效。");
             var routes = new List<OnlineScoreRoute>();
             foreach (var item in array.EnumerateArray())

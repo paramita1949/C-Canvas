@@ -20,6 +20,7 @@ namespace ImageColorChanger.UI
         private const string DeferredSyncLastFullUtcTicksSettingKey = "ProjectTree.DeferredSyncLastFullUtcTicks";
         private static readonly TimeSpan DeferredSyncForceFullInterval = TimeSpan.FromHours(12);
         private VersionInfo _pendingTitleUpdateVersionInfo;
+        private readonly Services.Updates.EmergencyUpdateTitleStatus _emergencyUpdateTitle = new();
         private bool _startupFolderSyncDeferredQueued;
         #region 窗口生命周期事件
 
@@ -152,11 +153,32 @@ namespace ImageColorChanger.UI
             StartupPerfLogger.Mark("MainWindow.VideoPlaylist.Prewarm.Queued", "Reason=StartupCoreReady");
             QueueDeferredStartupFolderSync();
 
-            try { await ImageColorChanger.Services.Updates.UpdateRecovery.ConfirmStartupAsync(this); }
-            catch (Exception ex) { StartupPerfLogger.Error("Updater.StartupHealth.Failed", ex); System.Windows.Application.Current.Shutdown(); return; }
+            bool verifyingUpdate=ImageColorChanger.Services.Updates.UpdateRecovery.IsPendingHealth;
+            if(verifyingUpdate)
+            {
+                _emergencyUpdateTitle.Begin(UpdateService.GetCurrentVersion(),false);
+                _emergencyUpdateTitle.ChangeState(Services.Updates.UpdateSessionState.VerifyingStartup);
+                RefreshWindowTitleByRuntimeState();
+            }
+            try
+            {
+                await ImageColorChanger.Services.Updates.UpdateRecovery.ConfirmStartupAsync(this);
+                if(verifyingUpdate)
+                {
+                    _emergencyUpdateTitle.ChangeState(Services.Updates.UpdateSessionState.Committed);
+                    RefreshWindowTitleByRuntimeState();
+                }
+            }
+            catch (Exception ex)
+            {
+                _emergencyUpdateTitle.ChangeState(Services.Updates.UpdateSessionState.RecoveryRequired);
+                RefreshWindowTitleByRuntimeState();
+                StartupPerfLogger.Error("Updater.StartupHealth.Failed", ex);System.Windows.Application.Current.Shutdown();return;
+            }
 
             // 延迟5秒后检查更新，避免影响启动速度
             await Task.Delay(5000);
+            if(verifyingUpdate){_emergencyUpdateTitle.Clear();RefreshWindowTitleByRuntimeState();}
             StartupPerfLogger.Mark("MainWindow.UpdateCheck.DelayElapsed");
             await CheckForUpdatesAsync();
             StartupPerfLogger.Mark("MainWindow.UpdateCheck.Completed");
@@ -541,6 +563,7 @@ namespace ImageColorChanger.UI
         /// </summary>
         private void ConfigureUpdateRuntimeGate()
         {
+            if(_fpsMonitor!=null)_fpsMonitor.TitleOverride=()=>_emergencyUpdateTitle.HasStatus?_emergencyUpdateTitle.Compose(BaseWindowTitle):null;
             var gate = ImageColorChanger.Services.Updates.UpdateCoordinator.Instance.RuntimeGate;
             gate.Register("正在投影", () => _projectionManager?.IsProjectionActive == true);
             gate.Register("正在播放", () => _playbackViewModel?.IsPlaying == true);
@@ -564,22 +587,57 @@ namespace ImageColorChanger.UI
         }
 
         private bool _emergencyUpdateInProgress;
+        private long _emergencyUpdateTitleRequest;
         private async Task ApplyEmergencyUpdateAsync(VersionInfo versionInfo)
         {
             if (_emergencyUpdateInProgress) return;
             _emergencyUpdateInProgress = true;
+            long request=++_emergencyUpdateTitleRequest;
+            _pendingTitleUpdateVersionInfo=versionInfo;
+            _emergencyUpdateTitle.Begin(versionInfo.Version);
+            RefreshWindowTitleByRuntimeState();
             string directory = null; bool launched = false;
             var token = _startupDeferredWorkCts.Token;
+            var coordinator = ImageColorChanger.Services.Updates.UpdateCoordinator.Instance;
+            void UpdateState(Services.Updates.UpdateSession session)
+            {
+                if(session?.Plan?.PlanId!=versionInfo.Plan?.PlanId)return;
+                var state=session.State;
+                void Apply()
+                {
+                    if(!_emergencyUpdateInProgress||request!=_emergencyUpdateTitleRequest||token.IsCancellationRequested)return;
+                    _emergencyUpdateTitle.ChangeState(state);RefreshWindowTitleByRuntimeState();
+                }
+                if(Dispatcher.HasShutdownStarted)return;
+                if(Dispatcher.CheckAccess())Apply();else Dispatcher.BeginInvoke(new Action(Apply));
+            }
+            coordinator.StateChanged+=UpdateState;
             try
             {
-                var coordinator = ImageColorChanger.Services.Updates.UpdateCoordinator.Instance;
-                directory = await coordinator.DownloadAsync(versionInfo, null, token);
+                var progress=new Progress<(long downloaded,long total)>(bytes=>
+                {
+                    if(!_emergencyUpdateInProgress||request!=_emergencyUpdateTitleRequest||token.IsCancellationRequested||coordinator.Current?.Plan.PlanId!=versionInfo.Plan?.PlanId)return;
+                    _emergencyUpdateTitle.Report(bytes.downloaded,bytes.total);
+                    RefreshWindowTitleByRuntimeState();
+                });
+                directory = await coordinator.DownloadAsync(versionInfo, progress, token);
                 launched = await coordinator.InstallAsync(versionInfo, token);
                 if (!launched) throw new IOException(coordinator.LastError);
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-            catch (Exception ex) { StartupPerfLogger.Error("Updater.Emergency.Failed", ex); ShowTitleUpdateNotice(versionInfo); }
-            finally { if (!launched) UpdateService.CleanupIncompleteDownload(directory); _emergencyUpdateInProgress = false; }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            { _emergencyUpdateTitle.ChangeState(Services.Updates.UpdateSessionState.Cancelled);RefreshWindowTitleByRuntimeState(); }
+            catch (Exception ex)
+            {
+                StartupPerfLogger.Error("Updater.Emergency.Failed", ex);
+                _emergencyUpdateTitle.ChangeState(Services.Updates.UpdateSessionState.Failed);
+                ShowTitleUpdateNotice(versionInfo);
+            }
+            finally
+            {
+                coordinator.StateChanged-=UpdateState;
+                if (!launched) UpdateService.CleanupIncompleteDownload(directory);
+                _emergencyUpdateInProgress = false;
+            }
         }
 
         private async Task<ClientVersionPolicyDecision> GetStartupVersionPolicyDecisionAsync()
@@ -602,6 +660,7 @@ namespace ImageColorChanger.UI
 
         private void ShowTitleUpdateNotice(VersionInfo versionInfo)
         {
+            if(!_emergencyUpdateInProgress&&!versionInfo.IsEmergency)_emergencyUpdateTitle.Clear();
             _pendingTitleUpdateVersionInfo = versionInfo;
             RefreshWindowTitleByRuntimeState();
         }
@@ -620,12 +679,18 @@ namespace ImageColorChanger.UI
 
         private void HideTitleUpdateNotice()
         {
+            if(!_emergencyUpdateInProgress)_emergencyUpdateTitle.Clear();
             _pendingTitleUpdateVersionInfo = null;
             RefreshWindowTitleByRuntimeState();
         }
 
         private void RefreshWindowTitleByRuntimeState()
         {
+            if(Dispatcher.HasShutdownStarted||Dispatcher.HasShutdownFinished)return;
+            if(!Dispatcher.CheckAccess())
+            { Dispatcher.BeginInvoke(new Action(RefreshWindowTitleByRuntimeState));return; }
+            if(_emergencyUpdateTitle.HasStatus)
+            { Title=_emergencyUpdateTitle.Compose(BaseWindowTitle);return; }
             if (_fpsMonitor?.IsMonitoring == true)
             {
                 return;

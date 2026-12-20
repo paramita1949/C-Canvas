@@ -33,6 +33,8 @@ namespace ImageColorChanger.Services.OnlineScores
             // Web六条已实测完整JPG；桌面当前公告是.xyz，不再把旧.icu当当前线路。
             // 桌面.xyz当前证书过期，仅保留待官方修复后重测；绝不跳过证书校验。
             var hosts = new List<Uri>();
+            // 2026-12-20 官方 /hosts 当前六条，历史候选仍完整保留在后面。
+            foreach (int n in new[] { 11, 23, 31, 32, 33, 34 }) hosts.Add(new Uri($"https://{n}.40012122.xyz:9000/api/"));
             foreach (int n in new[] { 11, 23, 31, 32, 33, 34 })
                 hosts.Add(new Uri($"https://{n}.400400.icu:9003/api/"));
             foreach (int n in new[] { 11, 23, 31, 32, 33, 34 })

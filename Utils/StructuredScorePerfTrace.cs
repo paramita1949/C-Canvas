@@ -5,19 +5,14 @@ using System.Threading;
 
 namespace ImageColorChanger.Utils
 {
-    /// <summary>Debug默认开启，Release仅CANVAS_SCORE_TRACE=1启用；0强制关闭。不记录谱文、账户或异常消息。</summary>
+    /// <summary>逐步计时仅CANVAS_SCORE_TRACE=1启用；默认关闭，不记录谱文或账户。</summary>
     internal sealed class StructuredScorePerfTrace : IDisposable
     {
         private static readonly bool Enabled = IsEnabled();
         private static bool IsEnabled()
         {
             string setting = Environment.GetEnvironmentVariable("CANVAS_SCORE_TRACE");
-            if (setting == "0") return false;
-#if DEBUG
-            return true;
-#else
             return setting == "1";
-#endif
         }
         private static readonly object Gate = new();
         private static long _nextId;
@@ -51,7 +46,8 @@ namespace ImageColorChanger.Utils
         }
         internal static void Error(string phase, Exception ex)
         {
-            if (!Enabled || ex == null) return;
+            if (ex == null) return;
+            if (!Enabled) { StartupPerfLogger.Error("Score." + phase, ex); return; }
             Write($"id=0 op=error phase={phase} type={ex.GetType().Name} hresult={ex.HResult:X8}");
             // 不附源文件路径/行号、异常消息；仍保留实际托管调用链用于定位逸出边界。
             Write("error-stack=" + new StackTrace(ex, false).ToString());

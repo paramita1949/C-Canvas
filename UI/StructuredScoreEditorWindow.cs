@@ -89,7 +89,11 @@ namespace ImageColorChanger.UI
         public StructuredScoreEditorWindow(StructuredScoreDocument document, Func<StructuredScoreDocument, Task> applyCuts, string defaultTextColor)
         {
             StructuredScorePaginationProfiles.Collect(document);
-            _configModel=new(document.EffectiveRenderStyle, document.OriginPath);
+            // 长页有效样式仅用于显示，不把临时标准版当成原分页/合页草稿。
+            var selectedStyle=document.Layout==StructuredScoreLayout.LongPage
+                ? (document.UseEmbeddedRenderStyle?document.RenderStyle:null) ?? Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(document.OriginPath)
+                : document.EffectiveRenderStyle;
+            _configModel=new(selectedStyle, document.OriginPath);
             _original = document; _applyCuts = applyCuts; _textColorHex = defaultTextColor; _defaultTextColor = defaultTextColor;
             _canvasEdits = document.CanvasEdits?.Clone();
             _pageLines = document.PageLines?.Select(p => p.ToArray()).ToArray();
@@ -234,6 +238,7 @@ namespace ImageColorChanger.UI
             _labels.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(10)});
             _labels.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(310)});
             _configView=new StructuredScoreRenderConfigView(_configModel,_scoreColors,_renderChords);
+            _configView.SetLayout(document.Layout);
             _configPane=new Border{Child=_configView,Background=Brushes.White,CornerRadius=new CornerRadius(14),ClipToBounds=true};Grid.SetColumn(_configPane,4);_body.Children.Add(_configPane);
             _configSplitter=new GridSplitter{Width=5,HorizontalAlignment=HorizontalAlignment.Center,ResizeDirection=GridResizeDirection.Columns,ResizeBehavior=GridResizeBehavior.PreviousAndNext,Background=EditorBrush("#DCE3EC"),ShowsPreview=true,Cursor=System.Windows.Input.Cursors.SizeWE};Grid.SetColumn(_configSplitter,3);_body.Children.Add(_configSplitter);
             _configView.CloseRequested+=()=>{_configOpen=false;UpdateConfigLayout();};
@@ -249,7 +254,8 @@ namespace ImageColorChanger.UI
             _pageMarks.TextChanged += (_, _) => { if(!_suppressChanges)_manualCutsEdited=true;UpdatePageHintVisibility(); ScheduleEdit(false); };
             _pageMarks.GotKeyboardFocus += (_, _) => UpdatePageHintVisibility();
             _pageMarks.LostKeyboardFocus += (_, _) => UpdatePageHintVisibility();
-            _layout.SelectionChanged += (_, _) => ScheduleEdit(true);
+            _layout.SelectionChanged += (_, _) =>
+            { _configView.SetLayout((StructuredScoreLayout)_layout.SelectedIndex);ScheduleEdit(true); };
             _renderChords.Checked += OnRenderChordsToggled;
             _renderChords.Unchecked += OnRenderChordsToggled;
             Core.ConfigManager.Instance.StructuredScoreRenderChordsChanged += OnGlobalRenderChordsChanged;

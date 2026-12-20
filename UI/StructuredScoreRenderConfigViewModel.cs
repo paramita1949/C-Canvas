@@ -15,6 +15,10 @@ namespace ImageColorChanger.UI
         private readonly Dictionary<string,string> errors=new();
         public StructuredScoreRenderStyle Draft => draft?.Clone();
         public StructuredScoreRenderStyle DisplayStyle => Draft ?? Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(scorePath);
+        public StructuredScoreLayout PresentationLayout { get; private set; }
+        public bool CanEditLayout => PresentationLayout!=StructuredScoreLayout.LongPage;
+        public StructuredScoreRenderStyle PresentationStyle => StructuredScoreRenderStyle.ForLayout(DisplayStyle,PresentationLayout);
+        public void SetPresentationLayout(StructuredScoreLayout layout) => PresentationLayout=layout;
         public bool IsFolderScoped => !string.IsNullOrWhiteSpace(scorePath);
         public string Error { get; private set; }
         public bool IsValid => Error==null;
@@ -30,6 +34,7 @@ namespace ImageColorChanger.UI
         }
         public bool Edit(Action<StructuredScoreRenderSnapshot> update,string field="general")
         {
+            if(!CanEditLayout)return false;
             try { var next=DisplayStyle;update(next.Snapshot);next.Validate();draft=next;errors.Remove(field);Error=errors.Count==0?null:string.Join("\n",errors.Values);ValidationChanged?.Invoke();if(IsValid)Changed?.Invoke();return true; }
             catch(ScoreIntegrationException ex){SetError(ex.Message,field);return false;}
         }
@@ -37,6 +42,7 @@ namespace ImageColorChanger.UI
         {style?.Validate();draft=StructuredScoreRenderStyle.ForCurrentEngine(style);errors.Clear();Error=null;ValidationChanged?.Invoke();Changed?.Invoke();}
         public void SelectPreset(StructuredScoreRenderStyle style)
         {
+            if(!CanEditLayout)return; // 显示层固定标准版不应成为持久化选择。
             // 已有文件夹立即持久化；尚无保存位置的歌谱只修改当前草稿。
             style.Validate();
             if (IsFolderScoped) Core.ConfigManager.Instance.SetStructuredScoreFolderRenderStyle(scorePath, style);

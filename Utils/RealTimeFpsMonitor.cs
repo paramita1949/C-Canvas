@@ -32,6 +32,8 @@ namespace ImageColorChanger.Utils
         // 是否正在监控
         private bool _isMonitoring;
         public bool IsMonitoring => _isMonitoring;
+        // 紧急更新状态优先；监控停止或定时刷新不能覆盖更新/重启提示。
+        internal Func<string> TitleOverride { get; set; }
         
         // 原始标题
         private string _originalTitle;
@@ -90,7 +92,7 @@ namespace ImageColorChanger.Utils
             // 恢复原始标题
             _mainWindow.Dispatcher.Invoke(() =>
             {
-                _mainWindow.Title = _originalTitle;
+                _mainWindow.Title = TitleOverride?.Invoke() ?? _originalTitle;
             });
             
             //#if DEBUG
@@ -198,7 +200,7 @@ namespace ImageColorChanger.Utils
 
             _mainWindow.Dispatcher.Invoke(() =>
             {
-                _mainWindow.Title = title;
+                _mainWindow.Title = TitleOverride?.Invoke() ?? title;
             });
         }
 

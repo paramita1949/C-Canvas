@@ -1718,7 +1718,7 @@
                         <Button x:Name="StructuredScoreLongButton" Content="长页" Tag="2" Padding="10,4" Margin="4,0" Click="StructuredScoreLayout_Click"/>
                         <Button x:Name="StructuredScoreCombinedButton" Content="合页" Tag="1" IsEnabled="False" Padding="10,4" Click="StructuredScoreLayout_Click"/>
                         <Button x:Name="StructuredScorePresetButton" Margin="4,0,0,0" Padding="10,4" ContextMenuService.IsEnabled="False"
-                                ToolTip="切换全局歌谱布局" AutomationProperties.Name="布局" Click="StructuredScorePreset_Click"
+                                ToolTip="切换当前文件夹排版方案" AutomationProperties.Name="布局" Click="StructuredScorePreset_Click"
                                 Loaded="StructuredScorePreset_Loaded" Unloaded="StructuredScorePreset_Unloaded">
                             <Button.ContextMenu>
                                 <ContextMenu Placement="Bottom" VerticalOffset="3" MinWidth="158" FontFamily="Microsoft YaHei UI"

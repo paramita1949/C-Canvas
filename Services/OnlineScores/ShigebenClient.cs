@@ -148,17 +148,17 @@ namespace ImageColorChanger.Services.OnlineScores
 
     public sealed class ShigebenClient : IDisposable
     {
+        [Conditional("DEBUG")]
         internal static void LogPipeline(string detail)
         {
-            Trace.WriteLine("[ScorePipeline] " + detail);
+            // 默认关闭成功请求的分段计时；开启后也只写一次，避免Trace与Debug重复。
             ImageColorChanger.Utils.StartupPerfLogger.Mark("ScorePipeline", detail);
         }
         private readonly HttpClient _http;
         private readonly IScoreRequestAuthorizer _authorizer;
         private readonly Uri _api;
         private OnlineScoreRouteConfiguration _routes;
-        private readonly ScoreDownloadNodePolicy _apiNodePolicy = new(null);
-        private readonly SemaphoreSlim _apiProbeGate = new(1, 1);
+        private readonly ScoreDownloadNodePolicy _apiNodePolicy = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CanvasCast","OnlineScores","search-node-health.json"));
         private string _routeRevision;
         private readonly Uri _downloadHost;
         private readonly bool _allowSessionDownload;
@@ -183,6 +183,8 @@ namespace ImageColorChanger.Services.OnlineScores
         private readonly SemaphoreSlim _bookNamesGate = new(1, 1);
         private readonly CancellationTokenSource _capabilityLifetime = new();
         private readonly Dictionary<int, Task<Dictionary<int, ScoreCapabilities>>> _bookRequests = new();
+        private readonly Dictionary<int,DateTimeOffset> _bookRetryAfter = new();
+        private readonly OnlineScoreCapabilityCache _typeCache;
         private Dictionary<string, int> _bookIdsByName;
         private DateTimeOffset _bookIdsLoaded;
         private readonly Dictionary<int, (Dictionary<int, ScoreCapabilities> Items, DateTimeOffset Expires)> _bookCapabilities = new();
@@ -204,6 +206,8 @@ namespace ImageColorChanger.Services.OnlineScores
         {
             _http = http; _authorizer = authorizer; _api = api; _downloadHost = downloadHost;
             _allowSessionDownload = allowSessionDownload; _nodePolicy = nodePolicy ?? new ScoreDownloadNodePolicy(null); _hostCatalog = hostCatalog;
+            _typeCache = new OnlineScoreCapabilityCache(authorizer is PublicWebScoreAuthorizer || authorizer is BrokerScoreAuthorizer
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CanvasCast","OnlineScores","score-types.dpapi") : null);
         }
 
         public static ShigebenClient FromApprovedConfiguration()
@@ -281,6 +285,8 @@ namespace ImageColorChanger.Services.OnlineScores
             return CreatePreview(GetString(result, "text") ?? "", result.TryGetProperty("highlights", out var highlights) ? highlights : default);
         }
 
+        public bool TryGetCachedCapabilities(int id, out ScoreCapabilities value) => _typeCache.TryGet(id,out value);
+
         public async Task<ScoreCapabilities> GetCapabilitiesAsync(OnlineScoreResult score, CancellationToken ct)
         {
             var items = await GetBookCapabilitiesAsync(score, ct);
@@ -323,6 +329,8 @@ namespace ImageColorChanger.Services.OnlineScores
             {
                 if (_bookCapabilities.TryGetValue(bookId, out var cached) && cached.Expires > DateTimeOffset.UtcNow)
                     return cached.Items;
+                if (_bookRetryAfter.TryGetValue(bookId,out var retry) && retry>DateTimeOffset.UtcNow)
+                    throw new ScoreIntegrationException("歌本类型索引暂不可用，请稍后重试。");
                 if (!_bookRequests.TryGetValue(bookId, out pending))
                 {
                     pending = LoadBookAndCacheAsync(bookId);
@@ -346,11 +354,22 @@ namespace ImageColorChanger.Services.OnlineScores
                 var items = await LoadBookCapabilitiesAsync(bookId, _capabilityLifetime.Token).ConfigureAwait(false);
                 lock (_bookCapabilities)
                 {
-                    if (_bookCapabilities.Count >= 32) _bookCapabilities.Remove(_bookCapabilities.OrderBy(x => x.Value.Expires).First().Key);
-                    _bookCapabilities[bookId] = (items, DateTimeOffset.UtcNow.AddMinutes(10));
+                    if (_bookCapabilities.Count >= 128) _bookCapabilities.Remove(_bookCapabilities.OrderBy(x => x.Value.Expires).First().Key);
+                    _bookCapabilities[bookId] = (items, DateTimeOffset.UtcNow.AddHours(2));
+                    _bookRetryAfter.Remove(bookId);
                 }
+                _typeCache.Store(items);
                 LogPipeline($"stage=book-index book={bookId} ms={clock.ElapsedMilliseconds} items={items.Count}");
                 return items;
+            }
+            catch (Exception) when (!_capabilityLifetime.IsCancellationRequested)
+            {
+                lock(_bookCapabilities)
+                {
+                    if(_bookRetryAfter.Count>=128)_bookRetryAfter.Remove(_bookRetryAfter.OrderBy(x=>x.Value).First().Key);
+                    _bookRetryAfter[bookId]=DateTimeOffset.UtcNow.AddSeconds(30);
+                }
+                throw;
             }
             finally
             {
@@ -618,19 +637,16 @@ namespace ImageColorChanger.Services.OnlineScores
                 string network = GetDownloadNetworkSignature();
                 if (network != null && network != _downloadNetworkSignature)
                 {
+                    bool changed = _downloadNetworkSignature != null;
                     _downloadNetworkSignature = network;
-                    _nodePolicy.ResetNetworkMeasurements();
+                    if (changed) _nodePolicy.ResetNetworkMeasurements(); // 首次请求保留上次真实成功的优先地址。
                     _downloadHosts = null;
                 }
                 var hosts = await GetDownloadHostsAsync(ct);
                 var candidates = _nodePolicy.Rank(hosts);
                 if (candidates.Count == 0) throw new ScoreIntegrationException(_nodePolicy.Unavailable(hosts));
                 // 只有实际文件成功才保持线路；ping只测可达性/耗时，不假装下载已成功。
-                if (_nodePolicy.RequiresProbe(hosts))
-                {
-                    progress?.Report(new(ScoreDownloadStage.ProbingNodes, "正在选择可用下载线路…"));
-                    await ProbeDownloadNodesAsync(candidates, ct);
-                }
+                // 不用ping/HEAD淘汰候选，实际票据和完整图片请求才决定成功与失败。
                 bool previousFailed = false;
                 foreach (var host in _nodePolicy.Rank(hosts))
                 {
@@ -648,9 +664,9 @@ namespace ImageColorChanger.Services.OnlineScores
                         progress?.Report(new(ScoreDownloadStage.Completed, ""));
                         return path;
                     }
-                    catch (ScoreNodeImageException) { ct.ThrowIfCancellationRequested(); _nodePolicy.Failure(host, "图片内容无效或不完整"); if (_routes?.Current?.AddressPool != null) _routes.PoolDetector.ReportFailure(host); }
-                    catch (HttpRequestException ex) { ct.ThrowIfCancellationRequested(); LogPipeline($"stage=image-node-failed host={host.Host} type={ex.GetType().Name} http={(int?)ex.StatusCode} kind={ConnectionFailureKind(ex)}"); _nodePolicy.Failure(host, ConnectionFailureKind(ex)); if (_routes?.Current?.AddressPool != null) _routes.PoolDetector.ReportFailure(host); }
-                    catch (OperationCanceledException) when (!ct.IsCancellationRequested) { _nodePolicy.Failure(host, "请求超时"); if (_routes?.Current?.AddressPool != null) _routes.PoolDetector.ReportFailure(host); }
+                    catch (ScoreNodeImageException) { ct.ThrowIfCancellationRequested(); _nodePolicy.Failure(host, "图片内容无效或不完整"); }
+                    catch (HttpRequestException ex) { ct.ThrowIfCancellationRequested(); LogPipeline($"stage=image-node-failed host={host.Host} type={ex.GetType().Name} http={(int?)ex.StatusCode} kind={ConnectionFailureKind(ex)}"); _nodePolicy.Failure(host, ConnectionFailureKind(ex)); }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested) { _nodePolicy.Failure(host, "请求超时"); }
                     previousFailed = true;
                 }
                 if (_routes != null)
@@ -662,48 +678,6 @@ namespace ImageColorChanger.Services.OnlineScores
                 throw new ScoreIntegrationException(_nodePolicy.Unavailable(hosts));
             }
             finally { _downloadGate.Release(); }
-        }
-
-        private async Task ProbeDownloadNodesAsync(IReadOnlyList<Uri> hosts, CancellationToken ct)
-        {
-            // 一轮最多等待 5 秒，避免大量失效节点串行拖住下载。
-            using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            budget.CancelAfter(TimeSpan.FromSeconds(5));
-            using var parallel = new SemaphoreSlim(6, 6);
-            await Task.WhenAll(hosts.Select(async host =>
-            {
-                bool entered = false;
-                try
-                {
-                    await parallel.WaitAsync(budget.Token);
-                    entered = true;
-                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(budget.Token);
-                    timeout.CancelAfter(TimeSpan.FromSeconds(4));
-                    using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(host, "ping"));
-                    var watch = Stopwatch.StartNew();
-                    // 不发设备认证，不申请票据；仅探测当前官方列表里的 HTTPS 地址。
-                    using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-                    // 不支持 ping 不能证明票据/图片接口不可用；保留候选交给实际下载验证。
-                    if (response.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed) return;
-                    if (!response.IsSuccessStatusCode)
-                        _nodePolicy.Failure(host, "HTTP " + (int)response.StatusCode);
-                    else
-                    {
-                        // 完整读取并验证官方 ping 响应，不能把重定向/错误页当成快线路。
-                        byte[] bytes = await ReadBoundedAsync(response.Content, 64 * 1024, timeout.Token);
-                        using var json = JsonDocument.Parse(bytes);
-                        if (!TryRequireResult(json.RootElement, JsonValueKind.Number, out _)) return;
-                        _nodePolicy.Reachable(host, watch.Elapsed.TotalMilliseconds);
-                    }
-                }
-                catch (HttpRequestException ex) { ct.ThrowIfCancellationRequested(); LogPipeline($"stage=image-node-failed host={host.Host} type={ex.GetType().Name} http={(int?)ex.StatusCode} kind={ConnectionFailureKind(ex)}"); _nodePolicy.Failure(host, ConnectionFailureKind(ex)); }
-                catch (JsonException) { _nodePolicy.Failure(host, "探测响应无效"); }
-                catch (ScoreIntegrationException) { _nodePolicy.Failure(host, "探测响应无效"); }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                { if (entered) _nodePolicy.Failure(host, "探测超时"); }
-                finally { if (entered) parallel.Release(); }
-            }));
-            ct.ThrowIfCancellationRequested();
         }
 
         private static string GetDownloadNetworkSignature()
@@ -745,6 +719,11 @@ namespace ImageColorChanger.Services.OnlineScores
             {
                 await _routes.RefreshAsync(false, ct).ConfigureAwait(false);
                 var snapshot = _routes.Current;
+                if (snapshot?.ProtocolVersion==3 && snapshot.DownloadRoutes.Count>0)
+                {
+                    foreach(var route in snapshot.DownloadRoutes) (_authorizer as PublicWebScoreAuthorizer)?.AllowAdvertisedDownloadHost(route.BaseUri);
+                    return snapshot.DownloadRoutes.Select(route=>route.BaseUri).Distinct().ToArray();
+                }
                 string revision = snapshot == null ? null : snapshot.Revision + ":" + snapshot.IssuedAt.ToUnixTimeSeconds();
                 if (_routeRevision != revision) { _downloadHosts = null; _routeRevision = revision; }
             }
@@ -785,8 +764,8 @@ namespace ImageColorChanger.Services.OnlineScores
             catch (OperationCanceledException) when (_hostCatalog != null && !ct.IsCancellationRequested) { }
             if (_hostCatalog != null) foreach (var host in _hostCatalog.GetHosts()) Add(host);
             // 下发池只补充备用，不能屏蔽官方 /hosts 的当前下载地址。
-            if (_routes?.Current?.AddressPool is { } pool)
-                foreach (var host in pool) Add(host);
+            if (_routes?.Current?.ProtocolVersion==2 && _routes.Current.AddressPool is { } pool)
+                foreach (var host in pool.Where(host=>host!=OnlineScoreRouteConfiguration.DefaultApi)) Add(host);
             ct.ThrowIfCancellationRequested();
             if (hosts.Count == 0) throw new ScoreIntegrationException("站点当前没有可用的 HTTPS 图片下载节点。");
             _downloadHosts = hosts;
@@ -804,7 +783,7 @@ namespace ImageColorChanger.Services.OnlineScores
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(18)); ct = timeout.Token;
             using var ticketRequest = new HttpRequestMessage(HttpMethod.Get, new Uri(host, "download/ticket?id=" + id + "&type=image"));
             // 票据与图片必须来自同一下载节点，不能被搜索线路改写。
-            using var ticketJson = await SendJsonDirectAsync(ticketRequest, ct);
+            using var ticketJson = await SendJsonDirectAsync(ticketRequest, ct, nodeEndpoint: true);
             long ticketMs = imageClock.ElapsedMilliseconds;
             var ticket = RequireResult(ticketJson.RootElement, JsonValueKind.Object);
             string value = GetString(ticket, "ticket");
@@ -869,12 +848,6 @@ namespace ImageColorChanger.Services.OnlineScores
             await _routes.DetectPoolAsync(ct).ConfigureAwait(false);
             LogPipeline($"stage=search-routes ms={setup.ElapsedMilliseconds}");
             var hosts = _routes.ApiRoutes.Select(route => route.BaseUri).ToArray();
-            if (_routes.Current?.AddressPool == null && hosts.Length > 1 && _apiNodePolicy.RequiresProbe(hosts))
-            {
-                await _apiProbeGate.WaitAsync(ct).ConfigureAwait(false);
-                try { if (_apiNodePolicy.RequiresProbe(hosts)) await ProbeApiRoutesAsync(hosts, ct).ConfigureAwait(false); }
-                finally { _apiProbeGate.Release(); }
-            }
             Exception failure = null;
             var attempted = new HashSet<Uri>();
             byte[] body = original.Content == null ? null : await original.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
@@ -882,7 +855,7 @@ namespace ImageColorChanger.Services.OnlineScores
             {
                 hosts = _routes.ApiRoutes.Select(route => route.BaseUri).ToArray();
                 var ranked = _apiNodePolicy.Rank(hosts);
-                foreach (var host in (_routes.Current?.AddressPool != null ? hosts.Where(ranked.Contains) : ranked).Where(host => !attempted.Contains(host)))
+                foreach (var host in ranked.Where(host => !attempted.Contains(host)))
                 {
                     attempted.Add(host);
                     using var request = new HttpRequestMessage(original.Method, new Uri(host, path));
@@ -895,51 +868,25 @@ namespace ImageColorChanger.Services.OnlineScores
                     var watch = Stopwatch.StartNew();
                     try
                     {
-                        var json = await SendJsonDirectAsync(request, ct).ConfigureAwait(false);
+                        var json = await SendJsonDirectAsync(request, ct, nodeEndpoint: true).ConfigureAwait(false);
                         // 这里只确认传输/JSON；无谱、权限及 result 类型由具体接口解释。
                         // /download/pu 的合法“歌谱不存在”没有 result，不能在此拦截图片回退。
-                        _apiNodePolicy.Success(host, watch.Elapsed.TotalMilliseconds);
+                        var root=json.RootElement;
+                        if(GetInt(root,"code")==200 && GetString(root,"msg")=="" ||
+                            GetInt(root,"code")==0 && GetString(root,"msg")=="歌谱不存在")
+                            _apiNodePolicy.Success(host, watch.Elapsed.TotalMilliseconds);
                         return json;
                     }
-                    catch (HttpRequestException ex) { ct.ThrowIfCancellationRequested(); _apiNodePolicy.Failure(host, ConnectionFailureKind(ex)); if (_routes.Current?.AddressPool != null) _routes.PoolDetector.ReportFailure(host); failure = ex; }
+                    catch (HttpRequestException ex) { ct.ThrowIfCancellationRequested(); _apiNodePolicy.Failure(host, ConnectionFailureKind(ex)); failure = ex; }
                     catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
-                    { _apiNodePolicy.Failure(host, "请求超时"); if (_routes.Current?.AddressPool != null) _routes.PoolDetector.ReportFailure(host); failure = ex; }
+                    { _apiNodePolicy.Failure(host, "请求超时"); failure = ex; }
                 }
                 if (round == 0) { await _routes.RefreshAsync(true, ct).ConfigureAwait(false); await _routes.DetectPoolAsync(ct, true).ConfigureAwait(false); }
             }
             throw new HttpRequestException("歌谱搜索线路暂不可用，请检查网络后重试。", failure);
         }
 
-        private async Task ProbeApiRoutesAsync(IReadOnlyList<Uri> hosts, CancellationToken ct)
-        {
-            using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            budget.CancelAfter(TimeSpan.FromSeconds(4));
-            using var parallel = new SemaphoreSlim(6, 6);
-            await Task.WhenAll(hosts.Select(async host =>
-            {
-                bool entered = false;
-                try
-                {
-                    await parallel.WaitAsync(budget.Token).ConfigureAwait(false); entered = true;
-                    using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(host, "ping"));
-                    var watch = Stopwatch.StartNew();
-                    using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token).ConfigureAwait(false);
-                    if (!response.IsSuccessStatusCode) return; // ping 不支持不代表搜索不可用。
-                    byte[] bytes = await ReadBoundedAsync(response.Content, 64 * 1024, budget.Token).ConfigureAwait(false);
-                    using var json = JsonDocument.Parse(bytes);
-                    if (!TryRequireResult(json.RootElement, JsonValueKind.Number, out _)) return;
-                    _apiNodePolicy.Reachable(host, watch.Elapsed.TotalMilliseconds);
-                }
-                catch (HttpRequestException) { ct.ThrowIfCancellationRequested(); }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
-                catch (JsonException) { }
-                catch (ScoreIntegrationException) { }
-                finally { if (entered) parallel.Release(); }
-            })).ConfigureAwait(false);
-            ct.ThrowIfCancellationRequested();
-        }
-
-        private async Task<JsonDocument> SendJsonDirectAsync(HttpRequestMessage request, CancellationToken ct)
+        private async Task<JsonDocument> SendJsonDirectAsync(HttpRequestMessage request, CancellationToken ct, bool nodeEndpoint = false)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(_routes?.Current?.AddressPool != null ? 8 : 20)); ct = timeout.Token;
@@ -949,6 +896,7 @@ namespace ImageColorChanger.Services.OnlineScores
             using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             long headersMs = clock.ElapsedMilliseconds;
             LogPipeline($"stage=api-headers host={request.RequestUri.Host} path={request.RequestUri.AbsolutePath} auth_ms={authMs} headers_ms={headersMs - authMs} http={(int)response.StatusCode}");
+            if (nodeEndpoint && response.StatusCode == System.Net.HttpStatusCode.NotFound) throw new ScoreNodeTransportException(404);
             CheckHttp(response);
             byte[] bytes = await ReadBoundedAsync(response.Content, 2 * 1024 * 1024, ct).ConfigureAwait(false);
             try
