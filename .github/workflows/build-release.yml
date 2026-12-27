@@ -1,4 +1,5 @@
-name: C#/WPF构建和发布
+name: Build
+run-name: Build ${{ github.run_number }} / ${{ github.ref_name }}
 
 on:
   push:
@@ -132,6 +133,8 @@ jobs:
         echo "tag=$tag" >> $env:GITHUB_OUTPUT
         echo "full_version=$fullVersion" >> $env:GITHUB_OUTPUT
         echo "display_tag=$displayTag" >> $env:GITHUB_OUTPUT
+        $buildName = "Build $env:GITHUB_RUN_NUMBER - $((git rev-parse --short=7 HEAD).Trim())"
+        echo "build_name=$buildName" >> $env:GITHUB_OUTPUT
         echo "built_at_utc=$builtAtUtc" >> $env:GITHUB_OUTPUT
         echo ""
         echo "=== 版本信息 ==="
@@ -533,14 +536,14 @@ jobs:
     - name: 上传完整包
       uses: actions/upload-artifact@v4
       with:
-        name: Canvas-Cast-Full-${{ steps.get_version.outputs.full_version }}
+        name: Build-Full-${{ github.run_number }}
         path: ${{ steps.create_package.outputs.full_zip_name }}
         retention-days: 60
 
     - name: 上传更新包
       uses: actions/upload-artifact@v4
       with:
-        name: Canvas-Cast-Update-${{ steps.get_version.outputs.full_version }}
+        name: Build-Update-${{ github.run_number }}
         path: ${{ steps.create_package.outputs.update_zip_name }}
         retention-days: 60
     
@@ -548,14 +551,14 @@ jobs:
       if: ${{ steps.create_package.outputs.resources_zip_name != '' }}
       uses: actions/upload-artifact@v4
       with:
-        name: Canvas-Cast-Resources-${{ steps.get_version.outputs.full_version }}
+        name: Build-Resources-${{ github.run_number }}
         path: ${{ steps.create_package.outputs.resources_zip_name }}
         retention-days: 60
 
     - name: 上传新增文件包
       uses: actions/upload-artifact@v4
       with:
-        name: Canvas-Cast-Added-${{ steps.get_version.outputs.full_version }}
+        name: Build-Added-${{ github.run_number }}
         path: ${{ steps.create_package.outputs.added_zip_name }}
         retention-days: 60
 
@@ -624,7 +627,7 @@ jobs:
           ${{ steps.create_package.outputs.resources_zip_name }}
           ${{ steps.create_package.outputs.added_zip_name }}
         tag_name: ${{ steps.get_version.outputs.tag }}
-        name: 咏慕投影 ${{ steps.get_version.outputs.full_version }}
+        name: ${{ steps.get_version.outputs.build_name }}
         draft: false
         prerelease: false
         generate_release_notes: false
@@ -635,38 +638,9 @@ jobs:
     - name: 构建摘要
       shell: pwsh
       run: |
-        echo "### ✅ 构建成功" >> $env:GITHUB_STEP_SUMMARY
-        echo "" >> $env:GITHUB_STEP_SUMMARY
-        echo "- **完整版本**: ${{ steps.get_version.outputs.full_version }}" >> $env:GITHUB_STEP_SUMMARY
-        echo "- **应用版本**: ${{ steps.get_version.outputs.app_version }}" >> $env:GITHUB_STEP_SUMMARY
-        echo "- **构建标签**: ${{ steps.get_version.outputs.tag }}" >> $env:GITHUB_STEP_SUMMARY
-        echo "- **平台**: Windows x64" >> $env:GITHUB_STEP_SUMMARY
-        echo "- **.NET**: ${{ env.DOTNET_VERSION }}" >> $env:GITHUB_STEP_SUMMARY
-        echo "" >> $env:GITHUB_STEP_SUMMARY
-        echo "### Build Information" >> $env:GITHUB_STEP_SUMMARY
-        echo "" >> $env:GITHUB_STEP_SUMMARY
-        echo "- **Version**: ${{ steps.get_version.outputs.app_version }}" >> $env:GITHUB_STEP_SUMMARY
-        echo "- **Commit**: $(git rev-parse HEAD)" >> $env:GITHUB_STEP_SUMMARY
-        echo "- **Branch**: ${{ github.ref_name }}" >> $env:GITHUB_STEP_SUMMARY
-        echo "- **Workflow Run**: ${{ github.run_number }}" >> $env:GITHUB_STEP_SUMMARY
-        echo "- **Built At (UTC)**: $(Get-Date -AsUTC -Format 'yyyy-MM-ddTHH:mm:ssZ')" >> $env:GITHUB_STEP_SUMMARY
-        echo "" >> $env:GITHUB_STEP_SUMMARY
-        echo "### 📦 发布包" >> $env:GITHUB_STEP_SUMMARY
-        echo "" >> $env:GITHUB_STEP_SUMMARY
-
-        $fullSize = [math]::Round((Get-Item "${{ steps.create_package.outputs.full_zip_name }}").Length / 1MB, 2)
-        $updateSize = [math]::Round((Get-Item "${{ steps.create_package.outputs.update_zip_name }}").Length / 1MB, 2)
-        $updateRatio = [math]::Round(($updateSize / $fullSize) * 100, 1)
-
-        echo "- **完整包**: ``${{ steps.create_package.outputs.full_zip_name }}`` - $fullSize MB" >> $env:GITHUB_STEP_SUMMARY
-        echo "- **更新包**: ``${{ steps.create_package.outputs.update_zip_name }}`` - $updateSize MB (完整包的 $updateRatio%)" >> $env:GITHUB_STEP_SUMMARY
-        if (Test-Path "${{ steps.create_package.outputs.resources_zip_name }}") {
-          $resourcesSize = [math]::Round((Get-Item "${{ steps.create_package.outputs.resources_zip_name }}").Length / 1MB, 2)
-          echo "- **资源包**: ``${{ steps.create_package.outputs.resources_zip_name }}`` - $resourcesSize MB" >> $env:GITHUB_STEP_SUMMARY
-        }
-        if (Test-Path "${{ steps.create_package.outputs.added_zip_name }}") {
-          $addedSize = [math]::Round((Get-Item "${{ steps.create_package.outputs.added_zip_name }}").Length / 1MB, 2)
-          echo "- **新增文件包**: ``${{ steps.create_package.outputs.added_zip_name }}`` - $addedSize MB" >> $env:GITHUB_STEP_SUMMARY
-        }
-
-
+        echo "### Build ${{ github.run_number }}" >> $env:GITHUB_STEP_SUMMARY
+        echo "- **Commit**: ${{ github.sha }}" >> $env:GITHUB_STEP_SUMMARY
+        echo "- **Ref**: ${{ github.ref_name }}" >> $env:GITHUB_STEP_SUMMARY
+        echo "- **Tag**: ${{ steps.get_version.outputs.tag }}" >> $env:GITHUB_STEP_SUMMARY
+        echo "- **Runner**: Windows x64" >> $env:GITHUB_STEP_SUMMARY
+        echo "- **Built At (UTC)**: $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))" >> $env:GITHUB_STEP_SUMMARY

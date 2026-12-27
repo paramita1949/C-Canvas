@@ -22,6 +22,8 @@ namespace ImageColorChanger.Services.OnlineScores
         private const string ArcGeometryRevision = "native-score-v2.52-compact-slur-clearance";
         private const string MeasureGeometryRevision = "native-score-v2.53-corresponding-measure-alignment";
         private const string CompactGridGeometryRevision = "native-score-v2.55-medium-measure-grid";
+        internal const string LongPageGeometryRevision = "native-score-longpage-v2-forward-performance";
+        internal const string SharedLongPageGeometryRevision = "native-score-longpage-v1-shared-source";
         public int SchemaVersion { get; set; } = 1;
         public Dictionary<string, Dictionary<string, StructuredScoreCanvasEdit>> Profiles { get; set; } = new(StringComparer.Ordinal);
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -83,6 +85,12 @@ namespace ImageColorChanger.Services.OnlineScores
             if (document.CanvasEdits?.HasEdits(measures) == true) return measures;
             if (style?.BasePresetId == "medium-print-4x3-v1" && style.Snapshot.MaximumBandsPerPage > 5 && style.Snapshot.MaximumHorizontalExpansion > 0)
                 return GeometryKey(CompactGridGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, plan);
+            if (document.Layout == StructuredScoreLayout.LongPage)
+            {
+                string shared = GeometryKey(SharedLongPageGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, null);
+                if (document.CanvasEdits?.HasEdits(shared) == true) return shared;
+                return GeometryKey(LongPageGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, null);
+            }
             return style?.Snapshot.CompactNoteLayout == true && style.Snapshot.UniformNoteSpacing
                 ? measures : arcs;
         }
@@ -116,6 +124,10 @@ namespace ImageColorChanger.Services.OnlineScores
             => key != null && HasEdits(key) && style?.BasePresetId == "medium-print-4x3-v1" &&
                 style.Snapshot.MaximumBandsPerPage > 5 && style.Snapshot.MaximumHorizontalExpansion > 0 &&
                 key == GeometryKey(MeasureGeometryRevision, source, style, chords, layout, manualPlan);
+        internal bool UsesLegacyLongPageGeometry(string source, StructuredScoreRenderStyle style, bool chords, string key)
+            => key != null && HasEdits(key) && key != GeometryKey(LongPageGeometryRevision, source, style, chords, StructuredScoreLayout.LongPage, null);
+        internal bool UsesSharedLongPageGeometry(string source, StructuredScoreRenderStyle style, bool chords, string key)
+            => key != null && HasEdits(key) && key == GeometryKey(SharedLongPageGeometryRevision, source, style, chords, StructuredScoreLayout.LongPage, null);
         public void CapturePortable(StructuredScoreDocument document, IReadOnlyList<StructuredScoreCanvasPage> pages, SKColor background, CancellationToken ct)
         {
             var profileKey = document.CanvasProfileKey();

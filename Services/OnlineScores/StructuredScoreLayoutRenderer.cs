@@ -316,7 +316,14 @@ namespace ImageColorChanger.Services.OnlineScores
             }
             if (!Enum.IsDefined(layout)) throw new ScoreIntegrationException("未知歌谱版式。");
             ct.ThrowIfCancellationRequested(); if (sceneReady == null) Directory.CreateDirectory(outputDirectory);
-            int count = layout == StructuredScoreLayout.Combined ? 1 : ExtendedScoreNotationRenderer.VerseCount(source, ct);
+            bool legacyLongPage = layout == StructuredScoreLayout.LongPage &&
+                canvasEdits?.UsesLegacyLongPageGeometry(source, renderStyle, renderChords, canvasProfile) == true;
+            bool sharedLongPage = layout == StructuredScoreLayout.LongPage &&
+                canvasEdits?.UsesSharedLongPageGeometry(source, renderStyle, renderChords, canvasProfile) == true;
+            bool longPageFlow = layout == StructuredScoreLayout.LongPage && !legacyLongPage;
+            // New long pages follow performance order; old nonempty profiles keep exact ownership.
+            bool sharedSource = layout == StructuredScoreLayout.Combined || layout == StructuredScoreLayout.LongPage && (!legacyLongPage || sharedLongPage);
+            int count = sharedSource ? 1 : ExtendedScoreNotationRenderer.VerseCount(source, ct);
             // 普通逐节分页只先量全部节的边界；后续节到实际输出时才绘制，不阻塞首页。
             // 跨节手动分页和长页需要联合绘制，仍保留完整记录路径。
             bool lazyVerses = !capture && pageReady != null && layout == StructuredScoreLayout.Paginated && count > 1 && (pageLines == null || pageLines.Length == count);
@@ -340,7 +347,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 for (int verse = 0; verse < count; verse++)
                 {
                     if (StopRequested()) return CanceledOutput();
-                    recordings.Add(ExtendedScoreNotationRenderer.RecordCore(source, layout == StructuredScoreLayout.Combined ? null : verse, ct, textColor: textColor, measureOnly: lazyVerses, renderChords: renderChords, renderStyle: renderStyle, captureElements:capture, legacyEndingLayout:legacyEndingLayout, legacyLowDotLayout:legacyLowDotLayout, legacyLyricPunctuation:legacyLyricPunctuation, legacyArcLayout:legacyArcLayout, legacyMeasureAlignment:legacyMeasureAlignment, legacyCompactGrid:legacyCompactGrid, lyricColor:lyricColor));
+                    recordings.Add(ExtendedScoreNotationRenderer.RecordCore(source, sharedSource ? null : verse, ct, textColor: textColor, measureOnly: lazyVerses, renderChords: renderChords, renderStyle: renderStyle, captureElements:capture, legacyEndingLayout:legacyEndingLayout, legacyLowDotLayout:legacyLowDotLayout, legacyLyricPunctuation:legacyLyricPunctuation, legacyArcLayout:legacyArcLayout, legacyMeasureAlignment:legacyMeasureAlignment, legacyCompactGrid:legacyCompactGrid, lyricColor:lyricColor, longPageFlow:longPageFlow));
                 }
                 if (layout != StructuredScoreLayout.LongPage && !ignoreSourcePageBreaks)
                 {

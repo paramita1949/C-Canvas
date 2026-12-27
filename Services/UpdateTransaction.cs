@@ -10,7 +10,9 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+#if !CANVAS_STANDALONE_UPDATER
 using ImageColorChanger.Utils;
+#endif
 
 namespace ImageColorChanger.Services
 {
@@ -189,7 +191,9 @@ namespace ImageColorChanger.Services
                 else plan.OwnedFiles.Add(file); // Keep user-modified and unknown files, not a mirror-directory delete.
             }
             plan.OwnedFiles.AddRange(plan.Files);
+#if !CANVAS_STANDALONE_UPDATER
             StartupPerfLogger.Mark("Updater.Plan.Ready", $"Version={version}; Type={packageType}; Replace={plan.Files.Count}; Delete={plan.Delete.Count}; Legacy={!modern}");
+#endif
             return plan;
         }
 
@@ -219,7 +223,9 @@ namespace ImageColorChanger.Services
                 start.ArgumentList.Add(argument);
             using var updater = Process.Start(start);
             if (updater == null) return false;
+#if !CANVAS_STANDALONE_UPDATER
             StartupPerfLogger.Mark("Updater.Launched", $"Transaction={transaction}; Pid={updater.Id}");
+#endif
             var deadline = DateTime.UtcNow.AddSeconds(20);
             while (DateTime.UtcNow < deadline)
             {

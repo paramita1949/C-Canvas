@@ -36,7 +36,7 @@ namespace ImageColorChanger.Services.OnlineScores
         public int NotationType { get; set; }
         // 旧PNG中没有此字段，导入时必须刷新像素，不能沿用旧解析器生成的预览。
         public string RenderRevision { get; set; }
-        internal const string CurrentRenderRevision = "native-score-v2.68-adaptive-annotation-ink-space";
+        internal const string CurrentRenderRevision = "native-score-v2.69-adaptive-leading-compact-marks";
         /// <summary>按原谱与实际版式严格匹配的人工画布编辑；旧谱缺省保持自动排版。</summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public StructuredScoreCanvasEdits CanvasEdits { get; set; }
@@ -264,7 +264,8 @@ namespace ImageColorChanger.Services.OnlineScores
             if(renderStyle!=null||transparentSurface)background=SKColors.Transparent;
             var plan = Layout == StructuredScoreLayout.Paginated ? PageLines : Layout == StructuredScoreLayout.Combined && CombinedPageLines != null ? new[] { CombinedPageLines } : null;
             bool manual = Layout == StructuredScoreLayout.Paginated ? PageLinesManual == true : Layout == StructuredScoreLayout.Combined && CombinedPageLinesManual == true;
-            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CurrentRenderRevision + "|" + geometry + "|" + (renderStyle==null&&!transparentSurface?"opaque":"premul-transparent") + "|" + text + "|lyrics=" + (lyricColor ?? ResolveLyricColor(text)) + "|" + background + "|" + (chords ?? EffectiveRenderChords) + "|" + Layout + "|" + manual + "|" + JsonSerializer.Serialize(plan) + "|" + Notation + "|canvas=" + JsonSerializer.Serialize(CanvasEdits))));
+            string revision = CurrentRenderRevision + (Layout == StructuredScoreLayout.LongPage ? "|" + StructuredScoreCanvasEdits.LongPageGeometryRevision : "");
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(revision + "|" + geometry + "|" + (renderStyle==null&&!transparentSurface?"opaque":"premul-transparent") + "|" + text + "|lyrics=" + (lyricColor ?? ResolveLyricColor(text)) + "|" + background + "|" + (chords ?? EffectiveRenderChords) + "|" + Layout + "|" + manual + "|" + JsonSerializer.Serialize(plan) + "|" + Notation + "|canvas=" + JsonSerializer.Serialize(CanvasEdits))));
         }
 
         /// <summary>未单独设置歌词颜色时，跟随本次渲染的音符颜色。</summary>
@@ -422,7 +423,7 @@ namespace ImageColorChanger.Services.OnlineScores
             // Keep the provenance of valid legacy manual geometry. Advancing this marker
             // would select the new automatic annotation placement on the next reopen.
             if (!manual || renderStyle?.AdaptiveLegacyRepeatLabels != true && renderStyle?.AdaptiveLegacyAnnotationLayout != true &&
-                renderStyle?.AdaptiveLegacyAnnotationSpace != true)
+                renderStyle?.AdaptiveLegacyAnnotationSpace != true && renderStyle?.AdaptiveLegacyLeadingLayout != true)
                 RenderRevision = CurrentRenderRevision;
         }
 

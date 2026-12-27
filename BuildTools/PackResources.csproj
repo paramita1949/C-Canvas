@@ -7,5 +7,10 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- 独立更新器是正式工具，但不属于资源打包器的源码。 -->
+    <Compile Remove="UpdateLauncher\**" />
+  </ItemGroup>
+
 </Project>
 

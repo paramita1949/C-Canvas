@@ -54,11 +54,39 @@
 
 保护后 runtime smoke：真实入口 `ImageColorChanger.App.Main` 能加载资源/UpdateWindow。仅复用本次能定位且已核验的验证入口，不再引用已不存在的主目录release-txn模板，也不默认新建测试工程。若使用受控WPF入口验证，仅拦截首个Priority.Send业务启动回调；不得构造 App 后无限制 pump 触发 DB/主窗口；外部 library-host 不足以证明真实入口资源失效。明确这不证明安装客户端完整启动/升级。
 
+## 绿色版、安装版与桌面更新 EXE（按需）
+
+**当前执行策略：先迭代几个版本，继续上传绿色 ZIP、Canvas-Update.zip 和安装 EXE。更新 EXE 的构建及上传暂缓，以下自助更新 EXE 说明保留为未来入口，不作为当前发布门禁；何时切换由用户明确决定。**
+
+本次云端 `build-release.yml` 的正式包身份：`YongMu.zip` 是完整程序包，作为绿色版基础包；`Canvas-Update.zip` 是增量更新包。workflow 上传 artifacts 名为 `Build-Full-{run_number}` 与 `Build-Update-{run_number}`，同时会发布在该源码仓 Release。两者必须来自同一个成功 run 和同一个 `headSha`。先下载两种原始包，再读取其目录清单与 DLL 版本/SHA，不按文件名猜测 DLL 的 ZIP entry 路径。
+
+以同一 CI DLL 和原 `123.nrproj` 产生一次受保护 DLL，核对其文件版本、产品版本、提交 SHA、非空和哈希变化。将该 DLL 替换绿色版 ZIP 中实际核实的 `CanvasCast.dll` entry；保留其他 entry 原始字节、顺序和名称，并核 CRC。更新 ZIP 在替换 DLL 后必须重生成 `canvas-update.json` 文件摘要，再作为桌面自助更新器内嵌载荷；当前直接作为程序内更新包上传；未来启用更新 EXE 后的附件兼容策略另按过渡版本覆盖情况决定。原始 CI 包不覆盖。
+
+安装版从受保护完整程序目录生成，不对已编译的安装器 EXE 再运行 Reactor。先取得旧版与本版的程序文件清单，使用 `BuildTools/Installer/WriteCleanup.ps1` 生成本版 `CleanupFile`，再以 `BuildTools/Installer/CanvasSetup.iss` 编译安装器；传入本次工程版本、受保护 `SourceDir`、本轮仓库外 `OutputDir` 和生成的 `CleanupFile`。解析本机 Inno Setup 编译器实际路径后调用 `ISCC.exe`，不猜测安装位置。检查安装器存在、非空、版本身份匹配和 SHA-256；这不等于完成真实安装/升级验收。旧程序清单必须来自用户批准的基准包或成品仓库中身份匹配的上一版；无法取得时停止安装版制作，不用源码仓已清理的旧 Release 猜测。
+
+### 双击运行的桌面更新 EXE（保留实现，暂不生成）
+
+客户手动下载的更新成品应是独立 `Canvas-Update.exe`。它把受保护的 `Canvas-Update.zip` 作为内嵌载荷，双击后显示版本与目标安装位置，先核内嵌 ZIP 的 SHA-256 和更新清单，再定位现有安装目录、请求关闭正在运行的软件、解压到本地暂存目录，调用仓库已有的事务更新执行器完成文件清单校验、用户数据排除、备份和失败回滚，成功后启动新版本。不得用批处理直接覆盖安装目录，也不得跳过已有 updater 的路径、hash、锁和回滚约束。
+
+独立更新工具已实现于 BuildTools/UpdateLauncher（正式发布工具，不是测试工程），使用 .NET 8/WPF、自包含 win-x64 单文件发布；客户无需另装 .NET。项目编译链接 Services/UpdateTransaction.cs、嵌入现有 UpdateTransactionRunner.ps1 与更新 ZIP/身份清单。Build.ps1 校验传入 ZIP 摘要、清单版本和包类型，构建后实际运行 EXE 的 --verify-payload 复核内嵌载荷。输出必须位于仓库外，已有同名 EXE 时拒绝覆盖；FrameworkDependent 仅供开发验证，不作为客户包。
+
+实际调用链：Program.Main → UpdateWindow / 命令行 → UpdateEngine.ValidateAsync/ApplyAsync → PreparePayload → 共享 UpdateTransaction.CreatePlan → 现有事务 runner → 主程序 UpdateRecovery 的健康握手。默认 Restart=true、ParentPid=0（独立窗口等待而不是等待自身退出）、授权110秒；文件日志避免新进程继承 stdout 管道导致收尾卡住。更新前校验主 DLL 元数据中的 CanvasCast 标识与版本，拒绝降级、假目录、联接、路径越界、重复/未声明/受保护文件和损坏包；自动发现运行中/注册表/默认安装目录，多目录由用户选择，绿色目录可手动选择。只请求正常关闭，不强杀、不丢未保存内容；未退出则不改文件。中断或失败保留事务和 recover.cmd，成功清理临时载荷但保留备份。无现有安装时要求下载安装版，不把增量包当全新安装。
+
+构建命令（受保护 ZIP 的清单必须先重生成）：
+
+~~~powershell
+& D:/img/Canvas/BuildTools/UpdateLauncher/Build.ps1 -PackagePath $protectedZip -PackageSha256 $protectedZipSha256 -OutputDirectory $updateExeOutput
+~~~
+
+同一受保护 ZIP 的 SHA 与内嵌版本是唯一包身份；内嵌 SHA 能拒绝损坏，不替代发布者 Authenticode 签名。真实客户旧版、DPI、多实例、权限提升、安装升级的设备验收不能由受控替身测试推定。程序内原 ZIP 更新协议不变，无需旧客户端先升级才能使用这个独立 EXE。
+
+当前正式三种成品为受保护绿色版 `YongMu.zip`、`Canvas-Update.zip`、安装器 EXE。分别记录身份和摘要，并用多附件上传工具在同一草稿 Release 上传、核验，最后发布。仅用户明确启用更新 EXE 后，才执行上述自助更新器构建；需先证明主程序下载与启动 EXE 的对接、过渡旧版本升级及失败恢复已完成。
+
 ## GitHub 成品仓库与上传（按需）
 
 - 公开成品仓库：`https://github.com/Booyong/yongmu`；源码仍由实际 Git remote 确认，不切换源码 remote 或 `gh auth switch`。
 - 本机凭据：`C:/Users/Administrator/.config/CanvasRelease/github-yongmu.token.dpapi`。只记录这个引用，不记录 Token。工具使用 Windows DPAPI 当前用户解密，并仅给 `gh` 子进程设置 `GH_TOKEN`；读取 `/user` 确认身份，读取公开仓库本身不能证明写权限或完整授权范围。
-- 发布附件是既有保护后的 `Canvas-Update.zip` 和 `SHA256SUMS.txt`。每个附件须小于 2 GiB；不把 ZIP 提交进 Git，不重建、不重做 DLL 保护。先复用当前事务的版本、CI SHA、保护包 SHA-256；上传工具的 ZIP/哈希校验不替代 DLL 保护证明。
+- 当前发布附件是受保护绿色版 ZIP、`Canvas-Update.zip`、安装版 EXE 和自动生成的 `SHA256SUMS.txt`。每个附件须小于 2 GiB；不把成品提交进 Git。先复用当前事务的版本、CI SHA、各成品 SHA-256；上传工具的哈希/ZIP CRC 校验不替代 DLL 保护证明或更新 EXE 的真实升级验收。
 - 工具先创建草稿，上传后核对远端附件 size/digest；远端没有 digest 时才下载比对。相同 tag/附件已有匹配证据时复用，附件不符则停止，禁止 `--clobber` 覆盖。只有显式 `--publish` 才转正式 Release；此时才更新 latest，测试始终保持草稿。
 
 单独测试上传（`$run` 为当前仓库外事务目录，首次省略 tag 会生成唯一 tag，失败续行使用报告中的同一 tag）：
@@ -72,7 +100,8 @@ python -X utf8 'D:/img/Canvas/skills/canvas-release/scripts/github_release.py' t
 
 ```powershell
 python -X utf8 'D:/img/Canvas/skills/canvas-release/scripts/github_release.py' upload `
-  --version $version --ci-sha $commit --package $protectedZip --sha256 $protectedZipSha256 `
+  --version $version --ci-sha $commit --package $greenZip --sha256 $greenZipSha256 `
+  --extra-asset $protectedZip $protectedZipSha256 --extra-asset $installerExe $installerExeSha256 `
   --notes $singleVersionCustomerNotes --output-dir "$run/github-product" --publish
 ```
 

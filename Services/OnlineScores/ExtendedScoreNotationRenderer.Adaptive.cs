@@ -98,6 +98,8 @@ namespace ImageColorChanger.Services.OnlineScores
         private sealed class AdaptiveSpringMeasure
         {
             public float MinimumWidth, IdealWidth;
+            public int LeadingSlot = -1;
+            public float LeadingCenter => LeadingSlot < 0 ? 0 : MinimumCells.Take(LeadingSlot).Sum() + LeftInk[LeadingSlot];
             public List<(Time Start, int Order, float X, float Width)> IdealSlots = new();
             public List<float> MinimumCells = new(), IdealCells = new(), Weights = new(), LeftInk = new();
             public List<bool> BarSlots = new();
@@ -115,6 +117,7 @@ namespace ImageColorChanger.Services.OnlineScores
             foreach (var slot in slots)
             {
                 ct.ThrowIfCancellationRequested(); float left = 0, right = 0;
+                if (result.LeadingSlot < 0 && slot.Any(n => !n.Bar && !n.Invisible)) result.LeadingSlot = result.IdealSlots.Count;
                 bool bar = slot.All(n => n.Bar), anchor = slot.All(n => IsEmptyPositionAnchor(n, section));
                 foreach (var note in slot)
                 {
@@ -150,6 +153,36 @@ namespace ImageColorChanger.Services.OnlineScores
             return result;
         }
 
+        private static float MeasureAdaptiveLeadingInset(Section section, TextMetrics metrics, SKFont numbers,
+            StructuredScoreRenderSnapshot config, CancellationToken ct)
+        {
+            if (section.Blocks.OfType<SystemRow>().Any(row => row.Voices.Count != 1 || row.Segments.Count > 0 || row.Voices[0].Anchor != null)) return 0;
+            // Reserve a shared gutter only when a leading repeat actually needs it.
+            // Ordinary phrases must not lose capacity to an unused margin.
+            if (!section.Blocks.OfType<SystemRow>().Any(row => row.Voices[0].Notes.GroupBy(n => n.SourceSystemIndex)
+                .Any(source => source.TakeWhile(n => n.Bar || n.Invisible).Any(n => n.Bar && n.Symbol.Contains(":"))))) return 0;
+            float inset = 0;
+            foreach (var row in section.Blocks.OfType<SystemRow>())
+            {
+                // Complex/anchored voices keep their authored common timeline.
+                if (row.Voices.Count != 1 || row.Segments.Count > 0 || row.Voices[0].Anchor != null || row.Voices[0].WidthTag.Length > 0) continue;
+                var voice = row.Voices[0]; var voices = new Dictionary<int, Voice> { [voice.Id] = voice };
+                for (int from = 0; from < voice.Notes.Count;)
+                {
+                    int first = from;
+                    while (first < voice.Notes.Count && (voice.Notes[first].Bar || voice.Notes[first].Invisible)) first++;
+                    if (first == voice.Notes.Count) break;
+                    var prefix = voice.Notes.Skip(from).Take(first - from + 1).Select(n => n.Copy()).ToList();
+                    for (int i = 0; i < prefix.Count; i++) prefix[i].Start = Time.Make(i, 1);
+                    inset = Math.Max(inset, MeasureAdaptiveSprings(prefix, voices, section, metrics, numbers, config, ct).LeadingCenter);
+                    int bar = first + 1;
+                    while (bar < voice.Notes.Count && (!voice.Notes[bar].Bar || voice.Notes[bar].NoSplit)) bar++;
+                    from = bar + 1;
+                }
+            }
+            return inset;
+        }
+
         private static bool IsAdaptiveSustainContinuation(IEnumerable<Note> measure, IEnumerable<Arc> arcs,
             IReadOnlyDictionary<int, Voice> voices)
         {
@@ -181,7 +214,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 .Sum(arc => Math.Max(0, arc.End.RowIndex - arc.Start.RowIndex)));
 
         private static int[] BalanceAdaptiveMeasures(AdaptiveSpringMeasure[] measures, float capacity, SystemRow system,
-            IEnumerable<Arc> arcs, int variant, CancellationToken ct)
+            IEnumerable<Arc> arcs, int variant, CancellationToken ct, float leadingInset = 0)
         {
             int count = measures.Length; var ends = new int[count];
             var cost = Enumerable.Repeat(double.PositiveInfinity, count + 1).ToArray(); cost[count] = 0;
@@ -195,11 +228,12 @@ namespace ImageColorChanger.Services.OnlineScores
             for (int from = count - 1; from >= 0; from--)
             {
                 ct.ThrowIfCancellationRequested(); float minimum = 0, ideal = 0;
+                float rowCapacity = capacity - (leadingInset > 0 && measures[from].LeadingSlot >= 0 ? Math.Max(0, leadingInset - measures[from].LeadingCenter) : 0);
                 for (int end = from + 1; end <= count; end++)
                 {
                     minimum += measures[end - 1].MinimumWidth; ideal += measures[end - 1].IdealWidth;
-                    if (minimum > capacity + .01f) break;
-                    double fill = ideal / capacity;
+                    if (minimum > rowCapacity + .01f) break;
+                    double fill = ideal / rowCapacity;
                     // Keep a dense legal candidate as well as the visually balanced candidate.
                     // Page-first selection must not be limited to two similarly sparse solutions.
                     double badness = (variant == 0 ? 100 : .35) + 12 * Math.Pow(fill - .9, 2);
@@ -227,10 +261,15 @@ namespace ImageColorChanger.Services.OnlineScores
         }
 
         private static void ApplyAdaptiveSprings(AdaptiveSpringMeasure[] measures, int from, int end, float capacity,
-            float expansion, bool final, float[] widths, Dictionary<int, List<(Time Start, int Order, float X, float Width)>> slots)
+            float expansion, bool final, float[] widths, Dictionary<int, List<(Time Start, int Order, float X, float Width)>> slots, float leadingInset = 0)
         {
             float minimum = 0, ideal = 0, weight = 0;
             for (int m = from; m < end; m++) { minimum += measures[m].MinimumWidth; ideal += measures[m].IdealWidth; weight += measures[m].Weights.Sum(); }
+            int rigidLeading = leadingInset > 0 ? measures[from].LeadingSlot : -1;
+            float leadingPadding = leadingInset > 0 && measures[from].LeadingSlot >= 0 ? Math.Max(0, leadingInset - measures[from].LeadingCenter) : 0;
+            capacity -= leadingPadding;
+            for (int i = 0; i <= rigidLeading; i++)
+            { ideal -= measures[from].IdealCells[i] - measures[from].MinimumCells[i]; weight -= measures[from].Weights[i]; }
             // Ordinary continuation rows justify to the common right boundary. A natural-width
             // expansion cap belongs to short final phrases, not to continuation rows.
             // Only a genuinely short final phrase retains natural, bounded expansion.
@@ -243,13 +282,14 @@ namespace ImageColorChanger.Services.OnlineScores
             float extra = Math.Max(0, target - ideal);
             for (int m = from; m < end; m++)
             {
-                var measure = measures[m]; var values = new List<(Time, int, float, float)>(); float x = 0;
+                var measure = measures[m]; var values = new List<(Time, int, float, float)>(); float x = m == from ? leadingPadding : 0;
                 for (int i = 0; i < measure.IdealSlots.Count; i++)
                 {
                     var original = measure.IdealSlots[i];
                     float cell = measure.MinimumCells[i] + (measure.IdealCells[i] - measure.MinimumCells[i]) * Math.Max(0, compression) +
                         extra * (rigidTailBar && m == end - 1 && i == lastSlot ? 0 : measure.Weights[i]) / Math.Max(.001f, weight);
-                    float center = x + measure.LeftInk[i] + Math.Max(0, cell - measure.MinimumCells[i]) / 2;
+                    if (m == from && i <= rigidLeading) cell = measure.MinimumCells[i];
+                    float center = x + measure.LeftInk[i] + (m == from && i <= rigidLeading ? 0 : Math.Max(0, cell - measure.MinimumCells[i]) / 2);
                     values.Add((original.Start, original.Order, center, cell)); x += cell;
                 }
                 widths[m] = x; slots[m] = values;

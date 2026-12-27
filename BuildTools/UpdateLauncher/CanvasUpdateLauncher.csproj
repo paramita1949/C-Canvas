@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Canvas-Update</AssemblyName>
+    <Product>咏慕投影更新器</Product>
+    <ApplicationIcon>../../baodian.ico</ApplicationIcon>
+    <DefineConstants>$(DefineConstants);CANVAS_STANDALONE_UPDATER</DefineConstants>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- 正式独立更新工具，复用主程序的清单/路径/事务逻辑，不复制实现。 -->
+    <Compile Include="../../Services/UpdateTransaction.cs" Link="Shared/UpdateTransaction.cs" />
+    <EmbeddedResource Include="../../Services/UpdateTransactionRunner.ps1" LogicalName="CanvasCast.UpdateTransactionRunner.ps1" />
+    <EmbeddedResource Include="$(PayloadZip)" LogicalName="CanvasUpdate.Payload.zip" Condition="Exists('$(PayloadZip)')" />
+    <EmbeddedResource Include="$(PayloadMetadata)" LogicalName="CanvasUpdate.Payload.json" Condition="Exists('$(PayloadMetadata)')" />
+  </ItemGroup>
+  <Target Name="RequirePayload" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('$(PayloadZip)') Or !Exists('$(PayloadMetadata)')" Text="使用 Build.ps1 指定已保护更新包及 SHA-256；不生成无载荷更新 EXE。" />
+  </Target>
+</Project>

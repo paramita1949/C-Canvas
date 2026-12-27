@@ -18,7 +18,8 @@ namespace ImageColorChanger.Services.OnlineScores
         public string AlgorithmVersion => style.AdaptiveLegacyRepeatLabels
             ? AdaptiveScoreLayoutPlanner.LegacyRepeatAlgorithmVersion : style.AdaptiveLegacyAnnotationLayout
                 ? AdaptiveScoreLayoutPlanner.LegacyAnnotationAlgorithmVersion : style.AdaptiveLegacyAnnotationSpace
-                    ? AdaptiveScoreLayoutPlanner.LegacyAnnotationSpaceAlgorithmVersion : AdaptiveScoreLayoutPlanner.AlgorithmVersion;
+                    ? AdaptiveScoreLayoutPlanner.LegacyAnnotationSpaceAlgorithmVersion : style.AdaptiveLegacyLeadingLayout
+                        ? AdaptiveScoreLayoutPlanner.LegacyLeadingAlgorithmVersion : AdaptiveScoreLayoutPlanner.AlgorithmVersion;
         public string Identity { get; }
         public float EffectiveFontSize => style.Snapshot.LyricSizePx;
         public IReadOnlyList<IReadOnlyList<int>> PageLines { get; }
@@ -46,7 +47,8 @@ namespace ImageColorChanger.Services.OnlineScores
 
     public static class AdaptiveScoreLayoutPlanner
     {
-        public const string AlgorithmVersion = "adaptive-native-v1.12";
+        public const string AlgorithmVersion = "adaptive-native-v1.13";
+        internal const string LegacyLeadingAlgorithmVersion = "adaptive-native-v1.12";
         internal const string LegacyRepeatAlgorithmVersion = "adaptive-native-v1.7";
         internal const string LegacyAnnotationAlgorithmVersion = "adaptive-native-v1.9";
         internal const string LegacyAnnotationSpaceAlgorithmVersion = "adaptive-native-v1.11";
@@ -61,7 +63,8 @@ namespace ImageColorChanger.Services.OnlineScores
             bool combined = layout == StructuredScoreLayout.Combined;
             string version = renderStyle.AdaptiveLegacyRepeatLabels ? LegacyRepeatAlgorithmVersion :
                 renderStyle.AdaptiveLegacyAnnotationLayout ? LegacyAnnotationAlgorithmVersion :
-                renderStyle.AdaptiveLegacyAnnotationSpace ? LegacyAnnotationSpaceAlgorithmVersion : AlgorithmVersion;
+                renderStyle.AdaptiveLegacyAnnotationSpace ? LegacyAnnotationSpaceAlgorithmVersion :
+                renderStyle.AdaptiveLegacyLeadingLayout ? LegacyLeadingAlgorithmVersion : AlgorithmVersion;
             string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(version + "|" + source + "|" + combined + "|" + renderChords + "|" + StructuredScoreRenderStyleResolver.GeometryKey(renderStyle))));
             ct.ThrowIfCancellationRequested(); lock (Gate) if (Cache.TryGetValue(key, out var cached)) return cached;
             var watch = Stopwatch.StartNew(); int measured = 0, bestPages = int.MaxValue; double bestCost = double.PositiveInfinity;

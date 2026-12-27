@@ -147,25 +147,36 @@ def execute(args, receipt):
             raise RuntimeError("Expected a four-part Canvas version")
         if not re.fullmatch(r"[a-fA-F0-9]{40}", args.ci_sha):
             raise RuntimeError("Expected the confirmed CI commit SHA")
-        package = Path(args.package).resolve()
-        if package.name != "Canvas-Update.zip":
-            raise RuntimeError("Protected product must be named Canvas-Update.zip")
-        if sha256(package) != args.sha256.lower():
-            raise RuntimeError("Protected package SHA-256 differs from supplied evidence")
-        with zipfile.ZipFile(package) as archive:
-            if archive.testzip() or "CanvasCast.dll" not in archive.namelist():
-                raise RuntimeError("Product ZIP CRC/CanvasCast.dll check failed")
+        assets = [(Path(args.package).resolve(), args.sha256.lower())]
+        assets.extend((Path(path).resolve(), digest.lower())
+                      for path, digest in (args.extra_asset or []))
+        names = [path.name for path, _ in assets]
+        if len(set(names)) != len(names):
+            raise RuntimeError("Product asset filenames must be unique")
+        for path, expected_hash in assets:
+            if not path.is_file() or not 0 < path.stat().st_size < 2 * 1024**3:
+                raise RuntimeError(f"Asset must be a nonempty file smaller than 2 GiB: {path.name}")
+            if not re.fullmatch(r"[a-fA-F0-9]{64}", expected_hash) or sha256(path) != expected_hash:
+                raise RuntimeError(f"Asset SHA-256 differs from supplied evidence: {path.name}")
+            if path.suffix.lower() == ".zip":
+                with zipfile.ZipFile(path) as archive:
+                    if archive.testzip():
+                        raise RuntimeError(f"Product ZIP CRC check failed: {path.name}")
+                    if path.name in ("Canvas-Update.zip", "YongMu.zip") and "CanvasCast.dll" not in archive.namelist():
+                        raise RuntimeError(f"Product ZIP lacks CanvasCast.dll: {path.name}")
         notes = Path(args.notes).read_text(encoding="utf-8-sig")
         tag = "v" + args.version
         title = "Canvas " + args.version
         receipt.update(version=args.version, source_ci_sha=args.ci_sha)
     if not re.fullmatch(r"[A-Za-z0-9._-]+", tag):
         raise RuntimeError("Unsafe release tag")
-    if not 0 < package.stat().st_size < 2 * 1024**3:
-        raise RuntimeError("Asset must be nonempty and smaller than 2 GiB")
-    receipt.update(tag=tag, package_path=str(package), package_sha256=sha256(package))
+    if args.mode == "test-upload":
+        assets = [(package, sha256(package))]
+    receipt.update(tag=tag, packages=[{"path": str(path), "name": path.name,
+                                      "bytes": path.stat().st_size, "sha256": digest}
+                                     for path, digest in assets])
     sums = out / "SHA256SUMS.txt"
-    expected = f"{sha256(package)}  {package.name}\n"
+    expected = "".join(f"{digest}  {path.name}\n" for path, digest in assets)
     if sums.exists() and sums.read_text(encoding="utf-8") != expected:
         raise RuntimeError("Existing checksum record differs; use the original transaction")
     sums.write_text(expected, encoding="utf-8")
@@ -191,7 +202,7 @@ def execute(args, receipt):
         raise RuntimeError("Test tag is already published; refusing modification")
     route = "repos/" + REPOSITORY + "/releases/" + str(release["id"])
     verified = []
-    for file in (package, sums):
+    for file, _ in assets + [(sums, sha256(sums))]:
         if not any(a["name"] == file.name for a in release["assets"]):
             if not release["draft"]:
                 raise RuntimeError("Missing asset on published release; refusing modification")
@@ -224,6 +235,8 @@ def main():
         else:
             for option in ("version", "ci-sha", "package", "sha256", "notes"):
                 p.add_argument("--" + option, required=True)
+            p.add_argument("--extra-asset", nargs=2, action="append", metavar=("PATH", "SHA256"),
+                           help="Additional protected release asset; repeat for each product")
             p.add_argument("--publish", action="store_true", help="Publish only after asset verification")
     args = parser.parse_args()
     receipt = {"status": "running", "commands": []}

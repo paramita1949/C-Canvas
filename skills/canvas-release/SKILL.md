@@ -5,6 +5,30 @@ description: Use when the user requests a Canvas version release, 更新版本�
 
 # Canvas 全流程发布
 
+## 当前发布策略：先继续 ZIP，更新 EXE 延后
+
+按用户最新决定，先迭代几个版本，再启用更新 EXE。当前默认制作、加密并上传三个成品：绿色版 YongMu.zip、更新包 Canvas-Update.zip、安装版 EXE。旧客户端继续通过原 ZIP / DLL 替换链路升级；不要求客户先支持 EXE，也不把 ZIP 地址或包类型切换成 EXE。
+
+已实现的 BuildTools/UpdateLauncher 源码保留，但本阶段不生成、不上传 Canvas-Update.exe，不把它作为发布完成的门禁。迭代期间应完成并验证主程序“下载更新 EXE → 自动启动更新器 → 更新结果处理”的对接，让过渡版本通过原 ZIP 获得新能力；独立双击更新器不能代替此对接。以后启用 EXE 由用户明确决定，不擅自指定第几个版本或自动切换。
+
+## C-Canvas 云编译、转交与清理流程（用户指定时优先）
+
+此流程只作用于源码仓库 `paramita1949/C-Canvas`，不影响成品目标 GitHub 仓库、官网、网盘或客户安装包的发布目标。用户指定临时公开并在交付后清理时，执行以下顺序。GitHub Actions workflow 文件必须保留，因为后续版本仍依赖云端编译；“清空 Actions”指清除本仓库的 workflow run 历史、日志和 artifacts，不删除 `.github/workflows/*.yml`。
+
+1. 读取源码仓可见性、默认分支、工作树和未完成事务；保留已有修改，记录当前源码 SHA。此时不升版本、不修改本次发布源码。
+2. 每次开始版本更新前，先将 `paramita1949/C-Canvas` 设为公开并确认设置生效；之后才更新版本/源码、提交并推送，触发对应 GitHub Actions 云编译。
+3. 等待与本次精确 SHA 对应的 CI 成功；下载完整包 `YongMu.zip`（绿色版基础包）和 `Canvas-Update.zip`，并核对 run、SHA、文件名、大小和摘要。CI 失败、artifact 缺失或身份不符时停止，不清理 Releases/Actions，也不设私有。
+4. 以该 SHA 的 `CanvasCast.dll` 为唯一保护输入，使用原桌面 `123.nrproj` 保护；制作受保护绿色 ZIP 和 `Canvas-Update.zip`，更新 ZIP 替换 DLL 后重新生成 `canvas-update.json` 文件摘要；从受保护完整程序目录按 `BuildTools/Installer/CanvasSetup.iss` 制作安装版 EXE。版本取本轮工程，三种成品分别核对文件名、大小和 SHA-256。此阶段不调用 `BuildTools/UpdateLauncher/Build.ps1`，不生成更新 EXE。
+5. 将绿色版 ZIP、`Canvas-Update.zip` 和安装版 EXE 上传到 `Booyong/yongmu` 的同一 Release；使用 `scripts/github_release.py upload` 的主附件及重复 `--extra-asset PATH SHA256` 参数，生成全部附件摘要清单，先草稿上传，三个成品全部远端核验后再发布。
+6. 只有三个成品均上传成功并核对完成后，清理源码仓 `C-Canvas` 的 Releases。默认删除 Release 对象，不删对应 Git tags；用户明确要求删除 tags 时才删除。不要清理另一个 GitHub 成品仓库中的正式 Release。
+7. 清除源码仓 Actions 的 run 历史、日志和 artifacts，保留 Actions workflow 文件以供下次云编译。完成所有发布与清理工作后，最后将源码仓设为私有，并读取仓库设置、Releases、Actions runs 和 workflow 文件复核。
+
+绿色版、桌面更新 EXE 与安装版的产物身份和制作约束见 [workflow.md 的多包制作章节](references/workflow.md#绿色版安装版与桌面更新exe按需)。
+
+- 任何清理或私有化步骤失败时保留已交付包，报告实际状态并从失败步骤续行；不得把失败说成已清理或已私有。
+- 可见性切换、Release 删除和 Actions run/artifact 删除需使用有相应仓库权限的 GitHub CLI/API，并核对每项操作结果；不得换用未经授权的账号或 token。
+- 仅在用户明确要求本轮执行时才进行上述远端副作用；编辑本 Skill 或询问流程是否可行不触发公开、删除或上传。
+
 ## 6.1.8.3 起的 GitHub 加速发布链（优先于下文旧网盘流程）
 
 - 过渡安排：6.1.8.2 本轮仍将同一份保护后的最终更新包上传网盘一份；从 6.1.8.3 起停止网盘上传及版本、日志、库存维护，不提前取消本轮网盘交付。
@@ -13,7 +37,7 @@ description: Use when the user requests a Canvas version release, 更新版本�
 - 默认链：主源码版本和客户总日志 → 一次提交/推送 → 精确 SHA 的 CI 原始包 → 原桌面 `123.nrproj` DLL 保护、重新生成安装清单并压包 → 上传成品仓库 `Booyong/yongmu` 的最终包 → 校验 GitHub 文件名、大小、SHA-256 → 服务端登记同一包身份并启用目标 → 官网部署与在线验证。
 - GitHub Release 正文必须原样使用 `updata/read.txt` 的总更新日志，不追加自动工程记录；客户端由服务端取得该正文，不请求网盘根日志。源码 CI 使用 `body_path: updata/read.txt`，成品上传也沿用这份日志。
 - 此链不上传网盘、不维护网盘 `latest.txt/files.txt/versions.txt/read.txt`，不执行最新 3 个网盘包清理。旧流程仅适用于较早版本或用户明确要求的网盘单项操作。
-- GitHub 原始 CI 包不是保护后的最终成品。最终包登记前不得开启投放；GitHub 资产缺失、草稿、预发布、API 失败或身份不符时停止，不用网盘或另一版本替代。此次维护技能不执行升版、上传、部署、安装或发布。
+- GitHub 原始 CI 包不是保护后的最终成品。最终三种成品均登记并校验前不得开启投放；GitHub 资产缺失、草稿、预发布、API 失败或身份不符时停止，不用网盘或另一版本替代。此次维护技能不执行升版、上传、部署、安装或发布。
 
 在本仓库，“更新版本”默认按下列完整流程执行，不再让用户逐步下载、加密、上传或清理。**新的明确范围限制优先**：如“仅改版本不推送”“只上传网盘”“仅日志”，只执行该范围，不能触发其他发布动作。创建/修改本 Skill 不等于发布新版本。
 
@@ -57,7 +81,7 @@ GitHub 原始 CI 包与网盘保护包是两个身份，不应拿原始包直接
 
 ## GitHub 成品上传与 API 凭据
 
-- 源码仓库不变；公开成品仓库固定为 `Booyong/yongmu`。只上传已确认版本、CI SHA 和 DLL 保护结果的成品 ZIP、客户说明及 SHA-256，不上传源码或原始 CI 包。详情按需读 [workflow.md 的成品上传章节](references/workflow.md#github-成品仓库与上传按需)。
+- 源码仓库不变；公开成品仓库固定为 `Booyong/yongmu`。只上传已确认版本、CI SHA 和 DLL 保护结果的绿色 ZIP、更新 EXE、安装 EXE、兼容更新 ZIP、客户说明及 SHA-256，不上传源码或原始 CI 包。详情按需读 [workflow.md 的成品上传章节](references/workflow.md#github-成品仓库与上传按需)。
 - 本机上传凭据引用 `C:/Users/Administrator/.config/CanvasRelease/github-yongmu.token.dpapi`，由当前 Windows 用户 DPAPI 解密。**SKILL、脚本、提交、日志及客户端均不写 Token 明文**。使用 [GitHub 上传工具](scripts/github_release.py)，凭据仅传给子进程 `GH_TOKEN`，不切换原 `gh` 活动账号。
 - 最小权限：仅选择 `Booyong/yongmu`，`Contents: Read and write` 加必需的 `Metadata: Read-only`；不申请账号、管理、Secrets 或 Actions 权限。Token 若曾贴入聊天，应撤销换新并替换本机加密凭据；禁止在测试报告中回显密钥。
 - “测试上传”只创建独立草稿、预发布 Release，上传小文件并下载比对 SHA-256，不升版、不修改 `latest.txt`/官网、不上传正式包、不影响最新正式 Release。失败保留该次草稿和记录，从同一 tag 续行，不自动删除远端内容。

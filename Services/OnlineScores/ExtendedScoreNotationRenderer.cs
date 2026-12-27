@@ -83,7 +83,7 @@ namespace ImageColorChanger.Services.OnlineScores
             public List<string> Marks = new(); public List<Note> Grace = new(); public bool GraceAfter;
             public int SourceSystemIndex = -1, SourceNoteIndex = -1;
             public int Octave, Dots, Beams, Height, HeightWithoutChords, Measure, Ordinal, Voice, BeatCount = 4, BeatUnit = 4, RowIndex = -1, LyricIndex = -1;
-            public float X, Y, ChorusLabelClearance, AnnotationNoteTop;
+            public float X, Y, ChorusLabelClearance, AnnotationNoteTop, AnnotationNoteTopWithoutBars;
             public bool NoSplit, StopHairpin, HideBeat, PlayStart, Accompaniment;
             public char BeamTag, Hairpin;
             public Time Duration = Time.Zero, Start = Time.Zero;
@@ -104,6 +104,7 @@ namespace ImageColorChanger.Services.OnlineScores
             public bool SafeRepeatLabels;
             public bool SafeAnnotationLayout;
             public bool CompactAnnotationSpace;
+            public bool TightAdaptiveLayout;
             public string Key = "", Beat = "", Tempo = ""; public int Beats = 4, BeatType = 4;
             public List<(string Tag, string Text)> Header = new(), Footer = new();
             public Dictionary<string, float> TextOffsets = new(StringComparer.Ordinal);
@@ -632,12 +633,138 @@ namespace ImageColorChanger.Services.OnlineScores
             if (encoded == null) throw Error(1, "渲染文件失败");
             using var file = new FileStream(path, FileMode.CreateNew); encoded.SaveTo(file);
         }
+        // Long-page scrolling is a forward-only performance path, not a stacked lyric sheet.
+        private static Score BuildLongPageFlowScore(Score source, CancellationToken ct)
+        {
+            var output = new Score { Diagnostics = new(source.Diagnostics) };
+            int emitted = 0;
+            for (int sectionIndex = 0; sectionIndex < source.Sections.Count; sectionIndex++)
+            {
+                var section = source.Sections[sectionIndex];
+                var rows = section.Blocks.OfType<SystemRow>().ToArray();
+                if (rows.Length == 0) { output.Sections.Add(section); continue; }
+                bool numbered = rows.SelectMany(r => r.Voices).Any(v => v.Lyrics.Count > 1 || v.Lyrics.Any(l => l.No.HasValue));
+                bool repeats = rows.SelectMany(r => r.Voices).SelectMany(v => v.Notes).Any(n => n.Bar && n.Symbol.StartsWith(':'));
+                if (!numbered && !repeats)
+                {
+                    output.Sections.Add(section);
+                    var owned = rows.SelectMany(r => r.Voices.Concat(r.Segments.Select(s => s.Voice))).SelectMany(v => v.Notes).ToHashSet();
+                    output.Arcs.AddRange(source.Arcs.Where(a => owned.Contains(a.Start) && owned.Contains(a.End)));
+                    output.Endings.AddRange(source.Endings.Where(e => owned.Contains(e.Start) && (e.End == null || owned.Contains(e.End))));
+                    continue;
+                }
+                if (section.Blocks.Any(b => b is FreeText) || rows.Any(r => r.Voices.Count != 1 || r.Segments.Count > 0 || r.Voices[0].Anchor != null))
+                    throw Error(1, "长页连续演唱暂不支持带反复的复杂声部；原谱保留，不能猜测演唱顺序");
+                if (rows.SelectMany(r => r.Voices).SelectMany(v => v.Notes).Any(n => n.Repeat.Length > 0))
+                    throw Error(1, "长页连续演唱存在D.S./D.C./Fine等跳转，需明确演唱路线；不自动猜测");
+                var notes = rows.SelectMany(r => r.Voices[0].Notes).ToArray();
+                var index = notes.Select((n, i) => (n, i)).ToDictionary(p => p.n, p => p.i);
+                var legs = new List<(int From, int To, int? Verse)>();
+                void Add(int from, int to, int? verse) { if (from <= to) legs.Add((from, to, verse)); }
+                void Plain(int from, int to)
+                {
+                    int cursor = from;
+                    foreach (var row in rows)
+                    {
+                        int a = index[row.Voices[0].Notes[0]], b = index[row.Voices[0].Notes[^1]];
+                        if (b < cursor || a > to) continue;
+                        var verses = row.Voices[0].Lyrics.Where(v => v.No.HasValue).ToArray();
+                        if (verses.Length == 0 && row.Voices[0].Lyrics.Count < 2) continue;
+                        Add(cursor, Math.Min(to, a - 1), null);
+                        int end = b;
+                        int rowIndex = Array.IndexOf(rows, row) + 1;
+                        while (rowIndex < rows.Length && (rows[rowIndex].Voices[0].Lyrics.Count > 1 || rows[rowIndex].Voices[0].Lyrics.Any(v => v.No.HasValue)))
+                            end = index[rows[rowIndex++].Voices[0].Notes[^1]];
+                        end = Math.Min(end, to);
+                        var numbers = rows.Where(r => index[r.Voices[0].Notes[0]] >= a && index[r.Voices[0].Notes[0]] <= end)
+                            .SelectMany(r => r.Voices[0].Lyrics).Where(v => v.No.HasValue)
+                            .SelectMany(v => Enumerable.Range(v.No.Value, v.ToNo.GetValueOrDefault(v.No.Value) - v.No.Value + 1)).Distinct().OrderBy(n => n);
+                        var selectedNumbers = numbers.ToArray();
+                        if (selectedNumbers.Length == 0) selectedNumbers = Enumerable.Range(1, row.Voices[0].Lyrics.Count).ToArray();
+                        foreach (int verse in selectedNumbers) Add(Math.Max(a, cursor), end, verse);
+                        cursor = end + 1;
+                    }
+                    Add(cursor, to, null);
+                }
+                int from = 0, repeatStart = 0; bool explicitStart = false;
+                for (int i = 0; i < notes.Length; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (notes[i].Bar && notes[i].Symbol.EndsWith(':'))
+                    {
+                        if (explicitStart) throw Error(1, "嵌套反复尚不能可靠展开；不猜测演唱顺序");
+                        explicitStart = true; repeatStart = i;
+                    }
+                    if (!notes[i].Bar || !notes[i].Symbol.StartsWith(':')) continue;
+                    if (repeatStart < from) repeatStart = from;
+                    Plain(from, repeatStart - 1);
+                    var endings = source.Endings.Where(e => index.ContainsKey(e.Start) && e.End != null && index.ContainsKey(e.End)).ToArray();
+                    var first = endings.FirstOrDefault(e => index[e.End] == i && index[e.Start] >= repeatStart);
+                    var choices = new List<Ending>();
+                    if (first != null)
+                    {
+                        choices.Add(first); int boundary = i;
+                        while (true)
+                        {
+                            var next = endings.FirstOrDefault(e => index[e.Start] == boundary && index[e.End] > boundary);
+                            if (next == null) break;
+                            choices.Add(next); boundary = index[next.End];
+                        }
+                    }
+                    int[] Labels(Ending e) => Regex.Matches(e.Label, @"[0-9]+").Select(m => int.Parse(m.Value, CultureInfo.InvariantCulture)).ToArray();
+                    var verseNumbers = rows.Where(r => r.Voices[0].Notes.Any(n => index[n] >= repeatStart && index[n] <= i))
+                        .SelectMany(r => r.Voices[0].Lyrics).Where(v => v.No.HasValue)
+                        .SelectMany(v => Enumerable.Range(v.No.Value, v.ToNo.GetValueOrDefault(v.No.Value) - v.No.Value + 1)).Distinct().OrderBy(n => n).ToArray();
+                    int passes = Math.Max(2, Math.Max(verseNumbers.Length, choices.SelectMany(Labels).DefaultIfEmpty(0).Max()));
+                    if (passes > 12) throw Error(1, "长页反复次数超出安全范围");
+                    for (int pass = 1; pass <= passes; pass++)
+                    {
+                        int? verse = verseNumbers.Length > 0 ? verseNumbers[Math.Min(pass - 1, verseNumbers.Length - 1)] : null;
+                        if (first == null) Add(repeatStart, i, verse);
+                        else
+                        {
+                            var ending = choices.FirstOrDefault(e => Labels(e).Contains(pass));
+                            if (ending == null) throw Error(1, "反复房子编号未完整覆盖演唱次数；不猜测路线");
+                            Add(repeatStart, index[first.Start], verse);
+                            Add(index[ending.Start] + 1, index[ending.End], verse);
+                        }
+                    }
+                    from = choices.Count == 0 ? i + 1 : choices.Max(e => index[e.End]) + 1;
+                    i = from - 1; repeatStart = from; explicitStart = false;
+                }
+                Plain(from, notes.Length - 1);
+                var result = section.Copy(); result.Blocks = new(); output.Sections.Add(result);
+                foreach (var leg in legs)
+                {
+                    var copy = CopyScore(source, ct);
+                    var copySection = copy.Sections[sectionIndex];
+                    var copyNotes = copySection.Blocks.OfType<SystemRow>().SelectMany(r => r.Voices[0].Notes).ToArray();
+                    var keep = copyNotes.Skip(leg.From).Take(leg.To - leg.From + 1).ToHashSet();
+                    foreach (var block in copySection.Blocks)
+                    {
+                        if (block is not SystemRow row) continue;
+                        var voice = row.Voices[0]; voice.Notes = voice.Notes.Where(keep.Contains).ToList();
+                        if (voice.Notes.Count == 0) continue;
+                        if ((emitted += voice.Notes.Count) > 12000) throw Error(1, "长页展开音符超出安全范围");
+                        if (leg.Verse.HasValue && voice.Lyrics.Any(v => v.No.HasValue))
+                            voice.Lyrics = voice.Lyrics.Where(v => !v.No.HasValue || leg.Verse >= v.No && leg.Verse <= v.ToNo.GetValueOrDefault(v.No.Value)).ToList();
+                        else if (leg.Verse.HasValue && voice.Lyrics.Count > 1)
+                            voice.Lyrics = new() { voice.Lyrics[Math.Min(leg.Verse.Value - 1, voice.Lyrics.Count - 1)] };
+                        foreach (var n in voice.Notes) if (n.Bar) n.Symbol = n.Symbol.Replace(":", "");
+                        row.VoiceStart = null; result.Blocks.Add(row);
+                    }
+                    output.Arcs.AddRange(copy.Arcs.Where(a => keep.Contains(a.Start) && keep.Contains(a.End)));
+                }
+            }
+            return output;
+        }
+
         internal static RecordedScore Record(string source, int? verseIndex, CancellationToken ct, bool compact = true, SKColor? textColor = null, bool measureOnly = false, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool captureElements = false, SKColor? lyricColor = null)
             => RecordCore(source, verseIndex, ct, compact, textColor, measureOnly, renderChords, renderStyle, captureElements, lyricColor: lyricColor);
 
         // Legacy manual profiles use this same renderer and pagination, with only the original ending
         // placement retained until saved into a portable snapshot. Automatic scores never select it.
-        internal static RecordedScore RecordCore(string source, int? verseIndex, CancellationToken ct, bool compact = true, SKColor? textColor = null, bool measureOnly = false, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool captureElements = false, bool legacyEndingLayout = false, bool legacyLowDotLayout = false, bool legacyLyricPunctuation = false, bool legacyArcLayout = false, bool legacyMeasureAlignment = false, bool legacyCompactGrid = false, SKColor? lyricColor = null)
+        internal static RecordedScore RecordCore(string source, int? verseIndex, CancellationToken ct, bool compact = true, SKColor? textColor = null, bool measureOnly = false, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool captureElements = false, bool legacyEndingLayout = false, bool legacyLowDotLayout = false, bool legacyLyricPunctuation = false, bool legacyArcLayout = false, bool legacyMeasureAlignment = false, bool legacyCompactGrid = false, SKColor? lyricColor = null, bool longPageFlow = false)
         {
             renderStyle = StructuredScoreRenderStyle.ForCurrentEngine(renderStyle); renderStyle?.Validate();
             if (renderStyle?.IsAdaptive == true && !renderStyle.AdaptiveResolved)
@@ -651,6 +778,7 @@ namespace ImageColorChanger.Services.OnlineScores
             float ProjectionLyricStep = config?.LyricLineGapPx / outputScale ?? ExtendedScoreNotationRenderer.ProjectionLyricStep;
             float ProjectionLyricOffset = config?.NoteLyricGapPx / outputScale ?? ExtendedScoreNotationRenderer.ProjectionLyricOffset;
             var score = Parse(source, ct);
+            if (longPageFlow) score = BuildLongPageFlowScore(score, ct);
             // 选歌词节前冻结完整谱文，所有页/节采用同一宽度；不让某一节短歌词改变其它节的列宽。
             Score uniformSource = null;
             // 与诗歌本普通浏览一致：默认隐藏和弦；显式Off:hx仍优先，调号/呼吸记号不受影响。
@@ -660,6 +788,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 section.SafeRepeatLabels = renderStyle?.IsAdaptive == true && !renderStyle.AdaptiveLegacyRepeatLabels;
                 section.SafeAnnotationLayout = section.SafeRepeatLabels && !renderStyle.AdaptiveLegacyAnnotationLayout;
                 section.CompactAnnotationSpace = section.SafeAnnotationLayout && !renderStyle.AdaptiveLegacyAnnotationSpace;
+                section.TightAdaptiveLayout = section.CompactAnnotationSpace && !renderStyle.AdaptiveLegacyLeadingLayout;
                 foreach (var cell in section.Blocks.OfType<SystemRow>().SelectMany(row => row.Voices.Concat(row.Segments.Select(s => s.Voice)))
                     .SelectMany(voice => voice.Lyrics).SelectMany(verse => verse.Cells))
                     cell.AdaptiveInkHead = section.StandardLyricPunctuation;
@@ -1567,6 +1696,8 @@ namespace ImageColorChanger.Services.OnlineScores
                     if (section.Key.Length > 0) { layout.Texts.Add(new() { Tag = "W", Text = section.Key + "    " + section.Beat + "    " + section.Tempo, Y = y + 32 }); y += 65; }
                 }
                 if(config!=null)y+=config.HeaderGapPx/outputScale;
+                float adaptiveInset = adaptive && section.TightAdaptiveLayout
+                    ? MeasureAdaptiveLeadingInset(section, metrics, noteFont, config, ct) : 0;
                 bool firstBand = true;
                 foreach (var block in section.Blocks)
                 {
@@ -1749,14 +1880,14 @@ namespace ImageColorChanger.Services.OnlineScores
                     }
                     bool naturalWidth = system.Voices[0].WidthTag.Contains('!');
                     var balancedEnds = adaptive && !naturalWidth
-                        ? BalanceAdaptiveMeasures(adaptiveMeasures, Width - left - right, system, score.Arcs, adaptiveVariant, ct)
+                        ? BalanceAdaptiveMeasures(adaptiveMeasures, Width - left - right, system, score.Arcs, adaptiveVariant, ct, adaptiveInset)
                         : compact && !naturalWidth ? BalanceSystemMeasures(widths, Width - left - right) : null;
                     for (int from = 0; from < measures;)
                     {
                         if (adaptive && !naturalWidth)
                         {
                             int end = balancedEnds[from];
-                            ApplyAdaptiveSprings(adaptiveMeasures, from, end, Width - left - right, config.MaximumHorizontalExpansion, end == measures, widths, slots);
+                            ApplyAdaptiveSprings(adaptiveMeasures, from, end, Width - left - right, config.MaximumHorizontalExpansion, end == measures, widths, slots, adaptiveInset);
                         }
                         int to = from; float total = 0;
                         // Adaptive springs already prove capacity for the complete planned row.
@@ -1805,7 +1936,9 @@ namespace ImageColorChanger.Services.OnlineScores
                             if (section.SafeAnnotationLayout)
                             {
                                 float noteTop = notes.Max(n => NoteAboveInk(n, section));
-                                foreach (var note in notes) note.AnnotationNoteTop = noteTop;
+                                float markTop = notes.Where(n => !n.Bar).Select(n => NoteAboveInk(n, section)).DefaultIfEmpty().Max();
+                                foreach (var note in notes)
+                                { note.AnnotationNoteTop = noteTop; note.AnnotationNoteTopWithoutBars = markTop; }
                             }
                             var segments = system.Segments.Where(t => t.Anchor.Voice == voice.Id && t.Voice.Notes.Any(n => n.Measure >= from && n.Measure < to)).ToList();
                             float above = segments.Where(t => !t.Below).Sum(t => 135 + Math.Max(0, t.Height) * 8 + TopSpace(t.Voice.Notes, section) * .3f);
@@ -2519,6 +2652,28 @@ namespace ImageColorChanger.Services.OnlineScores
                 font.Size = 43.2f * section.Ratio(annotation.Tag);
                 foreach (string text in WrapAnnotation(annotation.Text, font, AnnotationWidth(section), annotation.Tag == "hx"))
                 { font.MeasureText(text, out var ink); bottom = Math.Max(bottom, ink.Bottom); }
+            }
+            if (section.TightAdaptiveLayout && !AnnotationTexts(note, section).Any())
+            {
+                // Use the actual mark bottom and protected note ink, not a fixed empty box.
+                bottom = 0;
+                foreach (var mark in note.Marks.Where(m => m is not ("zkh" or "ykh")))
+                {
+                    font.Size = 43.2f * section.Ratio("zs");
+                    font.MeasureText(mark switch { "hx" => "’", "cy" or "cy+" => "tr" + (mark.EndsWith("+") ? "+" : ""),
+                        "ds" => "D.S.", "dc" => "D.C.", "fine" => "Fine", _ => mark }, out var ink);
+                    float graphical = mark switch
+                    { "yc" => 7, "bc" => 0, "zy" => 8, "dy" => 8, "shy" or "xhy" => 10,
+                      "sby" or "sby+" or "xby" or "xby+" => 17, "ty" => 22, "hs" => 24, _ => ink.Bottom + 6 };
+                    bottom = Math.Max(bottom, graphical + 3);
+                }
+                foreach (var annotation in AnnotationTexts(note, section))
+                {
+                    font.Size = 43.2f * section.Ratio(annotation.Tag);
+                    foreach (string text in WrapAnnotation(annotation.Text, font, AnnotationWidth(section), annotation.Tag == "hx"))
+                    { font.MeasureText(text, out var ink); bottom = Math.Max(bottom, annotation.Tag == "hx" ? font.Size * .5f : ink.Bottom); }
+                }
+                return Math.Max(note.AnnotationNoteTopWithoutBars, NoteAboveInk(note, section)) + 8 + bottom + note.Height * 8;
             }
             return AnnotationBaseDistance(authored, Math.Max(note.AnnotationNoteTop, NoteAboveInk(note, section)), bottom);
         }
