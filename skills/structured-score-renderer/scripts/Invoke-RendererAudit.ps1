@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Fixtures','Corpus','All')][string]$Mode='All',
+    [ValidateSet('Fixtures','Corpus','Routes','All')][string]$Mode='All',
     [string]$CorpusPath='D:/歌曲/码谱/1218诗歌',
     [string]$AssemblyPath,
     [Parameter(Mandatory)][string]$OutputRoot,
@@ -180,6 +180,92 @@ function New-Plan([string]$source){
         [ImageColorChanger.Services.OnlineScores.StructuredScoreLayout]::Paginated,$ct,$false,$style)
 }
 
+
+# Route audit calls the owning parser/state machine and compares literal event sequences.
+$routeFixtures=[Collections.Generic.List[object]]::new()
+$routeCorpus=[Collections.Generic.List[object]]::new()
+if($Mode -in @('Routes','All')){
+    $trace=$renderer.GetMethod('TraceLongPageRoute',$flags)
+    if(!$trace){throw '原生程序集缺少TraceLongPageRoute；不能跳过路线审计。'}
+    $specs=Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../references/route-fixtures.json')|ConvertFrom-Json
+    foreach($spec in $specs){
+        $pages=$null
+        try{
+            $source="T:路线控制
+1=C4/4
+"+$spec.Body
+            $visits=$null;$errorText=$null
+            try{$visits=$trace.Invoke($null,@($source,$ct))}catch{
+                $cause=$_.Exception;while($cause.InnerException){$cause=$cause.InnerException};$errorText=$cause.Message
+            }
+            if($spec.Reject){
+                if(!$errorText -or !$errorText.Contains($spec.Reject)){throw '拒绝控制未返回对应原因。'}
+                $routeFixtures.Add([pscustomobject]@{Name=$spec.Name;Pass=$true;Rejected=$errorText});continue
+            }
+            if($errorText){throw $errorText}
+            $actual=-join @($visits|Where-Object {$_.Symbol -notmatch '\|' -and $_.Symbol -notin @('8','9')}|ForEach-Object Symbol)
+            if($spec.ExpectedVoices){
+                foreach($property in $spec.ExpectedVoices.PSObject.Properties){
+                    $voiceActual=-join @($visits|Where-Object {$_.Voice -eq [int]$property.Name -and $_.Symbol -notmatch '[|]' -and $_.Symbol -notin @('8','9')}|ForEach-Object Symbol)
+                    if($voiceActual -ne $property.Value){throw "声部路线顺序不符：voice=$($property.Name), expected=$($property.Value), actual=$voiceActual"}
+                }
+                $voiceIds=@($visits|ForEach-Object Voice|Sort-Object -Unique)
+                if($voiceIds.Count -ne @($spec.ExpectedVoices.PSObject.Properties).Count){throw '声部身份数量不符。'}
+            }elseif($actual -ne $spec.Expected){throw "路线顺序不符：expected=$($spec.Expected), actual=$actual"}
+            $document=[ImageColorChanger.Services.OnlineScores.StructuredScoreDocument]::new();$document.Notation=$source
+            $document.Layout=[ImageColorChanger.Services.OnlineScores.StructuredScoreLayout]::LongPage
+            $document.UseEmbeddedRenderStyle=$true;$document.RenderStyle=[ImageColorChanger.Services.OnlineScores.StructuredScoreRenderStyle]::CreatePreset('standard-4x3-v1')
+            $pages=$document.CreateCanvas([SkiaSharp.SKColors]::Black,$ct)
+            $lyrics=-join @($pages.Elements|Where-Object Kind -eq 'lyric'|ForEach-Object Label)
+            if($spec.ExpectedLyrics -and $lyrics -ne $spec.ExpectedLyrics){throw '歌词访问顺序不符。'}
+            if(@($pages.Elements|Where-Object Kind -eq 'note').Count -ne $actual.Length){throw '路线与绘制音符数量不符。'}
+            foreach($page in $pages){foreach($e in $page.Elements){
+                if($e.Kind -notin @('note','lyric')){continue}
+                $b=$e.Bounds($page.GetEdit($e.Id))
+                if($b.Left -lt -1 -or $b.Top -lt -1 -or $b.Right -gt $page.Width+1 -or $b.Bottom -gt $page.Height+1){throw '路线控制的正文越界。'}
+            }}
+            $routeFixtures.Add([pscustomobject]@{Name=$spec.Name;Pass=$true;Route=$actual;Lyrics=$lyrics;Visits=$visits.Count;Pages=$pages.Count})
+        }catch{$failures.Add([pscustomobject]@{Kind='route-fixture';Name=$spec.Name;Error=$_.Exception.Message})}
+        finally{if($pages){foreach($p in $pages){$p.Dispose()}}}
+    }
+    if($RenderCorpus){
+        $files=@(Get-ChildItem -LiteralPath $CorpusPath -Filter '*.cscore' -File|Sort-Object FullName)
+        if($MaxFiles -gt 0){$files=@($files|Select-Object -First $MaxFiles)}
+        if(!$files.Count){throw '路线语料为空。'}
+        foreach($file in $files){
+            $pages=$null
+            try{
+                $hash=(Get-FileHash -LiteralPath $file.FullName).Hash
+                $d=[ImageColorChanger.Services.OnlineScores.StructuredScoreDocument]::Read($file.FullName)
+                $d.Layout=[ImageColorChanger.Services.OnlineScores.StructuredScoreLayout]::LongPage;$d.CanvasEdits=$null
+                $d.UseEmbeddedRenderStyle=$true;$d.RenderStyle=[ImageColorChanger.Services.OnlineScores.StructuredScoreRenderStyle]::CreatePreset('standard-4x3-v1')
+                $visits=$trace.Invoke($null,@($d.Notation,$ct))
+                $pages=$d.CreateCanvas([SkiaSharp.SKColors]::Black,$ct)
+                $expected=@($visits|Where-Object {$_.Symbol -notmatch '\|' -and $_.Symbol -notin @('8','9')}).Count
+                $actual=@($pages.Elements|Where-Object Kind -eq 'note').Count
+                if($expected -ne $actual){throw '源事件访问数与绘制音符数不一致。'}
+                if((Get-FileHash -LiteralPath $file.FullName).Hash -ne $hash){throw '路线审计改变了原谱。'}
+                foreach($p in $pages){foreach($e in $p.Elements){
+                    if($e.Kind -notin @("note","lyric")){continue}
+                    $b=$e.Bounds($p.GetEdit($e.Id))
+                    if($b.Left -lt -1 -or $b.Top -lt -1 -or $b.Right -gt $p.Width+1 -or $b.Bottom -gt $p.Height+1){throw "长页正文越界"}
+                }}
+                if($InkAudit){foreach($p in $pages){
+                    $ink=$inkType.GetMethod('Analyze').Invoke($null,@($p,$ct))
+                    $inkPages.Add([pscustomobject]@{File=$file.FullName;Result=$ink})
+                    if(!$ink.Complete){throw '路线墨迹审计不完整。'}
+                    if($ink.Collisions.Count){$warnings.Add([pscustomobject]@{Kind='route-ink-review';File=$file.FullName;Collisions=$ink.Collisions})}
+                }}
+                $routeCorpus.Add([pscustomobject]@{File=$file.FullName;SHA256=$hash;Status='Rendered';Visits=$visits.Count;Notes=$actual;Height=$pages[0].Height;Route=$visits})
+            }catch{
+                $cause=$_.Exception;while($cause.InnerException){$cause=$cause.InnerException}
+                $routeCorpus.Add([pscustomobject]@{File=$file.FullName;Status='Rejected';Error=$cause.Message})
+                $warnings.Add([pscustomobject]@{Kind='route-unsupported-review';File=$file.FullName;Error=$cause.Message})
+            }finally{if($pages){foreach($p in $pages){$p.Dispose()}}}
+        }
+    }
+    "ROUTE_FIXTURES=$($routeFixtures.Count) EXPECTED=$($specs.Count) ROUTE_CORPUS=$($routeCorpus.Count) REJECTED=$(@($routeCorpus|Where-Object Status -eq 'Rejected').Count)"
+}
 if($Mode -in @('Fixtures','All')){
     # PowerShell -and/-or must not weaken the page-count-first certificate.
     Add-Type -TypeDefinition 'public sealed class RendererCertificateControl { public object[] Candidates {get;set;} public int CandidatesMeasured {get;set;} public int PageCount {get;set;} public int SemanticBreaks {get;set;} }'
@@ -398,6 +484,7 @@ $watch.Stop()
 $result=[pscustomobject]@{Assembly=$AssemblyPath;AssemblySHA256=(Get-FileHash -LiteralPath $AssemblyPath).Hash;Mode=$Mode;
     Corpus=$CorpusPath;RenderCorpus=[bool]$RenderCorpus;Milliseconds=$watch.Elapsed.TotalMilliseconds;
     Fixtures=$fixtureResults.ToArray();CorpusResults=$corpusResults.ToArray();Failures=$failures.ToArray();Warnings=$warnings.ToArray();
+    RouteFixtures=$routeFixtures.ToArray();RouteCorpus=$routeCorpus.ToArray();
     InkAuditRequested=[bool]$InkAudit;InkAuditAvailable=$null -ne $inkType;InkPages=$inkPages.ToArray();
     InkFixtures=$inkFixtures.ToArray();InkSelfTestsExpected=$inkFixtureExpected;
     InkSelfTestsComplete=[bool]($InkAudit -and $inkFixtures.Count -eq $inkFixtureExpected);

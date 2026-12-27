@@ -22,7 +22,9 @@ namespace ImageColorChanger.Services.OnlineScores
         private const string ArcGeometryRevision = "native-score-v2.52-compact-slur-clearance";
         private const string MeasureGeometryRevision = "native-score-v2.53-corresponding-measure-alignment";
         private const string CompactGridGeometryRevision = "native-score-v2.55-medium-measure-grid";
-        internal const string LongPageGeometryRevision = "native-score-longpage-v2-forward-performance";
+        internal const string LongPageGeometryRevision = "native-score-longpage-v4-shared-performance";
+        internal const string ControlStateLongPageGeometryRevision = "native-score-longpage-v3-control-state";
+        internal const string ForwardLongPageGeometryRevision = "native-score-longpage-v2-forward-performance";
         internal const string SharedLongPageGeometryRevision = "native-score-longpage-v1-shared-source";
         public int SchemaVersion { get; set; } = 1;
         public Dictionary<string, Dictionary<string, StructuredScoreCanvasEdit>> Profiles { get; set; } = new(StringComparer.Ordinal);
@@ -89,6 +91,10 @@ namespace ImageColorChanger.Services.OnlineScores
             {
                 string shared = GeometryKey(SharedLongPageGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, null);
                 if (document.CanvasEdits?.HasEdits(shared) == true) return shared;
+                string forward = GeometryKey(ForwardLongPageGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, null);
+                if (document.CanvasEdits?.HasEdits(forward) == true) return forward;
+                string control = GeometryKey(ControlStateLongPageGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, null);
+                if (document.CanvasEdits?.HasEdits(control) == true) return control;
                 return GeometryKey(LongPageGeometryRevision, document.Notation, style, renderChords ?? document.EffectiveRenderChords, document.Layout, null);
             }
             return style?.Snapshot.CompactNoteLayout == true && style.Snapshot.UniformNoteSpacing
@@ -128,6 +134,10 @@ namespace ImageColorChanger.Services.OnlineScores
             => key != null && HasEdits(key) && key != GeometryKey(LongPageGeometryRevision, source, style, chords, StructuredScoreLayout.LongPage, null);
         internal bool UsesSharedLongPageGeometry(string source, StructuredScoreRenderStyle style, bool chords, string key)
             => key != null && HasEdits(key) && key == GeometryKey(SharedLongPageGeometryRevision, source, style, chords, StructuredScoreLayout.LongPage, null);
+        internal bool UsesForwardLongPageGeometry(string source, StructuredScoreRenderStyle style, bool chords, string key)
+            => key != null && HasEdits(key) && key == GeometryKey(ForwardLongPageGeometryRevision, source, style, chords, StructuredScoreLayout.LongPage, null);
+        internal bool UsesControlStateLongPageGeometry(string source, StructuredScoreRenderStyle style, bool chords, string key)
+            => key != null && HasEdits(key) && key == GeometryKey(ControlStateLongPageGeometryRevision, source, style, chords, StructuredScoreLayout.LongPage, null);
         public void CapturePortable(StructuredScoreDocument document, IReadOnlyList<StructuredScoreCanvasPage> pages, SKColor background, CancellationToken ct)
         {
             var profileKey = document.CanvasProfileKey();
