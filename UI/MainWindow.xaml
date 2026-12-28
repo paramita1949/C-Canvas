@@ -1715,7 +1715,21 @@
                         <Button x:Name="StructuredScorePaginatedButton" Content="分页" Tag="0" Padding="10,4"
                                 ToolTip="双击锁定，当前文件夹之后默认使用分页" PreviewMouseLeftButtonDown="StructuredScorePaginated_PreviewMouseLeftButtonDown"
                                 Click="StructuredScoreLayout_Click"/>
-                        <Button x:Name="StructuredScoreLongButton" Content="长页" Tag="2" Padding="10,4" Margin="4,0" Click="StructuredScoreLayout_Click"/>
+                        <StackPanel Orientation="Horizontal" Margin="4,0">
+                            <Button x:Name="StructuredScoreLongButton" Content="长页" Tag="2" Padding="10,4" Click="StructuredScoreLayout_Click"
+                                    ToolTip="长页显示方式；点击箭头或右键选择">
+                                <Button.ContextMenu>
+                                    <ContextMenu Placement="Bottom" MinWidth="158" FontFamily="Microsoft YaHei UI" FontSize="13"
+                                                 Foreground="{DynamicResource BrushMediaDialogText}" Background="{DynamicResource BrushMediaDialogSurface}"
+                                                 Opened="StructuredScoreLongMenu_Opened">
+                                        <MenuItem Header="演唱展开" Tag="0" IsCheckable="True" Click="StructuredScoreLongMode_Click"/>
+                                        <MenuItem Header="合谱显示" Tag="1" IsCheckable="True" Click="StructuredScoreLongMode_Click"/>
+                                    </ContextMenu>
+                                </Button.ContextMenu>
+                            </Button>
+                            <Button x:Name="StructuredScoreLongModeButton" Content="▾" Padding="6,4" MinWidth="24"
+                                    ToolTip="选择长页显示方式" AutomationProperties.Name="长页显示方式" Click="StructuredScoreLongMenu_Click"/>
+                        </StackPanel>
                         <Button x:Name="StructuredScoreCombinedButton" Content="合页" Tag="1" IsEnabled="False" Padding="10,4" Click="StructuredScoreLayout_Click"/>
                         <Button x:Name="StructuredScorePresetButton" Margin="4,0,0,0" Padding="10,4" ContextMenuService.IsEnabled="False"
                                 ToolTip="切换当前文件夹排版方案" AutomationProperties.Name="布局" Click="StructuredScorePreset_Click"

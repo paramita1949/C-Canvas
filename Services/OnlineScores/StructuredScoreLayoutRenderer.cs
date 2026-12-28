@@ -8,6 +8,7 @@ using SkiaSharp;
 namespace ImageColorChanger.Services.OnlineScores
 {
     public enum StructuredScoreLayout { Paginated, Combined, LongPage }
+    public enum StructuredScoreLongPageMode { Performance, SharedScore }
 
     /// <summary>使用解析器的完整音乐系统作为分页单位，不扫描像素猜测切割位置。</summary>
     public static class StructuredScoreLayoutRenderer
@@ -264,13 +265,13 @@ namespace ImageColorChanger.Services.OnlineScores
         }
 
         public static IReadOnlyList<string> Render(string source, StructuredScoreLayout layout, string outputDirectory, CancellationToken ct, int[][] pageLines = null,
-            SKColor? textColor = null, SKColor? backgroundColor = null, bool ignoreSourcePageBreaks = false, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool transparentSurface = false, StructuredScoreCanvasEdits canvasEdits = null, string canvasProfile = null, SKColor? lyricColor = null)
-            => RenderCore(source, layout, outputDirectory, ct, pageLines, textColor, backgroundColor, ignoreSourcePageBreaks, null, renderChords: renderChords, renderStyle: renderStyle, transparentSurface:transparentSurface, canvasEdits:canvasEdits, canvasProfile:canvasProfile, lyricColor:lyricColor);
+            SKColor? textColor = null, SKColor? backgroundColor = null, bool ignoreSourcePageBreaks = false, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool transparentSurface = false, StructuredScoreCanvasEdits canvasEdits = null, string canvasProfile = null, SKColor? lyricColor = null, StructuredScoreLongPageMode longPageMode = StructuredScoreLongPageMode.Performance)
+            => RenderCore(source, layout, outputDirectory, ct, pageLines, textColor, backgroundColor, ignoreSourcePageBreaks, null, renderChords: renderChords, renderStyle: renderStyle, transparentSurface:transparentSurface, canvasEdits:canvasEdits, canvasProfile:canvasProfile, lyricColor:lyricColor, longPageMode:longPageMode);
 
         internal static IReadOnlyList<string> RenderProgressively(string source, StructuredScoreLayout layout, string outputDirectory, CancellationToken ct,
             int[][] pageLines, SKColor textColor, SKColor backgroundColor, bool ignoreSourcePageBreaks, Action<IReadOnlyList<string>, int> pageReady,
-            Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady = null, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool transparentSurface = false, int preferredPage = 0, StructuredScoreCanvasEdits canvasEdits = null, string canvasProfile = null, SKColor? lyricColor = null)
-            => RenderCore(source, layout, outputDirectory, ct, pageLines, textColor, backgroundColor, ignoreSourcePageBreaks, pageReady, firstBitmapReady, renderChords, renderStyle, transparentSurface, preferredPage, canvasEdits:canvasEdits, canvasProfile:canvasProfile, lyricColor:lyricColor);
+            Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady = null, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool transparentSurface = false, int preferredPage = 0, StructuredScoreCanvasEdits canvasEdits = null, string canvasProfile = null, SKColor? lyricColor = null, StructuredScoreLongPageMode longPageMode = StructuredScoreLongPageMode.Performance)
+            => RenderCore(source, layout, outputDirectory, ct, pageLines, textColor, backgroundColor, ignoreSourcePageBreaks, pageReady, firstBitmapReady, renderChords, renderStyle, transparentSurface, preferredPage, canvasEdits:canvasEdits, canvasProfile:canvasProfile, lyricColor:lyricColor, longPageMode:longPageMode);
 
         internal static IReadOnlyList<StructuredScoreCanvasPage> CreateCanvas(StructuredScoreDocument document, SKColor color, CancellationToken ct, SKColor? lyricColor = null)
         {
@@ -284,7 +285,7 @@ namespace ImageColorChanger.Services.OnlineScores
             {
                 RenderCore(document.Notation, document.Layout, "canvas-scene", ct, plan, color, SKColors.Transparent, manual, null,
                     renderChords:renderChords, renderStyle:style, transparentSurface:true, sceneReady:pages.Add,
-                    canvasEdits:document.CanvasEdits, canvasProfile:StructuredScoreCanvasEdits.Key(document, style, renderChords), lyricColor:lyricColor);
+                    canvasEdits:document.CanvasEdits, canvasProfile:StructuredScoreCanvasEdits.Key(document, style, renderChords), lyricColor:lyricColor, longPageMode:document.EffectiveLongPageMode);
                 return pages.OrderBy(p => p.PageIndex).ToArray();
             }
             catch { foreach (var page in pages) page.Dispose(); throw; }
@@ -292,7 +293,7 @@ namespace ImageColorChanger.Services.OnlineScores
 
         private static IReadOnlyList<string> RenderCore(string source, StructuredScoreLayout layout, string outputDirectory, CancellationToken ct, int[][] pageLines,
             SKColor? textColor, SKColor? backgroundColor, bool ignoreSourcePageBreaks, Action<IReadOnlyList<string>, int> pageReady,
-            Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady = null, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool transparentSurface = false, int preferredPage = 0, Action<StructuredScoreCanvasPage> sceneReady = null, StructuredScoreCanvasEdits canvasEdits = null, string canvasProfile = null, SKColor? lyricColor = null)
+            Action<IReadOnlyList<string>, int, SKBitmap> firstBitmapReady = null, bool renderChords = false, StructuredScoreRenderStyle renderStyle = null, bool transparentSurface = false, int preferredPage = 0, Action<StructuredScoreCanvasPage> sceneReady = null, StructuredScoreCanvasEdits canvasEdits = null, string canvasProfile = null, SKColor? lyricColor = null, StructuredScoreLongPageMode longPageMode = StructuredScoreLongPageMode.Performance)
         {
             renderStyle=AdaptiveScoreLayoutPlanner.ResolveStyle(source,layout,ct,renderChords,StructuredScoreRenderStyle.ForCurrentEngine(renderStyle));renderStyle?.Validate();
             float Scale=OutputScale(renderStyle);
@@ -314,6 +315,7 @@ namespace ImageColorChanger.Services.OnlineScores
                 currentScene = capture ? new StructuredScoreCanvasPage(renderStyle?.Snapshot.PageWidth ?? Width, height) : null;
                 return StructuredScoreLayoutRenderer.NewBitmap(height,renderStyle,transparentSurface);
             }
+            if (!Enum.IsDefined(longPageMode)) throw new ScoreIntegrationException("未知长页显示方式。");
             if (!Enum.IsDefined(layout)) throw new ScoreIntegrationException("未知歌谱版式。");
             ct.ThrowIfCancellationRequested(); if (sceneReady == null) Directory.CreateDirectory(outputDirectory);
             bool legacyLongPage = layout == StructuredScoreLayout.LongPage &&
@@ -324,9 +326,9 @@ namespace ImageColorChanger.Services.OnlineScores
                 canvasEdits?.UsesForwardLongPageGeometry(source, renderStyle, renderChords, canvasProfile) == true;
             bool legacyControlFlow = layout == StructuredScoreLayout.LongPage &&
                 canvasEdits?.UsesControlStateLongPageGeometry(source, renderStyle, renderChords, canvasProfile) == true;
-            bool longPageFlow = layout == StructuredScoreLayout.LongPage && (!legacyLongPage || legacyForwardFlow || legacyControlFlow);
+            bool longPageFlow = layout == StructuredScoreLayout.LongPage && longPageMode == StructuredScoreLongPageMode.Performance && (!legacyLongPage || legacyForwardFlow || legacyControlFlow);
             // New long pages follow performance order; old nonempty profiles keep exact ownership.
-            bool sharedSource = layout == StructuredScoreLayout.Combined || layout == StructuredScoreLayout.LongPage && (!legacyLongPage || sharedLongPage || legacyForwardFlow || legacyControlFlow);
+            bool sharedSource = layout == StructuredScoreLayout.Combined || layout == StructuredScoreLayout.LongPage && (longPageMode == StructuredScoreLongPageMode.SharedScore || !legacyLongPage || sharedLongPage || legacyForwardFlow || legacyControlFlow);
             int count = sharedSource ? 1 : ExtendedScoreNotationRenderer.VerseCount(source, ct);
             // 普通逐节分页只先量全部节的边界；后续节到实际输出时才绘制，不阻塞首页。
             // 跨节手动分页和长页需要联合绘制，仍保留完整记录路径。

@@ -31,6 +31,18 @@ namespace ImageColorChanger.Services.OnlineScores
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public StructuredScorePortableCanvas Portable { get; set; }
         public StructuredScoreCanvasEdits Clone() => JsonSerializer.Deserialize<StructuredScoreCanvasEdits>(JsonSerializer.Serialize(this));
+        /// <summary>各长页模式的便携外观分别保留；Legacy槽保留未显式选模式的旧谱。</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string, StructuredScorePortableCanvas> LongPagePortableCanvases { get; set; }
+
+        internal void SwitchLongPagePortable(StructuredScoreLongPageMode? before, StructuredScoreLongPageMode after)
+        {
+            string previous = before?.ToString() ?? "Legacy", next = after.ToString();
+            if (previous == next) return;
+            LongPagePortableCanvases ??= new(StringComparer.Ordinal);
+            if (Portable?.Layout == StructuredScoreLayout.LongPage) LongPagePortableCanvases[previous] = Portable;
+            Portable = LongPagePortableCanvases.TryGetValue(next, out var stored) ? stored : null;
+        }
         public void Validate()
         {
             if (SchemaVersion is not (1 or 2) || Profiles == null || Profiles.Count > 32)
@@ -48,6 +60,18 @@ namespace ImageColorChanger.Services.OnlineScores
                 }
             }
             Portable?.Validate();
+            if (LongPagePortableCanvases != null)
+            {
+                if (LongPagePortableCanvases.Count > 3) throw new ScoreIntegrationException("长页便携方案数量无效。");
+                foreach (var pair in LongPagePortableCanvases)
+                {
+                    if (pair.Key is not ("Legacy" or "Performance" or "SharedScore") || pair.Value == null ||
+                        pair.Value.Layout != StructuredScoreLayout.LongPage ||
+                        pair.Key != (pair.Value.LongPageMode?.ToString() ?? "Legacy"))
+                        throw new ScoreIntegrationException("长页便携方案与显示方式不一致。");
+                    pair.Value.Validate();
+                }
+            }
             if (JsonSerializer.SerializeToUtf8Bytes(this).Length > StructuredScorePortableCanvas.MaxBytes)
                 throw new ScoreIntegrationException("画布编辑数据过大，请减少保存的方案。");
         }
@@ -62,6 +86,10 @@ namespace ImageColorChanger.Services.OnlineScores
             if (document.CanvasEdits?.Portable?.Matches(document) == true) return document.CanvasEdits.Portable.ProfileKey;
             object plan = document.Layout == StructuredScoreLayout.Paginated && document.PageLinesManual == true ? document.PageLines :
                 document.Layout == StructuredScoreLayout.Combined && document.CombinedPageLinesManual == true ? document.CombinedPageLines : null;
+            // Explicit modes own independent manual geometry; never reuse an old mode's edits.
+            if (document.Layout == StructuredScoreLayout.LongPage && document.LongPageMode.HasValue)
+                return GeometryKey(LongPageGeometryRevision + "|mode=" + document.LongPageMode.Value, document.Notation,
+                    style, renderChords ?? document.EffectiveRenderChords, document.Layout, null);
             if (style?.IsAdaptive == true)
             {
                 var adaptive = AdaptiveScoreLayoutPlanner.CreatePlan(document.Notation, document.Layout, CancellationToken.None, renderChords ?? document.EffectiveRenderChords, style);
@@ -131,7 +159,8 @@ namespace ImageColorChanger.Services.OnlineScores
                 style.Snapshot.MaximumBandsPerPage > 5 && style.Snapshot.MaximumHorizontalExpansion > 0 &&
                 key == GeometryKey(MeasureGeometryRevision, source, style, chords, layout, manualPlan);
         internal bool UsesLegacyLongPageGeometry(string source, StructuredScoreRenderStyle style, bool chords, string key)
-            => key != null && HasEdits(key) && key != GeometryKey(LongPageGeometryRevision, source, style, chords, StructuredScoreLayout.LongPage, null);
+            => key != null && HasEdits(key) && key != GeometryKey(LongPageGeometryRevision, source, style, chords, StructuredScoreLayout.LongPage, null) &&
+                key != GeometryKey(LongPageGeometryRevision + "|mode=" + StructuredScoreLongPageMode.Performance, source, style, chords, StructuredScoreLayout.LongPage, null);
         internal bool UsesSharedLongPageGeometry(string source, StructuredScoreRenderStyle style, bool chords, string key)
             => key != null && HasEdits(key) && key == GeometryKey(SharedLongPageGeometryRevision, source, style, chords, StructuredScoreLayout.LongPage, null);
         internal bool UsesForwardLongPageGeometry(string source, StructuredScoreRenderStyle style, bool chords, string key)
@@ -142,7 +171,7 @@ namespace ImageColorChanger.Services.OnlineScores
         {
             var profileKey = document.CanvasProfileKey();
             var portable = new StructuredScorePortableCanvas { NotationHash = StructuredScorePortableCanvas.Hash(document.Notation),
-                Layout = document.Layout, ProfileKey = profileKey, Background = $"#{background.Red:X2}{background.Green:X2}{background.Blue:X2}" };
+                Layout = document.Layout, LongPageMode = document.LongPageMode, ProfileKey = profileKey, Background = $"#{background.Red:X2}{background.Green:X2}{background.Blue:X2}" };
             foreach (var page in pages)
             {
                 ct.ThrowIfCancellationRequested();
@@ -185,14 +214,16 @@ namespace ImageColorChanger.Services.OnlineScores
         public int Version { get; set; } = 1;
         public string NotationHash { get; set; }
         public StructuredScoreLayout Layout { get; set; }
+        public StructuredScoreLongPageMode? LongPageMode { get; set; }
         public string ProfileKey { get; set; }
         public string Background { get; set; }
         public List<StructuredScorePortablePage> Pages { get; set; } = new();
         internal static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
-        internal bool Matches(StructuredScoreDocument document) => Layout == document.Layout && NotationHash == Hash(document.Notation);
+        internal bool Matches(StructuredScoreDocument document) => Layout == document.Layout && NotationHash == Hash(document.Notation) &&
+            (Layout != StructuredScoreLayout.LongPage || LongPageMode == document.LongPageMode);
         public void Validate()
         {
-            if (Version != 1 || NotationHash?.Length != 64 || ProfileKey?.Length != 64 || !Enum.IsDefined(Layout) || Pages == null || Pages.Count is < 1 or > 128)
+            if (Version != 1 || NotationHash?.Length != 64 || ProfileKey?.Length != 64 || !Enum.IsDefined(Layout) || LongPageMode.HasValue && !Enum.IsDefined(LongPageMode.Value) || Pages == null || Pages.Count is < 1 or > 128)
                 throw new ScoreIntegrationException("便携画布版本或页面身份无效。");
             StructuredScoreDocument.ParseTextColor(Background);
             long pixels = 0, bytes = 0, elementPixels = 0; int count = 0;

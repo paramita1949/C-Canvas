@@ -963,7 +963,7 @@ namespace ImageColorChanger.UI
         private bool StructuredScoreContentChanged(StructuredScoreDocument document) =>
             System.Text.Json.JsonSerializer.Serialize(_structuredScore?.CanvasEdits)!=System.Text.Json.JsonSerializer.Serialize(document.CanvasEdits) ||
             System.Text.Json.JsonSerializer.Serialize(_structuredScore?.RenderStyle)!=System.Text.Json.JsonSerializer.Serialize(document.RenderStyle) ||
-            _structuredScore?.Notation != document.Notation || _structuredScore?.TextColor != document.TextColor ||
+            _structuredScore?.Notation != document.Notation || _structuredScore?.LongPageMode != document.LongPageMode || _structuredScore?.TextColor != document.TextColor ||
             _structuredScore?.PageLinesManual != document.PageLinesManual || _structuredScore?.CombinedPageLinesManual != document.CombinedPageLinesManual ||
             System.Text.Json.JsonSerializer.Serialize(_structuredScore?.PageLines) != System.Text.Json.JsonSerializer.Serialize(document.PageLines) ||
             System.Text.Json.JsonSerializer.Serialize(_structuredScore?.CombinedPageLines) != System.Text.Json.JsonSerializer.Serialize(document.CombinedPageLines);
@@ -975,10 +975,21 @@ namespace ImageColorChanger.UI
                 System.Text.Json.JsonSerializer.Serialize(_structuredScore.RenderStyle) != System.Text.Json.JsonSerializer.Serialize(document.RenderStyle)) &&
                 DatabaseManagerService.GetDbContext().Keyframes.Any(k => k.ImageId == _currentImageId))
             { ShowStatus("长页已有关键帧，修改谱文或几何排版前请清除旧坐标；版式切换不受限制。"); return false; }
+            // Existing pixel keyframes have no mode ownership in the database. Do not silently
+            // apply them to another geometry or delete them; block this change only.
+            bool longModeChanged = _structuredScore.LongPageMode != document.LongPageMode;
+            if (longModeChanged && _currentImageId > 0 && DatabaseManagerService.GetDbContext().Keyframes.Any(k => k.ImageId == _currentImageId))
+            { ShowStatus("此谱已有关键帧，暂不能切换长页显示方式；请先另存歌谱，旧关键帧保持不变。"); return false; }
             string anchor = _structuredScoreAnchor; long version = _structuredScoreVersion, request = ++_structuredSwitchVersion;
             string source = StructuredScoreDocument.IsScoreFile(anchor) ? anchor : Path.ChangeExtension(anchor, StructuredScoreDocument.Extension);
             try
             {
+                if (longModeChanged)
+                {
+                    await StopStructuredScoreTransportAsync();
+                    await StopCompositePlaybackAsync();
+                    if (version != _structuredScoreVersion || request != _structuredSwitchVersion || _imagePath != anchor) return false;
+                }
                 // 先取消旧编辑会话，再生成新结果；不能生成后取消，否则新结果的冷页也会被取消。
                 if (StructuredScoreContentChanged(document)) ResetStructuredViews();
                 var view = await GetStructuredViewAsync(document);
@@ -1004,7 +1015,7 @@ namespace ImageColorChanger.UI
                 }
                 finally { _structuredWriteGate.Release(); }
                 if (version != _structuredScoreVersion || request != _structuredSwitchVersion || _imagePath != anchor) return true;
-                bool changed = _structuredScore?.Layout != view.Document.Layout;
+                bool changed = _structuredScore?.Layout != view.Document.Layout || longModeChanged;
                 if (!ShowStructuredScorePage(view, page, changed, sourceChanged: true)) return false;
                 WarmStructuredViews(view);
                 return true;
@@ -1025,6 +1036,9 @@ namespace ImageColorChanger.UI
                     ? "当前文件夹已锁定默认分页；双击取消锁定"
                     : "双击锁定，当前文件夹之后默认使用分页";
             }
+            if (StructuredScoreLongButton != null)
+                StructuredScoreLongButton.Content = layout == StructuredScoreLayout.LongPage
+                    ? (_structuredScore?.EffectiveLongPageMode == StructuredScoreLongPageMode.SharedScore ? "长页·合谱" : "长页·展开") : "长页";
             if (_structuredButtonLayout == layout && _structuredButtonCanCombine == canCombine) return;
             _structuredButtonLayout = layout;
             _structuredButtonCanCombine = canCombine;
@@ -1052,6 +1066,34 @@ namespace ImageColorChanger.UI
                 return;
             }
             await ApplyStructuredScoreAsync(document);
+        }
+        private void StructuredScoreLongMenu_Click(object sender, RoutedEventArgs e)
+        {
+            if (_structuredScore == null || StructuredScoreBar?.IsEnabled != true) return;
+            var menu = StructuredScoreLongButton.ContextMenu;
+            menu.PlacementTarget = StructuredScoreLongButton;
+            menu.IsOpen = true;
+        }
+        private void StructuredScoreLongMenu_Opened(object sender, RoutedEventArgs e)
+        {
+            if (sender is not System.Windows.Controls.ContextMenu menu) return;
+            bool enabled = _structuredScore != null && StructuredScoreBar?.IsEnabled == true;
+            foreach (var item in menu.Items.OfType<System.Windows.Controls.MenuItem>())
+            {
+                item.IsEnabled = enabled;
+                item.IsChecked = enabled && (int)_structuredScore.EffectiveLongPageMode == int.Parse((string)item.Tag);
+            }
+        }
+        private async void StructuredScoreLongMode_Click(object sender, RoutedEventArgs e)
+        {
+            if (_structuredScore == null || StructuredScoreBar?.IsEnabled != true ||
+                sender is not System.Windows.Controls.MenuItem { IsEnabled: true } item) return;
+            var mode = (StructuredScoreLongPageMode)int.Parse((string)item.Tag);
+            if (_structuredScore.Layout == StructuredScoreLayout.LongPage && _structuredScore.LongPageMode == mode && !_structuredShowingImage) return;
+            var document = CloneStructuredScore(_structuredScore);
+            document.Layout = StructuredScoreLayout.LongPage; document.SetLongPageMode(mode); document.Page = 0;
+            if (await ApplyStructuredScoreAsync(document))
+                ShowStatus(mode == StructuredScoreLongPageMode.SharedScore ? "已切换为合谱长页" : "已切换为演唱展开长页");
         }
         private async void StructuredScorePaginated_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
         {
@@ -1173,7 +1215,7 @@ namespace ImageColorChanger.UI
         {
             Id = source.Id, Title = source.Title, Notation = source.Notation, ShigebenId = source.ShigebenId,
             CanvasEdits = source.CanvasEdits?.Clone(),
-            NotationType = source.NotationType, Layout = source.Layout, Page = source.Page,
+            NotationType = source.NotationType, Layout = source.Layout, LongPageMode = source.LongPageMode, Page = source.Page,
             ManualPaginationProfiles = source.ManualPaginationProfiles,
             UseEmbeddedRenderStyle = source.UseEmbeddedRenderStyle,
             RenderStyle=source.RenderStyle?.Clone(), OriginPath=source.OriginPath, ExpectedNotation=source.ExpectedNotation, ExtensionData=source.ExtensionData==null?null:new(source.ExtensionData), PageLinesGeometryKey=source.PageLinesGeometryKey, CombinedPageLinesGeometryKey=source.CombinedPageLinesGeometryKey,

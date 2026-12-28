@@ -697,7 +697,7 @@ namespace ImageColorChanger.UI
                 ManualPaginationProfiles = notation == _original.Notation ? _original.ManualPaginationProfiles : null,
                 UseEmbeddedRenderStyle=_original.UseEmbeddedRenderStyle,
                 RenderStyle=_configModel.DisplayStyle, RenderStyleOverride=_configModel.DisplayStyle, OriginPath=_original.OriginPath, ExpectedNotation=_original.ExpectedNotation??_original.Notation, ExtensionData=_original.ExtensionData==null?null:new(_original.ExtensionData), PageLinesGeometryKey=_pageLinesGeometryKey, CombinedPageLinesGeometryKey=_combinedPageLinesGeometryKey,
-                NotationType = _original.NotationType, TextColor = _original.TextColor, RenderChords = _original.RenderChords, RenderChordsOverride = Core.ConfigManager.Instance.StructuredScoreRenderChords, Layout = layout, Page = _previewPage, RenderRevision = _original.RenderRevision, PreferredOpeningLayout = _original.PreferredOpeningLayout,
+                NotationType = _original.NotationType, TextColor = _original.TextColor, RenderChords = _original.RenderChords, RenderChordsOverride = Core.ConfigManager.Instance.StructuredScoreRenderChords, Layout = layout, LongPageMode = _original.LongPageMode, Page = _previewPage, RenderRevision = _original.RenderRevision, PreferredOpeningLayout = _original.PreferredOpeningLayout,
                 PageLinesManual = _pageLinesManual, CombinedPageLinesManual = _combinedPageLinesManual,
                 PageLines = _pageLines?.Select(p => p.ToArray()).ToArray(), CombinedPageLines = _combinedPageLines?.ToArray() };
             if (readNumbers && layout != StructuredScoreLayout.LongPage)
@@ -864,7 +864,7 @@ namespace ImageColorChanger.UI
                     if (persist)
                     {
                         _writing = true; _status.Text = "正在自动保存分页脚本…";
-                        var cuts=new StructuredScoreDocument{Id=document.Id,Title=document.Title,Notation=document.Notation,ShigebenId=document.ShigebenId,NotationType=document.NotationType,Layout=document.Layout,Page=document.Page,
+                        var cuts=new StructuredScoreDocument{Id=document.Id,Title=document.Title,Notation=document.Notation,ShigebenId=document.ShigebenId,NotationType=document.NotationType,Layout=document.Layout,LongPageMode=document.LongPageMode,Page=document.Page,
                             CanvasEdits=_original.CanvasEdits?.Clone(),
                             ExpectedNotation=_original.ExpectedNotation??_original.Notation,ExtensionData=_original.ExtensionData,
                             ManualPaginationProfiles = document.ManualPaginationProfiles,
