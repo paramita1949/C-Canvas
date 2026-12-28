@@ -1037,8 +1037,8 @@ namespace ImageColorChanger.UI
                     : "双击锁定，当前文件夹之后默认使用分页";
             }
             if (StructuredScoreLongButton != null)
-                StructuredScoreLongButton.Content = layout == StructuredScoreLayout.LongPage
-                    ? (_structuredScore?.EffectiveLongPageMode == StructuredScoreLongPageMode.SharedScore ? "长页·合谱" : "长页·展开") : "长页";
+                StructuredScoreLongButtonText.Text = layout == StructuredScoreLayout.LongPage &&
+                    _structuredScore?.EffectiveLongPageMode == StructuredScoreLongPageMode.SharedScore ? "合谱" : "长页";
             if (_structuredButtonLayout == layout && _structuredButtonCanCombine == canCombine) return;
             _structuredButtonLayout = layout;
             _structuredButtonCanCombine = canCombine;
@@ -1067,6 +1067,27 @@ namespace ImageColorChanger.UI
             }
             await ApplyStructuredScoreAsync(document);
         }
+        private async void StructuredScoreLongButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_structuredScore == null || StructuredScoreBar?.IsEnabled != true ||
+                sender is not System.Windows.Controls.Button button || !button.IsEnabled) return;
+            if (_structuredShowingImage)
+            {
+                await RestoreStructuredScoreCodeAsync();
+                return;
+            }
+            if (_structuredScore.Layout == StructuredScoreLayout.LongPage)
+            {
+                StructuredScoreLongMenu_Click(button, e);
+                return;
+            }
+
+            var document = CloneStructuredScore(_structuredScore);
+            document.Layout = StructuredScoreLayout.LongPage;
+            document.Page = 0;
+            await ApplyStructuredScoreAsync(document);
+        }
+
         private void StructuredScoreLongMenu_Click(object sender, RoutedEventArgs e)
         {
             if (_structuredScore == null || StructuredScoreBar?.IsEnabled != true) return;

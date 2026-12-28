@@ -324,7 +324,7 @@ SKILLS原位增加Routes模式、route-fixtures.json、主动反例及未来渲�
 ### 长页显示方式切换
 
 - StructuredScoreDocument.LongPageMode为可空枚举Performance / SharedScore，每份.cscore / 内嵌PNG随文件保存；缺省仍为演唱展开，null保留旧人工profile兼容路径，不改变旧谱文。SetLongPageMode是交互切换入口，不从按钮文案反推状态。
-- “长页”主按钮恢复上次方式，箭头与右键共用两项菜单；选中时显示“长页·展开／长页·合谱”，菜单勾选当前方式。菜单可从分页进入长页，分页／合页本身规则不变。编辑器构建、渲染快照与保存克隆同步携带状态。
+- “长页／合谱”共用一个主按钮：分页或合页状态显示“长页”，长页的合谱方式显示“合谱”；按钮内嵌下拉箭头，左键在长页中展开两项菜单，右键也可打开，菜单使用统一紧凑样式并勾选当前方式。菜单可从分页直接进入长页，分页／合页本身规则不变。编辑器构建、渲染快照与保存克隆同步携带状态。
 - 两种方式复用StructuredScoreLayoutRenderer.RenderCore → RecordCore：Performance使用既有演唱事件状态机，SharedScore用共享谱记录、verseIndex=null且不展开路线。主显示、原生Canvas、导出、渐进生成都传递同一模式，没有新增UI分页或像素合并算法。
 - CacheKey、CanvasProfileKey按显式方式隔离；旧非空人工几何保持原归属。LongPagePortableCanvases的Legacy／Performance／SharedScore槽保留各自便携外观，切换不会删除旧方案，也不能将另一方式的冻结像素套用过来；总大小仍服从原16MiB上限。
 - 切换前停止录制／播放与合成播放，成功时重置视图位置。现有数据库关键帧只有一套像素坐标，没有模式字段：本轮选择保护性限制，有关键帧时拒绝改变长页方式并提示另存，既有坐标不会删除；不要声称已支持两套关键帧自由切换。分页与长页原来的切换规则保留。
