@@ -3,8 +3,8 @@
 ## 用户入口
 
 1. 登录当前账号后进入 文件 → MCP；未登录时隐藏入口，已登录但授权未就绪时置灰，可用模块按账号许可开放。
-2. 连接模式固定为“本机（127.0.0.1）”，无需选择网卡，点“启用”。首次及旧配置默认关闭，成功启用后下次启动自动恢复。
-3. 默认地址为 `http://127.0.0.1:8765/mcp`，已有自定义端口则保留；点“复制配置信息给 AI”取得 URL 和 Bearer 令牌。
+2. 连接页直接显示127.0.0.1和当前所有可用私网IPv4地址，只保留启停和复制按钮；没有模式/网卡选择/手填地址。启用时同时监听这些精确地址，下次启动重新枚举。
+3. 默认地址为 `http://127.0.0.1:8765/mcp`，已有端口保留；一键复制标准mcpServers.yongmu与endpoint_candidates，AI按自身所在电脑从候选中选地址，所有地址共用Bearer。
 4. 在支持 Streamable HTTP 的 MCP 客户端中配置连接。点“停用”或退出主程序停止监听；普通重启保留令牌。
 
 顶部切换连接、功能模块、使用说明、KEY 管理。说明嵌入当前窗口，KEY 重置采用窗口内二次确认，不再另开说明或确认表单。
@@ -17,8 +17,7 @@
 `%LOCALAPPDATA%\CanvasCast\Automation\mcp-connection.dat`。同一记录的 EnabledOnStartup 保存启用偏好，EnabledModules 保存模块 ID 白名单（缺失用默认，空数组全部关闭）。
 MainWindow 首次 ContentRendered → RestoreCanvasMcp → 只读 Preferences；先应用模块，再按偏好启动。成功监听后 RememberEndpoint 原子保存地址、端口和启用状态。
 退出 Stop 仅释放本次服务；手动 Disable 先 Stop 再清除偏好，写失败提示仍可能自动启用。自动启动失败可重试或取消自动启用。重置 KEY 同时清除自动启用，正常保留模块选择。
-本机地址不随 Wi-Fi、DHCP、网卡或网络切换变化。旧私网地址配置仍可读取，成功启用后迁移为 `127.0.0.1`，保留已有端口；账号绑定安全迁移会轮换KEY；
-旧客户端只需更新一次 URL。默认端口 8765，已有明确配置的端口继续使用。端口被占用时明确报错，不静默改用随机端口、不改写保存配置。
+本机回环不随Wi-Fi/DHCP变化；不新增连接模式、网卡ID或地址字段，DPAPI记录与旧字段保持原样，仅成功启动后保留原端口/KEY和启用偏好。账号绑定迁移仍独立轮换KEY；地址变化不轮换同账号KEY。默认端口8765，任一地址端口占用整体回滚，不换随机端口，启动失败不改偏好。
 
 “重置访问令牌”需要用户确认，成功后持久保存新令牌并关闭现有服务；旧客户端须重新配置。
 取消不写入、不停止服务。普通读取遇到损坏不会悄悄生成新令牌，显式重置可修复损坏；写入失败不报告重置成功。
@@ -26,6 +25,13 @@ MainWindow 首次 ContentRendered → RestoreCanvasMcp → 只读 Preferences；
 复制令牌仍是安全敏感操作；本机模式不取消 Bearer 校验或现有账号功能许可。
 
 连接页使用独立的启用/停用按钮与“复制配置信息给 AI”按钮；状态取自 IsRunning。KEY 不明文展示。Esc 优先取消重置，关闭窗口不停止服务。
+
+### 直接地址展示与监听
+
+MainWindow.UpdateCanvasMcpState/ShowCanvasMcpConnectionWindow → Host.ConnectionAddresses → 当前127.0.0.1及活跃网卡私网IPv4，停用时按保存端口展示；运行时仅展示已监听且仍存在的地址。Window.UpdateState写入只读多行EndpointBox，无下拉或手填输入。
+Host.Start → CurrentAddresses去重 → LocalServer主回环及AdditionalBindAddresses → 同一端口并行精确监听 → 全部成功才RememberEndpoint和发布运行状态。任何绑定失败释放全部已启动监听，不绑定0.0.0.0，不改防火墙；所有监听共享16个活跃客户槽，空闲地址不占配额。ReadRequestAsync用真实LocalEndPoint验证Host/Origin，各地址均保留Bearer/账号和原会话校验。
+Host.CreateConnectionText → mcpServers.yongmu（默认回环）及endpoint_candidates（全部当前真实监听地址），AI自行选用。消失的网卡地址不再复制；新增网卡需停用再启用才能监听，不使用地址轮询/持久化模式/网卡状态机。明确127只指向客户端本机，跨电脑/子网需路由和防火墙可达。
+验证：主工程0错误/2条既有WFAC010；直接地址43项、原认证43项和客户模块UI88项通过。本机真实192.168.18.7与127.0.0.1均通过HTTP/MCP协议，验证同KEY、Host/Origin、退出阻断、去重/重启/缺失网卡、绑定失败释放、整段复制、默认/最小UI无模式控件；已目视核对。另一台电脑、跨子网路由及防火墙实机未验收，不自动升版/安装/发布。
 
 ### 功能模块
 
@@ -44,8 +50,8 @@ url = "http://127.0.0.1:8765/mcp"
 http_headers = { Authorization = "Bearer TOKEN" }
 ```
 
-连接信息是访问凭据，不公开、不提交到 Git，也不放入截图或日志。服务只绑定 IPv4 回环 `127.0.0.1`，不监听私网或全部网卡；
-AI 的 MCP 客户端与主程序须在同一台电脑。上述示例使用默认端口，实际以复制配置为准。`CANVAS_MCP_PORT` 可显式覆盖保存端口，值须为 1–65535；
+连接信息是访问凭据，不公开、不提交到Git，也不放入截图或日志。服务只绑定127.0.0.1与当前枚举的本机私网地址，不绑定0.0.0.0、IPv6、公网或所有网卡；
+同机客户端用127地址，另一台电脑用私网URL，需路由可达及防火墙放行；不同子网需路由互通。程序不自动改防火墙。上述示例使用默认端口，实际以复制配置为准。`CANVAS_MCP_PORT`可显式覆盖端口，为1–65535，非法值明确失败；
 占用时提示关闭占用程序再重试。`CreateLan/GetLanAddresses` 只保留底层兼容入口，主窗口和 `YongMuMcpHost.Start()` 不调用它们。
 兼容选项读取器保留 `CANVAS_MCP_ENABLED=1` 和 `CANVAS_MCP_TOKEN`，但主窗口启动不据此自动授权服务。
 

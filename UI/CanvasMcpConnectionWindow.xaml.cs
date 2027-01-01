@@ -1,4 +1,5 @@
 using System;
+using System.Net;
 using System.Threading.Tasks;
 using System.Windows.Automation;
 using System.Linq;
@@ -109,16 +110,16 @@ namespace ImageColorChanger.UI
             RefreshModuleDetails();
         }
 
-        public void UpdateState(bool running, string endpoint, bool restorePending = false)
+        public void UpdateState(bool running, string endpoint, bool restorePending = false, string[] endpoints = null)
         {
             _running = running;
             StatusBadge.Text = running ? "已启用" : "未启用";
             StatusDot.Fill = running ? new SolidColorBrush(Color.FromRgb(27, 131, 91)) : (System.Windows.Media.Brush)TryFindResource("BrushMediaDialogMuted");
             StartupHint.Text = running ? "下次启动咏慕投影时自动启用。关闭此窗口不会断开连接。"
                 : restorePending ? "下次启动仍会尝试启用。也可以取消自动启用。"
-                : "启用后，AI 可在本机操作咏慕投影。下次启动时自动启用。";
+                : "启用后下次启动自动恢复。";
             CancelRestoreButton.Visibility = restorePending ? Visibility.Visible : Visibility.Collapsed;
-            EndpointBox.Text = running ? endpoint : "启用后显示本机地址";
+            EndpointBox.Text = string.Join(Environment.NewLine, endpoints ?? (endpoint == null ? Array.Empty<string>() : new[] { endpoint }));
             PowerLabel.Text = running ? "停用" : "启用";
             AutomationProperties.SetName(PowerButton, PowerLabel.Text + " MCP");
             PowerButton.SetResourceReference(StyleProperty, running ? "McpButton" : "McpPrimaryButton");

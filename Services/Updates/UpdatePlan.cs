@@ -22,6 +22,9 @@ namespace ImageColorChanger.Services.Updates
         [JsonPropertyName("expires_at")] public long ExpiresAt { get; set; }
         [JsonPropertyName("data_compatibility")] public string DataCompatibility { get; set; }
         [JsonPropertyName("release_notes")] public string ReleaseNotes { get; set; }
+        // 提醒是否弹窗与安装模式分离：可选更新也可以在启动时展示，且允许稍后。
+        [JsonPropertyName("startup_popup")] public bool? StartupPopup { get; set; }
+        [JsonIgnore] public bool ShouldShowStartupWindow => Mode == "required" || StartupPopup == true;
         [JsonPropertyName("package")] public JsonElement PackageJson { get; set; }
         private UpdatePackageManifest _package;
         // Expiry controls authorization, not access to the already frozen artifact identity during a long download.

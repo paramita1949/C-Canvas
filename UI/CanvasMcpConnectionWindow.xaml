@@ -178,7 +178,7 @@
                         </Button>
                         <StackPanel>
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="本机服务" FontSize="24" FontWeight="SemiBold"/>
+                                <TextBlock Text="MCP 服务" FontSize="24" FontWeight="SemiBold"/>
                                 <Ellipse x:Name="StatusDot" Width="8" Height="8" VerticalAlignment="Center" Margin="16,4,7,0"/>
                                 <TextBlock x:Name="StatusBadge" VerticalAlignment="Center" Margin="0,3,0,0" AutomationProperties.LiveSetting="Polite"/>
                             </StackPanel>
@@ -186,12 +186,12 @@
                         </StackPanel>
                     </DockPanel>
                     <Button x:Name="CancelRestoreButton" Visibility="Collapsed" Content="取消自动启用" Click="Stop_Click" Style="{StaticResource McpButton}" HorizontalAlignment="Left" Margin="0,12,0,0"/>
-                    <TextBlock Text="连接地址" FontWeight="SemiBold" Margin="0,18,0,8"/>
-                    <DockPanel>
-                        <Button x:Name="CopyButton" DockPanel.Dock="Right" Content="复制配置信息给 AI" Style="{StaticResource McpPrimaryButton}" Click="Copy_Click" Margin="12,0,0,0" IsEnabled="False"/>
-                        <TextBox x:Name="EndpointBox" IsReadOnly="True" Style="{StaticResource McpField}" FontFamily="Consolas, Microsoft YaHei UI" FontSize="15" AutomationProperties.Name="MCP 本机连接地址"/>
+                    <DockPanel Margin="0,18,0,0">
+                        <Button x:Name="CopyButton" DockPanel.Dock="Right" Content="复制配置信息给 AI" Style="{StaticResource McpPrimaryButton}" Click="Copy_Click" Margin="12,0,0,0" IsEnabled="False" VerticalAlignment="Top"/>
+                        <TextBox x:Name="EndpointBox" IsReadOnly="True" AcceptsReturn="True" MinHeight="44" MaxHeight="176" TextWrapping="Wrap"
+                                 VerticalScrollBarVisibility="Auto" Style="{StaticResource McpField}" Height="Auto"
+                                 FontFamily="Consolas, Microsoft YaHei UI" FontSize="15" AutomationProperties.Name="MCP本机及局域网连接地址"/>
                     </DockPanel>
-                    <TextBlock Text="配置中包含访问 KEY，仅供这台电脑上可信的 AI 客户端使用。" Style="{StaticResource McpCaption}" Margin="0,9,0,0"/>
                     <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BrushMediaDialogBorder}" Margin="0,18,0,0" Padding="0,16,0,0">
                         <StackPanel>
                             <TextBlock Text="连接后，可以这样问 AI" Style="{StaticResource Heading}" Margin="0,0,0,10"/>

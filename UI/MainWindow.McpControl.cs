@@ -50,7 +50,7 @@ namespace ImageColorChanger.UI
         private void UpdateCanvasMcpState(string message, bool error = false)
         {
             _mcpError = error ? message : null;
-            _canvasMcpConnectionWindow?.UpdateState(_yongmuMcpHost.IsRunning, _yongmuMcpHost.Endpoint, _mcpRestorePending);
+            _canvasMcpConnectionWindow?.UpdateState(_yongmuMcpHost.IsRunning, _yongmuMcpHost.Endpoint, _mcpRestorePending, _yongmuMcpHost.ConnectionAddresses);
             _canvasMcpConnectionWindow?.ShowFeedback(message, error);
             ShowStatus(message);
         }
@@ -69,6 +69,8 @@ namespace ImageColorChanger.UI
             {
                 UpdateCanvasMcpState("MCP 端口已被占用。请关闭占用程序后重试，连接地址未更改。", true);
             }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            { UpdateCanvasMcpState(ex.Message, true); }
             catch (Exception)
             {
                 UpdateCanvasMcpState("MCP 启用失败。请检查端口和配置文件权限后重试。", true);
@@ -147,14 +149,14 @@ namespace ImageColorChanger.UI
                 try
                 {
                     System.Windows.Clipboard.SetText(_yongmuMcpHost.CreateConnectionText());
-                    window.ShowFeedback("已复制含 KEY 的配置，请粘贴到可信的本机 AI 客户端。");
+                    window.ShowFeedback("连接配置已复制。");
                 }
                 catch (Exception ex) { window.ShowFeedback("复制失败，请重试：" + ex.Message, true); }
             };
             window.StopRequested += (_, _) => DisableCanvasMcp();
             window.ResetRequested += (_, _) => ResetCanvasMcpAccessToken();
             window.Closed += (_, _) => _canvasMcpConnectionWindow = null;
-            window.UpdateState(_yongmuMcpHost.IsRunning, _yongmuMcpHost.Endpoint, _mcpRestorePending);
+            window.UpdateState(_yongmuMcpHost.IsRunning, _yongmuMcpHost.Endpoint, _mcpRestorePending, _yongmuMcpHost.ConnectionAddresses);
             if (_mcpError != null) window.ShowFeedback(_mcpError, true);
             window.Show();
         }

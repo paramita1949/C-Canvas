@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Text.Json;
 using System.Threading;
@@ -23,15 +24,19 @@ namespace ImageColorChanger.Services.Automation
         public bool IsRunning => _server?.IsRunning == true;
         public int Port => _server?.Port ?? 0;
         public string Endpoint => _server?.Endpoint;
+        public string[] Endpoints => _server?.Endpoints ?? Array.Empty<string>();
+        private readonly Func<CanvasMcpServerOptions.LanAdapter[]> _lanAdapters;
         public bool AccessTokenChangedForAccount { get; private set; }
 
         public YongMuMcpHost(Func<CanvasMcpToolCall, CancellationToken, Task<CanvasMcpToolResponse>> execute,
-            Func<IReadOnlyList<CanvasMcpToolDefinition>> getTools, CanvasMcpConnectionStore store = null, Func<CanvasMcpAccountAccess> accountAccess = null)
+            Func<IReadOnlyList<CanvasMcpToolDefinition>> getTools, CanvasMcpConnectionStore store = null, Func<CanvasMcpAccountAccess> accountAccess = null,
+            Func<CanvasMcpServerOptions.LanAdapter[]> lanAdapters = null)
         {
             _execute = execute ?? throw new ArgumentNullException(nameof(execute));
             _getTools = getTools ?? throw new ArgumentNullException(nameof(getTools));
             _store = store ?? new CanvasMcpConnectionStore();
             _accountAccess = accountAccess;
+            _lanAdapters = lanAdapters ?? CanvasMcpServerOptions.GetLanAdapters;
         }
         private CanvasMcpAccountAccess CurrentAccount()
         {
@@ -110,7 +115,13 @@ namespace ImageColorChanger.Services.Automation
             _connectionCancellation = connectionCancellation;
             int port = string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CANVAS_MCP_PORT"))
                 ? saved.Port : CanvasMcpServerOptions.FromEnvironment().Port;
-            var options = CanvasMcpServerOptions.CreateLocal(port, _store);
+            if (port < 1 || port > 65535) throw new ArgumentException("MCP端口为1–65535。");
+            var addresses = CurrentAddresses();
+            var options = new CanvasMcpServerOptions
+            {
+                Enabled = true, Port = port, AccessToken = saved.AccessToken,
+                BindAddress = IPAddress.Loopback, AdditionalBindAddresses = addresses.Skip(1).ToArray()
+            };
             CanvasMcpLocalServer server = null;
             try
             {
@@ -142,20 +153,32 @@ namespace ImageColorChanger.Services.Automation
             }
         }
 
+        private IPAddress[] CurrentAddresses() => new[] { IPAddress.Loopback }.Concat(_lanAdapters()
+            .Select(adapter => adapter.Address).Where(CanvasMcpServerOptions.IsPrivateAddress)).Distinct().ToArray();
+        public string[] ConnectionAddresses
+        {
+            get
+            {
+                var current = CurrentAddresses();
+                int port = IsRunning ? Port : _store.LoadOrCreate().Port;
+                return IsRunning ? Endpoints.Where(endpoint => current.Contains(IPAddress.Parse(new Uri(endpoint).Host))).ToArray()
+                    : current.Select(address => $"http://{address}:{port}/mcp").ToArray();
+            }
+        }
         public string CreateConnectionText()
         {
-            if (!IsRunning) throw new InvalidOperationException("请先开启 yongmu MCP。");
+            if (!IsRunning) throw new InvalidOperationException("请先启用 yongmu MCP。");
             if (!IsAuthorizedSession()) throw new UnauthorizedAccessException("请在当前登录账号下重新启用 MCP。");
+            var endpoints = ConnectionAddresses;
             var servers = new Dictionary<string, object>
             { [YongMuMcpIdentity.Name] = new { url = Endpoint, headers = new { Authorization = "Bearer " + _accessToken } } };
-            return "咏慕投影 yongmu MCP（本机连接）\n" +
-                JsonSerializer.Serialize(new { mcpServers = servers }, new JsonSerializerOptions { WriteIndented = true }) +
-                "\nCodex 使用 [mcp_servers.yongmu] 的 url 与 http_headers.Authorization。" +
-                "\n连接地址固定为本机 127.0.0.1；AI 的 MCP 客户端与咏慕投影需运行在同一台电脑。网络切换不改变地址。" +
-                "\n连接绑定当前登录账号；退出登录停止调用，切换账号后需重新复制配置。同一账号正常重启保留 KEY。" +
-                "\n先读取 tools/list，仅调用当前勾选的工具。如已开放，可用 get_capabilities、get_module_actions 和 list_skills 了解功能。" +
-                "\nsearch_online_scores 按歌名或歌词查找码谱和歌谱图片。工具缺失时请用户检查功能模块并刷新列表。" +
-                "\n先读取目标状态与真实画布尺寸，再编辑并检查预览；账号和凭据由用户在程序内操作，不跳过权限，不公开访问 KEY。";
+            return "咏慕投影 yongmu MCP\n" +
+                JsonSerializer.Serialize(new { mcpServers = servers, endpoint_candidates = endpoints }, new JsonSerializerOptions { WriteIndented = true }) +
+                "\n请AI根据客户端所在电脑选择endpoint_candidates中的地址，填入mcpServers.yongmu.url；所有地址使用同一个Authorization。" +
+                "\n同一台电脑用127.0.0.1；另一台电脑用可访问的局域网地址，不要把127当作远程电脑地址。逐个验证候选地址，不扫描其他地址。" +
+                "\nCodex使用[mcp_servers.yongmu]的url与http_headers.Authorization。不同子网需路由可达，端口需防火墙放行。" +
+                "\n连接绑定当前登录账号，退出登录停止调用，切换账号后重新复制配置；同账号正常重启保留KEY。" +
+                "\n先读取tools/list，仅调用已开放功能；编辑前读取真实状态与画布尺寸，完成后检查预览。不公开KEY。";
         }
 
         public void Stop()

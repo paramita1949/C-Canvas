@@ -579,8 +579,14 @@ namespace ImageColorChanger.UI
                 ConfigureUpdateRuntimeGate();
                 var versionInfo = await UpdateService.CheckForUpdatesAsync();
                 if (versionInfo == null) { HideTitleUpdateNotice(); return; }
+                // 兼容尚未下发startup_popup的服务端，恢复原后台“强制提醒、允许稍后”。
+                if (!versionInfo.IsEmergency && versionInfo.Plan.Mode == "optional" && versionInfo.Plan.StartupPopup == null)
+                {
+                    var policy = await GetStartupVersionPolicyDecisionAsync();
+                    versionInfo.Plan.StartupPopup = policy.ShouldRecommend || policy.RequiresUpgrade || !string.IsNullOrWhiteSpace(policy.RecommendedBelow);
+                }
                 if (versionInfo.IsEmergency) _ = ApplyEmergencyUpdateAsync(versionInfo);
-                else if (versionInfo.Plan.Mode == "required") ShowStartupUpdatePolicyWindow(versionInfo);
+                else if (versionInfo.Plan.ShouldShowStartupWindow) ShowStartupUpdatePolicyWindow(versionInfo);
                 else ShowTitleUpdateNotice(versionInfo);
             }
             catch (Exception ex) { StartupPerfLogger.Error("Updater.Check.Failed", ex); HideTitleUpdateNotice(); }
@@ -645,7 +651,7 @@ namespace ImageColorChanger.UI
             try
             {
                 var reporter = _mainWindowServices.GetRequired<ClientUsageReportService>();
-                if (reporter.LastPolicy.RequiresUpgrade)
+                if (reporter.LastPolicy.RequiresUpgrade || reporter.LastPolicy.ShouldRecommend || !string.IsNullOrWhiteSpace(reporter.LastPolicy.RecommendedBelow))
                 {
                     return reporter.LastPolicy;
                 }

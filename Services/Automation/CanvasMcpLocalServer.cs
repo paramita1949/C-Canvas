@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -13,7 +14,7 @@ using System.Threading.Tasks;
 namespace ImageColorChanger.Services.Automation
 {
     /// <summary>
-    /// 手动授权的 HTTP/MCP 桥：主程序使用本机回环，底层保留私网兼容；全部端点均需 Bearer 令牌。
+    /// 本机/指定网卡的 HTTP/MCP 桥；全部监听端点共用 Bearer、账号和并发限制。
     /// </summary>
     public sealed class CanvasMcpLocalServer : IDisposable
     {
@@ -24,7 +25,7 @@ namespace ImageColorChanger.Services.Automation
         private readonly CanvasMcpJsonRpcRouter _jsonRpcRouter;
         private readonly Func<IReadOnlyList<CanvasMcpToolDefinition>> _getTools;
         private readonly Func<bool> _authorizeAccount;
-        private TcpListener _listener;
+        private TcpListener[] _listeners = Array.Empty<TcpListener>();
         private CancellationTokenSource _cancellationTokenSource;
         private Task _acceptLoopTask;
         private readonly SemaphoreSlim _clientSlots = new(16, 16);
@@ -45,6 +46,7 @@ namespace ImageColorChanger.Services.Automation
 
         public int Port { get; private set; }
         public string Endpoint => IsRunning ? $"http://{_options.BindAddress}:{Port}/mcp" : null;
+        public string[] Endpoints => IsRunning ? _listeners.Select(listener => $"http://{((IPEndPoint)listener.LocalEndpoint).Address}:{Port}/mcp").ToArray() : Array.Empty<string>();
 
         public bool Start()
         {
@@ -54,22 +56,30 @@ namespace ImageColorChanger.Services.Automation
             }
             RequireAccount();
 
-            if (_options.BindAddress == null ||
-                !IPAddress.IsLoopback(_options.BindAddress) && !CanvasMcpServerOptions.IsPrivateAddress(_options.BindAddress))
+            var addresses = new[] { _options.BindAddress }.Concat(_options.AdditionalBindAddresses ?? Array.Empty<IPAddress>()).Distinct().ToArray();
+            if (addresses.Length > 64 || addresses.Any(address => !CanvasMcpServerOptions.IsAllowedAddress(address)) || _options.Port < 0 || _options.Port > 65535)
                 throw new ArgumentException("MCP 只允许绑定本机或局域网 IPv4 地址。");
             if (string.IsNullOrWhiteSpace(_options.AccessToken) || _options.AccessToken.Length < 32)
                 throw new ArgumentException("MCP 必须配置至少 32 字符的访问令牌。");
-            _listener = new TcpListener(_options.BindAddress, _options.Port);
-            _listener.Start();
-            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
-            _cancellationTokenSource = new CancellationTokenSource();
-            var cancellationToken = _cancellationTokenSource.Token;
-            _acceptLoopTask = Task.Run(() => AcceptLoopAsync(cancellationToken));
-            IsRunning = true;
-            return true;
+            var listeners = new List<TcpListener>();
+            try
+            {
+                foreach (var address in addresses)
+                {
+                    var listener = new TcpListener(address, listeners.Count == 0 ? _options.Port : Port);
+                    listeners.Add(listener); listener.Server.ExclusiveAddressUse = true; listener.Start();
+                    Port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                }
+                _listeners = listeners.ToArray();
+                _cancellationTokenSource = new CancellationTokenSource();
+                var cancellationToken = _cancellationTokenSource.Token;
+                _acceptLoopTask = Task.WhenAll(_listeners.Select(listener => Task.Run(() => AcceptLoopAsync(listener, cancellationToken))));
+                IsRunning = true; return true;
+            }
+            catch { foreach (var listener in listeners) listener.Stop(); _listeners = Array.Empty<TcpListener>(); Port = 0; throw; }
         }
 
-        private async Task AcceptLoopAsync(CancellationToken cancellationToken)
+        private async Task AcceptLoopAsync(TcpListener listener, CancellationToken cancellationToken)
         {
             while (!cancellationToken.IsCancellationRequested)
             {
@@ -77,9 +87,10 @@ namespace ImageColorChanger.Services.Automation
                 bool ownsSlot = false;
                 try
                 {
-                    await _clientSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    client = await listener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
+                    // 空闲监听地址不占用客户配额，避免多网卡互相耗尽连接槽。
+                    if (!_clientSlots.Wait(0)) { client.Dispose(); client = null; continue; }
                     ownsSlot = true;
-                    client = await _listener.AcceptTcpClientAsync(cancellationToken).ConfigureAwait(false);
                     var acceptedClient = client;
                     _ = HandleClientSlotAsync(acceptedClient, cancellationToken);
                     ownsSlot = false;
@@ -117,7 +128,7 @@ namespace ImageColorChanger.Services.Automation
                 timeout.CancelAfter(TimeSpan.FromMinutes(2));
                 try
                 {
-                    var request = await ReadRequestAsync(stream, timeout.Token).ConfigureAwait(false);
+                    var request = await ReadRequestAsync(stream, ((IPEndPoint)client.Client.LocalEndPoint).Address, timeout.Token).ConfigureAwait(false);
                     var (statusCode, responseJson) = await RouteAsync(request, timeout.Token).ConfigureAwait(false);
                     RequireAccount();
                     await WriteResponseAsync(stream, statusCode, responseJson, timeout.Token).ConfigureAwait(false);
@@ -212,6 +223,7 @@ namespace ImageColorChanger.Services.Automation
 
         private async Task<CanvasMcpHttpRequest> ReadRequestAsync(
             NetworkStream stream,
+            IPAddress localAddress,
             CancellationToken cancellationToken)
         {
             using var headerBytes = new MemoryStream();
@@ -262,10 +274,10 @@ namespace ImageColorChanger.Services.Automation
                     throw new McpHttpException(400, "HTTP 请求头存在重复字段。");
             }
 
-            string authority = $"{_options.BindAddress}:{Port}";
+            string authority = $"{localAddress}:{Port}";
             if (!headers.TryGetValue("Host", out string host) ||
                 !string.Equals(host, authority, StringComparison.OrdinalIgnoreCase) &&
-                !(IPAddress.IsLoopback(_options.BindAddress) && string.Equals(host, $"localhost:{Port}", StringComparison.OrdinalIgnoreCase)))
+                !(CanvasMcpServerOptions.IsLocalAddress(localAddress) && string.Equals(host, $"localhost:{Port}", StringComparison.OrdinalIgnoreCase)))
                 throw new McpHttpException(403, "MCP Host 不在允许列表中。");
             if (headers.TryGetValue("Origin", out string origin) &&
                 !string.Equals(origin, $"http://{host}", StringComparison.OrdinalIgnoreCase))
@@ -382,7 +394,7 @@ namespace ImageColorChanger.Services.Automation
             try
             {
                 _cancellationTokenSource?.Cancel();
-                _listener?.Stop();
+                foreach (var listener in _listeners) listener.Stop();
             }
             catch
             {
@@ -398,9 +410,10 @@ namespace ImageColorChanger.Services.Automation
 
             _cancellationTokenSource?.Dispose();
             _cancellationTokenSource = null;
-            _listener = null;
+            _listeners = Array.Empty<TcpListener>();
             _acceptLoopTask = null;
             IsRunning = false;
+            Port = 0;
         }
 
         private sealed class CanvasMcpHttpRequest
