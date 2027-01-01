@@ -30,6 +30,7 @@ namespace ImageColorChanger.UI
 
         protected override void OnClosed(EventArgs e)
         {
+            CancelPendingImageZoom();
             StopStructuredRendererWarmup();
             var warmupCancellation = _structuredRendererWarmupCancellation;
             _structuredRendererWarmupCancellation = null;

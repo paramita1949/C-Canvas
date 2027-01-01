@@ -30,18 +30,68 @@ namespace ImageColorChanger.Services.OnlineScores
         public Dictionary<string, Dictionary<string, StructuredScoreCanvasEdit>> Profiles { get; set; } = new(StringComparer.Ordinal);
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public StructuredScorePortableCanvas Portable { get; set; }
+        /// <summary>非当前槽的便携画布，按模板、参数、版式及长页模式独立保留。</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string, StructuredScorePortableCanvas> PresetPortableCanvases { get; set; }
         public StructuredScoreCanvasEdits Clone() => JsonSerializer.Deserialize<StructuredScoreCanvasEdits>(JsonSerializer.Serialize(this));
+        internal StructuredScorePortableCanvas GetMatchingPortable(StructuredScoreDocument document, StructuredScoreRenderStyle style = null)
+        {
+            style ??= document.EffectiveRenderStyle;
+            // Exact archived slots win over an old unscoped compatibility snapshot.
+            if (Portable?.RenderStyleKey != null && Portable.Matches(document, style)) return Portable;
+            var exact = PresetPortableCanvases?.Values.FirstOrDefault(p => p.RenderStyleKey != null && p.Matches(document, style));
+            if (exact != null) return exact;
+            if (Portable?.Matches(document, style) == true) return Portable;
+            var stored = PresetPortableCanvases?.Values.FirstOrDefault(p => p.Matches(document, style));
+            if (stored != null) return stored;
+            if (document.Layout == StructuredScoreLayout.LongPage && LongPagePortableCanvases != null && LongPagePortableCanvases.TryGetValue(document.LongPageMode?.ToString() ?? "Legacy", out var legacy) &&
+                legacy.Matches(document, style)) return legacy;
+            return null;
+        }
+        private static string PortableSlot(StructuredScorePortableCanvas value) =>
+            value.Layout + "/" + (value.Layout == StructuredScoreLayout.LongPage ? value.LongPageMode?.ToString() ?? "Legacy" : "Legacy") +
+            "/" + value.PresetId + "/" + (value.RenderStyleKey ?? "Legacy");
+        internal void BindLegacyOwners(StructuredScoreDocument document)
+        {
+            // Bind once before a draft changes RenderStyle, not to the newly selected preset.
+            if (Portable != null) Portable.PresetId ??= Portable.OwningPreset(document);
+            if (LongPagePortableCanvases != null)
+                foreach (var stored in LongPagePortableCanvases.Values) stored.PresetId ??= stored.OwningPreset(document);
+        }
+        private void ArchivePortable(StructuredScoreDocument document)
+        {
+            if (Portable == null) return;
+            var stored = Portable;
+            if (stored.PresetId == null)
+            {
+                stored = JsonSerializer.Deserialize<StructuredScorePortableCanvas>(JsonSerializer.Serialize(stored));
+                stored.PresetId = stored.OwningPreset(document);
+            }
+            PresetPortableCanvases = PresetPortableCanvases == null ? new(StringComparer.Ordinal) : new(PresetPortableCanvases, StringComparer.Ordinal);
+            PresetPortableCanvases[PortableSlot(stored)] = stored;
+        }
+        internal void RemoveMatchingPortable(StructuredScoreDocument document)
+        {
+            var style = document.EffectiveRenderStyle;
+            if (Portable?.Matches(document, style) == true) Portable = null;
+            if (PresetPortableCanvases != null)
+            {
+                PresetPortableCanvases = PresetPortableCanvases.Where(p => !p.Value.Matches(document, style)).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+                if (PresetPortableCanvases.Count == 0) PresetPortableCanvases = null;
+            }
+            if (LongPagePortableCanvases != null)
+                LongPagePortableCanvases = LongPagePortableCanvases.Where(p => !p.Value.Matches(document, style)).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+        }
         /// <summary>各长页模式的便携外观分别保留；Legacy槽保留未显式选模式的旧谱。</summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<string, StructuredScorePortableCanvas> LongPagePortableCanvases { get; set; }
 
-        internal void SwitchLongPagePortable(StructuredScoreLongPageMode? before, StructuredScoreLongPageMode after)
+        internal void SwitchLongPagePortable(StructuredScoreDocument document, StructuredScoreLongPageMode? before, StructuredScoreLongPageMode after)
         {
             string previous = before?.ToString() ?? "Legacy", next = after.ToString();
             if (previous == next) return;
-            LongPagePortableCanvases ??= new(StringComparer.Ordinal);
-            if (Portable?.Layout == StructuredScoreLayout.LongPage) LongPagePortableCanvases[previous] = Portable;
-            Portable = LongPagePortableCanvases.TryGetValue(next, out var stored) ? stored : null;
+            ArchivePortable(document);
+            Portable = LongPagePortableCanvases != null && LongPagePortableCanvases.TryGetValue(next, out var stored) ? stored : null;
         }
         public void Validate()
         {
@@ -60,6 +110,16 @@ namespace ImageColorChanger.Services.OnlineScores
                 }
             }
             Portable?.Validate();
+            if (PresetPortableCanvases != null)
+            {
+                if (PresetPortableCanvases.Count > 32) throw new ScoreIntegrationException("便携画布方案数量过多，请减少保存的方案。");
+                foreach (var pair in PresetPortableCanvases)
+                {
+                    if (pair.Value?.PresetId == null || pair.Key != PortableSlot(pair.Value))
+                        throw new ScoreIntegrationException("便携画布与所属排版方案不一致。");
+                    pair.Value.Validate();
+                }
+            }
             if (LongPagePortableCanvases != null)
             {
                 if (LongPagePortableCanvases.Count > 3) throw new ScoreIntegrationException("长页便携方案数量无效。");
@@ -83,7 +143,8 @@ namespace ImageColorChanger.Services.OnlineScores
         internal bool HasEdits(string key) => Profiles.TryGetValue(key, out var profile) && profile.Count > 0;
         internal static string Key(StructuredScoreDocument document, StructuredScoreRenderStyle style, bool? renderChords = null)
         {
-            if (document.CanvasEdits?.Portable?.Matches(document) == true) return document.CanvasEdits.Portable.ProfileKey;
+            var portable = document.CanvasEdits?.GetMatchingPortable(document, style);
+            if (portable != null) return portable.ProfileKey;
             object plan = document.Layout == StructuredScoreLayout.Paginated && document.PageLinesManual == true ? document.PageLines :
                 document.Layout == StructuredScoreLayout.Combined && document.CombinedPageLinesManual == true ? document.CombinedPageLines : null;
             // Explicit modes own independent manual geometry; never reuse an old mode's edits.
@@ -171,7 +232,8 @@ namespace ImageColorChanger.Services.OnlineScores
         {
             var profileKey = document.CanvasProfileKey();
             var portable = new StructuredScorePortableCanvas { NotationHash = StructuredScorePortableCanvas.Hash(document.Notation),
-                Layout = document.Layout, LongPageMode = document.LongPageMode, ProfileKey = profileKey, Background = $"#{background.Red:X2}{background.Green:X2}{background.Blue:X2}" };
+                Layout = document.Layout, LongPageMode = document.LongPageMode, ProfileKey = profileKey, Background = $"#{background.Red:X2}{background.Green:X2}{background.Blue:X2}",
+                PresetId = document.EffectiveRenderStyle.BasePresetId, RenderStyleKey = StructuredScorePortableCanvas.StyleKey(document.EffectiveRenderStyle) };
             foreach (var page in pages)
             {
                 ct.ThrowIfCancellationRequested();
@@ -195,14 +257,18 @@ namespace ImageColorChanger.Services.OnlineScores
             }
             portable.Validate();
             // Build and validate the complete replacement first; failure leaves the live draft untouched.
-            var candidate = Clone(); candidate.SchemaVersion = 2; candidate.Portable = portable; candidate.Validate();
-            SchemaVersion = 2; Portable = portable;
+            var candidate = Clone(); candidate.ArchivePortable(document); candidate.SchemaVersion = 2; candidate.Portable = portable;
+            candidate.PresetPortableCanvases?.Remove(PortableSlot(portable));
+            if (candidate.PresetPortableCanvases?.Count == 0) candidate.PresetPortableCanvases = null;
+            candidate.Validate();
+            SchemaVersion = 2; Portable = portable; PresetPortableCanvases = candidate.PresetPortableCanvases;
         }
-        internal void UpdateChorusLinks(IReadOnlyList<StructuredScoreCanvasPage> pages)
+        internal void UpdateChorusLinks(StructuredScoreDocument document, IReadOnlyList<StructuredScoreCanvasPage> pages)
         {
-            if (Portable == null) return;
+            var portable = GetMatchingPortable(document);
+            if (portable == null) return;
             var links = pages.SelectMany(p => p.Elements).ToDictionary(e => e.Id, e => e.ChorusLink, StringComparer.Ordinal);
-            foreach (var element in Portable.Pages.SelectMany(p => p.Elements))
+            foreach (var element in portable.Pages.SelectMany(p => p.Elements))
                 if (links.TryGetValue(element.Id, out var link)) element.ChorusLink = link;
         }
     }
@@ -216,16 +282,32 @@ namespace ImageColorChanger.Services.OnlineScores
         public StructuredScoreLayout Layout { get; set; }
         public StructuredScoreLongPageMode? LongPageMode { get; set; }
         public string ProfileKey { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string PresetId { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string RenderStyleKey { get; set; }
         public string Background { get; set; }
         public List<StructuredScorePortablePage> Pages { get; set; } = new();
         internal static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
-        internal bool Matches(StructuredScoreDocument document) => Layout == document.Layout && NotationHash == Hash(document.Notation) &&
-            (Layout != StructuredScoreLayout.LongPage || LongPageMode == document.LongPageMode);
+        // Physical font fingerprints are deliberately excluded: frozen rasters remain portable.
+        internal static string StyleKey(StructuredScoreRenderStyle style) => Hash(JsonSerializer.Serialize(style));
+        internal string OwningPreset(StructuredScoreDocument document) => PresetId ??
+            StructuredScoreRenderStyle.ForLayout(StructuredScoreRenderStyle.ForCurrentEngine(document.RenderStyle), Layout)?.BasePresetId ?? "adaptive-4x3-v1";
+        internal bool Matches(StructuredScoreDocument document, StructuredScoreRenderStyle style = null)
+        {
+            if (Layout != document.Layout || NotationHash != Hash(document.Notation) ||
+                Layout == StructuredScoreLayout.LongPage && LongPageMode != document.LongPageMode) return false;
+            style ??= document.EffectiveRenderStyle;
+            return OwningPreset(document) == style?.BasePresetId && (RenderStyleKey == null || RenderStyleKey == StyleKey(style));
+        }
         public void Validate()
         {
             if (Version != 1 || NotationHash?.Length != 64 || ProfileKey?.Length != 64 || !Enum.IsDefined(Layout) || LongPageMode.HasValue && !Enum.IsDefined(LongPageMode.Value) || Pages == null || Pages.Count is < 1 or > 128)
                 throw new ScoreIntegrationException("便携画布版本或页面身份无效。");
             StructuredScoreDocument.ParseTextColor(Background);
+            if (PresetId != null) StructuredScoreRenderStyle.CreatePreset(PresetId).Validate();
+            if (RenderStyleKey != null && (PresetId == null || RenderStyleKey.Length != 64 || !RenderStyleKey.All(Uri.IsHexDigit)))
+                throw new ScoreIntegrationException("便携画布排版参数身份无效。");
             long pixels = 0, bytes = 0, elementPixels = 0; int count = 0;
             var ids = new HashSet<string>(StringComparer.Ordinal);
             foreach (var page in Pages)
@@ -294,7 +376,8 @@ namespace ImageColorChanger.Services.OnlineScores
             }
             catch { foreach (var part in result) part.Dispose(); throw; }
         }
-        internal IReadOnlyList<StructuredScoreCanvasPage> Open(StructuredScoreCanvasEdits edits, CancellationToken ct)
+        internal IReadOnlyList<StructuredScoreCanvasPage> Open(StructuredScoreCanvasEdits edits, CancellationToken ct,
+            SKColor? displayTextColor = null, SKColor? displayLyricColor = null)
         {
             Validate(); var result = new List<StructuredScoreCanvasPage>();
             var profile = edits.Profiles.TryGetValue(ProfileKey, out var saved) ? saved.ToDictionary(p => p.Key, p => p.Value.Clone(), StringComparer.Ordinal) : new(StringComparer.Ordinal);
@@ -307,6 +390,7 @@ namespace ImageColorChanger.Services.OnlineScores
                     {
                         ct.ThrowIfCancellationRequested(); using var bitmap = SKBitmap.Decode(e.Png);
                         if (bitmap == null) throw new ScoreIntegrationException("便携画布元素图片损坏。");
+                        using var displayPaint = CreateDisplayPaint(bitmap, e.Kind == "lyric" ? displayLyricColor ?? displayTextColor : displayTextColor);
                         if (e.Kind == "ending")
                         {
                             var parts = SplitFrozenEnding(e, bitmap);
@@ -318,7 +402,7 @@ namespace ImageColorChanger.Services.OnlineScores
                                     if (!profile.ContainsKey(part.Id) && profile.TryGetValue(e.Id, out var before))
                                     { var value = before.Clone(); value.OffsetX += (part.Bounds.MidX - parent.MidX) * (value.Scale - 1);
                                       value.OffsetY += (part.Bounds.MidY - parent.MidY) * (value.Scale - 1); value.Validate(); profile[part.Id] = value; }
-                                    using var recorder = new SKPictureRecorder(); recorder.BeginRecording(part.Bounds).DrawBitmap(part.Bitmap, part.Left, part.Top);
+                                    using var recorder = new SKPictureRecorder(); recorder.BeginRecording(part.Bounds).DrawBitmap(part.Bitmap, part.Left, part.Top, displayPaint);
                                     page.Elements.Add(new() { Id = part.Id, Kind = part.Kind, Label = part.Label, Picture = recorder.EndRecording(),
                                         OriginalBounds = part.Bounds, OutputScale = 1, Clip = new(0, 0, p.Width, p.Height) });
                                 }
@@ -329,7 +413,7 @@ namespace ImageColorChanger.Services.OnlineScores
                         else
                         {
                             using var recorder = new SKPictureRecorder(); var canvas = recorder.BeginRecording(new SKRect(e.Left, e.Top, e.Left + e.Width, e.Top + e.Height));
-                            canvas.DrawBitmap(bitmap, e.Left, e.Top);
+                            canvas.DrawBitmap(bitmap, e.Left, e.Top, displayPaint);
                             page.Elements.Add(new() { Id = e.Id, Kind = e.Kind, Label = e.Label, Picture = recorder.EndRecording(),
                                 OriginalBounds = new(e.Bounds[0], e.Bounds[1], e.Bounds[2], e.Bounds[3]), OutputScale = 1, Clip = new(0, 0, p.Width, p.Height), ChorusLink = e.ChorusLink });
                         }
@@ -341,10 +425,23 @@ namespace ImageColorChanger.Services.OnlineScores
             }
             catch { foreach (var p in result) p.Dispose(); throw; }
         }
-        internal IReadOnlyList<string> Render(StructuredScoreCanvasEdits edits, string directory, bool transparent, CancellationToken ct,
-            Action<IReadOnlyList<string>, int> pageReady, Action<IReadOnlyList<string>, int, SKBitmap> bitmapReady)
+        // MCP canvas previews capture black glyphs on transparent element rasters. Their
+        // stored geometry stays frozen, but those default glyphs need the live display
+        // palette on a transparent/black surface. Preserve already-colored artwork;
+        // explicit profile colors are still applied later by element.Draw.
+        private static SKPaint CreateDisplayPaint(SKBitmap bitmap, SKColor? color)
         {
-            Directory.CreateDirectory(directory); var pages = Open(edits, ct);
+            if (!color.HasValue || color.Value == SKColors.Black) return null;
+            foreach (var pixel in bitmap.Pixels)
+                if (pixel.Alpha != 0 && (pixel.Red != 0 || pixel.Green != 0 || pixel.Blue != 0)) return null;
+            using var filter = SKColorFilter.CreateBlendMode(color.Value, SKBlendMode.SrcIn);
+            return new SKPaint { ColorFilter = filter };
+        }
+        internal IReadOnlyList<string> Render(StructuredScoreCanvasEdits edits, string directory, bool transparent, CancellationToken ct,
+            Action<IReadOnlyList<string>, int> pageReady, Action<IReadOnlyList<string>, int, SKBitmap> bitmapReady,
+            SKColor? displayTextColor = null, SKColor? displayLyricColor = null)
+        {
+            Directory.CreateDirectory(directory); var pages = Open(edits, ct, displayTextColor, displayLyricColor);
             var paths = Enumerable.Range(0, pages.Count).Select(i => Path.Combine(directory, $"page-{i + 1:D3}.png")).ToArray();
             try
             {

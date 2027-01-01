@@ -20,9 +20,12 @@ namespace ImageColorChanger.Services.OnlineScores
     {
         public static ResolvedScoreRenderStyle Resolve(StructuredScoreDocument song, StructuredScoreRenderStyle draft=null)
         {
-            // 草稿/作业冻结优先；旧人工几何仍由同一原生链路精确重现，不搬旧坐标。
-            var style = draft ?? (song.UseEmbeddedRenderStyle ? song.RenderStyle : null) ??
-                Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(song.OriginPath);
+            // 草稿/作业冻结优先；已保存的文件夹配置统一作用于同目录歌曲。
+            // 未配置的目录仍兼容显式单曲样式，旧人工几何继续由原生链路重现。
+            var config = Core.ConfigManager.Instance;
+            var style = draft ?? config.GetSavedStructuredScoreFolderRenderStyle(song.OriginPath) ??
+                (song.UseEmbeddedRenderStyle ? song.RenderStyle : null) ??
+                config.GetStructuredScoreFolderRenderStyle(song.OriginPath);
             style = StructuredScoreRenderStyle.ForLayout(style, song.Layout);
             if (style?.IsAdaptive == true)
             {
@@ -40,7 +43,7 @@ namespace ImageColorChanger.Services.OnlineScores
                     else legacy.AdaptiveLegacyRepeatLabels = true;
                     style = legacy;
                 }
-                else if (song.CanvasEdits?.Portable == null && song.CanvasEdits?.Profiles.Values.Any(p => p.Count > 0) == true)
+                else if (song.CanvasEdits?.GetMatchingPortable(song, style) == null && song.CanvasEdits?.Profiles.Values.Any(p => p.Count > 0) == true)
                 {
                     var legacy = style.Clone(); legacy.AdaptiveLegacyRepeatLabels = true;
                     if (song.CanvasEdits.HasEdits(StructuredScoreCanvasEdits.Key(song, legacy))) style = legacy;

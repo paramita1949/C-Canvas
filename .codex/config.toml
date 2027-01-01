@@ -1,0 +1,6 @@
+[mcp_servers.canvas_search]
+command = "python"
+args = ["-B", "D:/img/Canvas/.codex/canvas_search.py"]
+cwd = "D:/img/Canvas"
+startup_timeout_sec = 20
+tool_timeout_sec = 50

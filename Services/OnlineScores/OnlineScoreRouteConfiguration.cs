@@ -42,7 +42,7 @@ namespace ImageColorChanger.Services.OnlineScores
             {
                 if (File.Exists(_cachePath) && new FileInfo(_cachePath).Length <= 65536)
                 {
-                    byte[] clear = ProtectedData.Unprotect(File.ReadAllBytes(_cachePath), CacheEntropy, DataProtectionScope.CurrentUser);
+                    if (!ImageColorChanger.Core.CurrentUserDataProtection.TryUnprotect(File.ReadAllBytes(_cachePath), CacheEntropy, out byte[] clear, out _)) return;
                     try
                     {
                         using var document = JsonDocument.Parse(clear); _snapshot = Validate(document.RootElement, _now());

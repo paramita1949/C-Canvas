@@ -54,7 +54,7 @@ namespace ImageColorChanger.Services.OnlineScores
             {
                 if (new FileInfo(path).Length > 64 * 1024) return;
                 // 不能从可篡改的明文缓存新增设备头收件地址；DPAPI同时校验缓存完整性。
-                byte[] clear = ProtectedData.Unprotect(File.ReadAllBytes(path), Entropy, DataProtectionScope.CurrentUser);
+                if (!ImageColorChanger.Core.CurrentUserDataProtection.TryUnprotect(File.ReadAllBytes(path), Entropy, out byte[] clear, out _)) return;
                 try
                 {
                     foreach (var item in JsonSerializer.Deserialize<List<VerifiedHost>>(clear) ?? new())

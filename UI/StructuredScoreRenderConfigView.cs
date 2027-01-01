@@ -50,7 +50,7 @@ namespace ImageColorChanger.UI
         }
         private void Label(string text)=>fields.Children.Add(new TextBlock{Text=text,FontWeight=FontWeights.Medium,Margin=new Thickness(0,10,0,5)});
         private string ScopeHint => model.IsFolderScoped
-            ? "方案选择立即对当前文件夹生效；字号、间距草稿保存后生效。"
+            ? "方案选择立即生效；字体、字号和间距点击保存后应用到当前文件夹内的全部码谱。"
             : "当前歌谱配置草稿。";
         private string LayoutHint => model.CanEditLayout?ScopeHint:StructuredScorePresetMenu.LongPageHint;
         private sealed record PresetChoice(string Name,string Id){public override string ToString()=>Name;}

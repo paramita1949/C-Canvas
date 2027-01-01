@@ -12,7 +12,7 @@ namespace ImageColorChanger.Services.Automation
             new(false, null, null, reason, message);
     }
 
-    /// <summary>连接令牌不授予账号权限。会话完整性、服务端签名和有效期独立核验；不读取或返回认证令牌。</summary>
+    /// <summary>无令牌连接不改变账号权限。会话完整性、服务端签名和有效期独立核验；不读取或返回认证令牌。</summary>
     public sealed class CanvasMcpAccessPolicy
     {
         private readonly Func<CanvasMcpAuthenticationState> _authentication;

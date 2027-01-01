@@ -51,6 +51,7 @@ namespace ImageColorChanger.Managers
             bool bypassCache = false,
             bool originalIsScorePage = false)
         {
+            RunOnMainDispatcher(ClearImageZoomPreview);
             // 只有在实际使用 VisualBrush 时才重置（避免每次都 ScrollToTop）
             if (_projectionWindow != null && _currentBibleScrollViewer != null)
             {

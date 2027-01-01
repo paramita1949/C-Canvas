@@ -451,7 +451,7 @@ namespace ImageColorChanger.UI
             _structuredViews ??= new();
             var snapshot = CloneStructuredScore(document).RenderSnapshot();
             snapshot.RenderStyleOverride = snapshot.EffectiveRenderStyle; // 整个后台作业冻结一次，配置变化不串入半首谱。
-            if (snapshot.ManualPaginationProfiles != null && snapshot.CanvasEdits?.Portable?.Matches(snapshot) != true)
+            if (snapshot.ManualPaginationProfiles != null && snapshot.MatchingPortable == null)
                 StructuredScorePaginationProfiles.Restore(snapshot, snapshot.PaginationGeometry(snapshot.RenderStyleOverride));
             var color = ResolveStructuredTextColor(snapshot);
             var lyricColor = StructuredScoreDocument.ResolveLyricColor(color);
@@ -688,7 +688,7 @@ namespace ImageColorChanger.UI
         private static void SelectStructuredScoreOpeningLayout(StructuredScoreDocument document, CancellationToken ct,
             bool folderPaginationLocked, Utils.StructuredScorePerfTrace trace = null)
         {
-            if (document.CanvasEdits?.Portable?.Matches(document) == true)
+            if (document.MatchingPortable != null)
             { document.Page = 0; trace?.Mark("opening-portable-canvas-preserved"); return; }
             bool singlePage = PrepareSinglePageCombinedAvailability(document, ct, trace);
             document.Layout = folderPaginationLocked

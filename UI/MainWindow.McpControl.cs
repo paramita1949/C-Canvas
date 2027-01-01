@@ -41,9 +41,13 @@ namespace ImageColorChanger.UI
                 if (!_yongmuMcpHost.CanRestoreForCurrentAccount()) return;
                 StartCanvasMcp();
             }
+            catch (System.IO.InvalidDataException ex)
+            {
+                UpdateCanvasMcpState(ex.Message, true);
+            }
             catch (Exception)
             {
-                UpdateCanvasMcpState("读取 MCP 设置失败。请检查文件权限，或在“KEY 管理”中重置 KEY。", true);
+                UpdateCanvasMcpState("读取 MCP 设置失败。请检查连接配置和文件权限。", true);
             }
         }
 
@@ -62,8 +66,7 @@ namespace ImageColorChanger.UI
             {
                 _yongmuMcpHost.Start();
                 _mcpRestorePending = false;
-                UpdateCanvasMcpState(_yongmuMcpHost.AccessTokenChangedForAccount
-                    ? "MCP 已启用，连接已绑定当前账号。请重新复制配置信息。" : "MCP 已启用。");
+                UpdateCanvasMcpState("MCP 已启用。");
             }
             catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
             {
@@ -83,7 +86,7 @@ namespace ImageColorChanger.UI
             {
                 _yongmuMcpHost.Disable();
                 _mcpRestorePending = false;
-                UpdateCanvasMcpState("MCP 已停用，KEY 已保留。");
+                UpdateCanvasMcpState("MCP 已停用。");
             }
             catch (Exception)
             {
@@ -99,26 +102,6 @@ namespace ImageColorChanger.UI
             ApplyCanvasMcpMenuAccess(menu, CheckCanvasMcpAccountAccess());
             menu.Click += (_, _) => ShowCanvasMcpConnectionWindow();
             return menu;
-        }
-
-        private void ResetCanvasMcpAccessToken()
-        {
-            if (!RequireCanvasMcpAccount()) return;
-            // 只由同一 MCP 窗口内的二次确认按钮触发，不再弹出独立确认窗口。
-            try
-            {
-                _yongmuMcpHost.ResetAccessToken();
-                _yongmuMcpRegistry.SetEnabledModules(_yongmuMcpHost.Preferences.EnabledModules);
-                _canvasMcpConnectionWindow?.SetModules(_yongmuMcpRegistry.GetOptions());
-                _mcpRestorePending = false;
-                UpdateCanvasMcpState("KEY 已重置。请回到“连接”重新启用，并更新 AI 客户端配置。");
-            }
-            catch (Exception ex)
-            {
-                _canvasMcpConnectionWindow?.ShowFeedback("未完成重置，请检查连接信息的保存权限后重试。", true);
-                ShowStatus("KEY 未重置，请检查保存权限后重试。");
-                StartupPerfLogger.Error("MainWindow.CanvasMcp.TokenResetFailed", ex);
-            }
         }
 
         private void ShowCanvasMcpConnectionWindow()
@@ -154,7 +137,6 @@ namespace ImageColorChanger.UI
                 catch (Exception ex) { window.ShowFeedback("复制失败，请重试：" + ex.Message, true); }
             };
             window.StopRequested += (_, _) => DisableCanvasMcp();
-            window.ResetRequested += (_, _) => ResetCanvasMcpAccessToken();
             window.Closed += (_, _) => _canvasMcpConnectionWindow = null;
             window.UpdateState(_yongmuMcpHost.IsRunning, _yongmuMcpHost.Endpoint, _mcpRestorePending, _yongmuMcpHost.ConnectionAddresses);
             if (_mcpError != null) window.ShowFeedback(_mcpError, true);

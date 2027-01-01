@@ -319,32 +319,25 @@ namespace ImageColorChanger.Core
         public double ZoomRatio
         {
             get => zoomRatio;
-            set
+            set => SetZoomRatio(value);
+        }
+
+        internal void SetZoomRatio(double value, bool forceRender = false, bool reuseCurrentPhoto = false)
+        {
+            double newZoom = Services.Images.OriginalImageLayoutPolicy.NormalizeZoom(value);
+            bool changed = Math.Abs(zoomRatio - newZoom) > 0.000001;
+            zoomRatio = newZoom;
+            if ((changed || forceRender) && currentImage != null && !originalMode)
             {
-                double newZoom = Math.Max(Constants.MinZoomRatio, Math.Min(Constants.MaxZoomRatio, value));
-                if (Math.Abs(zoomRatio - newZoom) > 0.001)
+                if (reuseCurrentPhoto && currentPhoto != null)
                 {
-                    //#if DEBUG
-                    //System.Diagnostics.Debug.WriteLine($" [ImageProcessor] ZoomRatio变化: {zoomRatio:F2} -> {newZoom:F2}, 原图模式: {originalMode}");
-                    //#endif
-                    zoomRatio = newZoom;
-                    if (currentImage != null && !originalMode)
-                    {
-                        //#if DEBUG
-                        //System.Diagnostics.Debug.WriteLine($" [ImageProcessor] 触发UpdateImage()更新主屏显示");
-                        //#endif
-                        UpdateImage();
-                    }
-                    else if (originalMode)
-                    {
-                        #if DEBUG
-                        System.Diagnostics.Debug.WriteLine($" [ImageProcessor] 原图模式下不更新（正常模式才支持缩放）");
-                        #endif
-                    }
+                    // 缩放只改变显示几何，不重新采样、变色或为每个比例创建位图缓存。
+                    var (width, height) = CalculateSizeWithScale(scrollViewer.ActualWidth, scrollViewer.ActualHeight);
+                    UpdateCanvasDisplay(currentPhoto, width, height, scrollViewer.ActualWidth, scrollViewer.ActualHeight);
                 }
+                else UpdateImage(forceRender);
             }
         }
-        
         /// <summary>是否应用了变色效果</summary>
         public bool IsInverted
         {
@@ -623,6 +616,9 @@ namespace ImageColorChanger.Core
         /// 更新图片显示
         /// </summary>
         public bool UpdateImage()
+            => UpdateImage(false);
+
+        internal bool UpdateImage(bool forceRender)
         {
             if (currentImage == null)
                 return false;
@@ -631,7 +627,7 @@ namespace ImageColorChanger.Core
             {
                 // 性能节流
                 var currentTime = DateTime.Now;
-                if (currentTime - lastUpdateTime < updateThrottleInterval)
+                if (!forceRender && currentTime - lastUpdateTime < updateThrottleInterval)
                 {
                     return true;
                 }
@@ -1198,7 +1194,7 @@ namespace ImageColorChanger.Core
         /// </summary>
         public void ResetZoom()
         {
-            ZoomRatio = Constants.DefaultZoomRatio;
+            SetZoomRatio(Constants.DefaultZoomRatio, forceRender: true, reuseCurrentPhoto: true);
             scrollViewer.ScrollToTop();
             scrollViewer.ScrollToLeftEnd();
         }

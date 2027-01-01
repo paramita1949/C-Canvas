@@ -34,7 +34,7 @@ namespace ImageColorChanger.Services.OnlineScores
             try
             {
                 if(!File.Exists(path)||new FileInfo(path).Length>3*1024*1024)return;
-                byte[] clear=ProtectedData.Unprotect(File.ReadAllBytes(path),Entropy,DataProtectionScope.CurrentUser);
+                if(!ImageColorChanger.Core.CurrentUserDataProtection.TryUnprotect(File.ReadAllBytes(path),Entropy,out byte[] clear,out _))return;
                 try{foreach(var entry in JsonSerializer.Deserialize<List<Entry>>(clear)??new())
                     if(entry.Id>0&&entry.Expires>DateTimeOffset.UtcNow&&entry.Expires<=DateTimeOffset.UtcNow.AddHours(3)&&
                         (entry.Structured.HasValue||entry.Image.HasValue)&&entries.Count<8192) entries[entry.Id]=entry;}

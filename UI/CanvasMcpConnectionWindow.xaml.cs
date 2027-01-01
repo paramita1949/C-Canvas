@@ -13,14 +13,13 @@ using ButtonBase = System.Windows.Controls.Primitives.ButtonBase;
 
 namespace ImageColorChanger.UI
 {
-    /// <summary>连接界面只呈现状态和用户动作；服务、令牌和业务操作仍由 MainWindow 持有。</summary>
+    /// <summary>连接界面只呈现状态和用户动作；服务和业务操作仍由 MainWindow 持有。</summary>
     public partial class CanvasMcpConnectionWindow : Window
     {
         private bool _running;
         public event EventHandler StartRequested;
         public event EventHandler CopyRequested;
         public event EventHandler StopRequested;
-        public event EventHandler ResetRequested;
         public string ActiveSection { get; private set; } = "Connection";
 
         public CanvasMcpConnectionWindow()
@@ -47,8 +46,7 @@ namespace ImageColorChanger.UI
             PreviewKeyDown += (_, e) =>
             {
                 if (e.Key != Key.Escape) return;
-                if (ResetConfirmation.Visibility == Visibility.Visible) CancelReset_Click(this, e);
-                else Close();
+                Close();
                 e.Handled = true;
             };
             Loaded += (_, _) => { if (_running) CopyButton.Focus(); else PowerButton.Focus(); };
@@ -166,15 +164,13 @@ namespace ImageColorChanger.UI
         private void Stop_Click(object sender, RoutedEventArgs e) => StopRequested?.Invoke(this, EventArgs.Empty);
         public void SelectSection(string section)
         {
-            if (section is not ("Connection" or "Modules" or "Guide" or "Security")) throw new ArgumentException("未知工作台区域。");
+            if (section is not ("Connection" or "Modules" or "Guide")) throw new ArgumentException("未知工作台区域。");
             ActiveSection = section;
             ConnectionMessage.Text = string.Empty;
             ContentScroller.Visibility = section == "Connection" ? Visibility.Visible : Visibility.Collapsed;
             ModulesPanel.Visibility = section == "Modules" ? Visibility.Visible : Visibility.Collapsed;
             GuidePanel.Visibility = section == "Guide" ? Visibility.Visible : Visibility.Collapsed;
-            SecurityPanel.Visibility = section == "Security" ? Visibility.Visible : Visibility.Collapsed;
-            if (section != "Security") HideResetConfirmation();
-            var nav = section == "Connection" ? ConnectionNav : section == "Modules" ? ModulesNav : section == "Guide" ? GuideNav : SecurityNav;
+            var nav = section == "Connection" ? ConnectionNav : section == "Modules" ? ModulesNav : GuideNav;
             if (nav.IsChecked != true) nav.IsChecked = true;
 
         }
@@ -182,27 +178,6 @@ namespace ImageColorChanger.UI
         {
             if (ContentScroller != null && sender is System.Windows.Controls.RadioButton button) SelectSection((string)button.Tag);
         }
-        private void Reset_Click(object sender, RoutedEventArgs e)
-        {
-            ResetButton.Visibility = Visibility.Collapsed;
-            ResetConfirmation.Visibility = Visibility.Visible;
-            CancelResetButton.Focus();
-            ResetConfirmation.BringIntoView();
-        }
-        private void HideResetConfirmation()
-        {
-            ResetConfirmation.Visibility = Visibility.Collapsed;
-            ResetButton.Visibility = Visibility.Visible;
-        }
-        private void ConfirmReset_Click(object sender, RoutedEventArgs e)
-        {
-            if (ResetConfirmation.Visibility != Visibility.Visible) return;
-            HideResetConfirmation();
-            ResetRequested?.Invoke(this, EventArgs.Empty);
-            ResetButton.Focus();
-        }
-        private void CancelReset_Click(object sender, RoutedEventArgs e)
-        { HideResetConfirmation(); ResetButton.Focus(); }
         private void Close_Click(object sender, RoutedEventArgs e) => Close();
         private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {

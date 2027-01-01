@@ -4,24 +4,28 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 
 namespace ImageColorChanger.Services.Automation
 {
-    /// <summary>用户级 DPAPI 加密连接信息及启用偏好；旧配置缺少偏好时默认关闭。</summary>
+    /// <summary>无令牌连接偏好；旧 DPAPI 记录仅用于一次迁移，默认关闭。</summary>
     public sealed class CanvasMcpConnectionStore
     {
         private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("CanvasCast.MCP.Connection.v1");
         private readonly string _path;
+        private readonly string _legacyPath;
         private readonly string _mutexName;
 
         public CanvasMcpConnectionStore(string path = null)
         {
-            _path = Path.GetFullPath(path ?? Path.Combine(
+            _legacyPath = Path.GetFullPath(path == null ? Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "CanvasCast", "Automation", "mcp-connection.dat"));
+                "CanvasCast", "Automation", "mcp-connection.dat") : Path.ChangeExtension(path, ".dat"));
+            _path = path == null ? Path.Combine(Path.GetDirectoryName(_legacyPath), "mcp-settings.json")
+                : Path.GetFullPath(Path.ChangeExtension(path, ".json"));
             _mutexName = "Local\\CanvasCast.McpStore." + Convert.ToHexString(
-                SHA256.HashData(Encoding.UTF8.GetBytes(_path.ToUpperInvariant())));
+                SHA256.HashData(Encoding.UTF8.GetBytes(_legacyPath.ToUpperInvariant())));
         }
 
         public (bool EnabledOnStartup, string[] EnabledModules) Preferences => Locked(() =>
@@ -47,7 +51,7 @@ namespace ImageColorChanger.Services.Automation
             return settings;
         });
 
-        // 同一账号重启保留令牌；首次安全迁移及切换账号使旧连接令牌失效。
+        // 账号变化停用旧会话并清除自动启用，不再生成或轮换连接令牌。
         internal bool BindAuthenticatedIdentity(string username) => Locked(() =>
         {
             if (string.IsNullOrWhiteSpace(username)) throw new ArgumentException("缺少认证账号标识。");
@@ -57,7 +61,6 @@ namespace ImageColorChanger.Services.Automation
             if (changed)
             {
                 settings.OwnerId = null;
-                settings.AccessToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
                 settings.EnabledOnStartup = false;
             }
             if (settings.IdentityId != identity) { settings.IdentityId = identity; Write(settings); }
@@ -73,20 +76,17 @@ namespace ImageColorChanger.Services.Automation
             if (changed)
             {
                 settings.OwnerId = ownerId;
-                settings.AccessToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
                 settings.EnabledOnStartup = false;
                 Write(settings);
             }
             return (settings, changed);
         });
 
-        public void RememberEndpoint(IPAddress address, int port, string expectedToken) => Locked(() =>
+        public void RememberEndpoint(IPAddress address, int port) => Locked(() =>
         {
             if (address == null || !IPAddress.IsLoopback(address) && !CanvasMcpServerOptions.IsPrivateAddress(address) || port < 1 || port > 65535)
                 throw new ArgumentException("MCP 保存地址或端口无效。");
             var settings = Read() ?? throw new InvalidOperationException("MCP 连接信息不存在，请重新开启。");
-            if (!string.Equals(settings.AccessToken, expectedToken, StringComparison.Ordinal))
-                throw new InvalidOperationException("MCP 令牌已被重置，请重新开启并复制连接信息。");
             settings.Address = address.ToString(); settings.Port = port;
             settings.EnabledOnStartup = true;
             Write(settings);
@@ -102,59 +102,68 @@ namespace ImageColorChanger.Services.Automation
             return true;
         });
 
-        public CanvasMcpConnectionSettings ResetAccessToken() => Locked(() =>
-        {
-            CanvasMcpConnectionSettings settings;
-            try { settings = Read() ?? NewSettings(); }
-            catch (InvalidDataException) { settings = NewSettings(); }
-            catch (CryptographicException) { settings = NewSettings(); }
-            catch (JsonException) { settings = NewSettings(); }
-            settings.AccessToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            settings.EnabledOnStartup = false;
-            Write(settings);
-            return settings;
-        });
-
         private static CanvasMcpConnectionSettings NewSettings() => new()
-        { AccessToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), Address = IPAddress.Loopback.ToString(), Port = 8765 };
+        { Address = IPAddress.Loopback.ToString(), Port = 8765 };
 
         private CanvasMcpConnectionSettings Read()
         {
-            if (!File.Exists(_path)) return null;
-            if (new FileInfo(_path).Length is <= 0 or > 16384)
-                throw new InvalidDataException("保存的 MCP 连接信息无效；未更换令牌，请使用“重置访问令牌”修复。");
-            byte[] clear = ProtectedData.Unprotect(File.ReadAllBytes(_path), Entropy, DataProtectionScope.CurrentUser);
-            try
+            if (File.Exists(_path))
             {
-                var settings = JsonSerializer.Deserialize<CanvasMcpConnectionSettings>(clear);
-                if (settings == null || settings.Version != 1 || settings.AccessToken?.Length != 64 ||
-                    settings.IdentityId != null && (settings.IdentityId.Length != 64 || !Array.TrueForAll(settings.IdentityId.ToCharArray(), Uri.IsHexDigit)) ||
-                    settings.OwnerId != null && (settings.OwnerId.Length != 64 || !Array.TrueForAll(settings.OwnerId.ToCharArray(), Uri.IsHexDigit)) ||
-                    !Array.TrueForAll(settings.AccessToken.ToCharArray(), Uri.IsHexDigit) || settings.Port < 1 || settings.Port > 65535 ||
-                    settings.Address != null && (!IPAddress.TryParse(settings.Address, out var address) || !IPAddress.IsLoopback(address) && !CanvasMcpServerOptions.IsPrivateAddress(address)))
-                    throw new InvalidDataException("保存的 MCP 连接信息无效；未更换令牌，请使用“重置访问令牌”修复。");
+                if (new FileInfo(_path).Length is <= 0 or > 16384)
+                    throw new InvalidDataException("保存的 MCP 设置格式无效，请检查 mcp-settings.json。");
+                var settings = JsonSerializer.Deserialize<CanvasMcpConnectionSettings>(File.ReadAllBytes(_path));
+                Validate(settings, 2);
                 return settings;
             }
+            if (!File.Exists(_legacyPath)) return null;
+            if (new FileInfo(_legacyPath).Length is <= 0 or > 16384)
+            {
+                System.Diagnostics.Trace.WriteLine("[MCP] 旧连接配置格式无效，使用默认停用设置；原文件保留。");
+                return null;
+            }
+            if (!ImageColorChanger.Core.CurrentUserDataProtection.TryUnprotect(File.ReadAllBytes(_legacyPath), Entropy, out byte[] clear, out int error))
+            {
+                System.Diagnostics.Trace.WriteLine($"[MCP] 旧连接配置解密失败（Windows 错误 {error}），使用默认停用设置；原文件保留。");
+                return null;
+            }
+            CanvasMcpConnectionSettings migrated;
+            try
+            {
+                migrated = JsonSerializer.Deserialize<CanvasMcpConnectionSettings>(clear);
+                Validate(migrated, 1);
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException)
+            {
+                System.Diagnostics.Trace.WriteLine("[MCP] 旧连接配置内容无效，使用默认停用设置；原文件保留。");
+                return null;
+            }
             finally { CryptographicOperations.ZeroMemory(clear); }
+            migrated.Version = 2;
+            Write(migrated); // 旧端口、模块和账号偏好迁移；旧令牌不写入新文件。
+            return migrated;
+        }
+
+        private static void Validate(CanvasMcpConnectionSettings settings, int version)
+        {
+            bool InvalidId(string id) => id != null && (id.Length != 64 || !Array.TrueForAll(id.ToCharArray(), Uri.IsHexDigit));
+            if (settings == null || settings.Version != version || InvalidId(settings.IdentityId) || InvalidId(settings.OwnerId) ||
+                settings.Port < 1 || settings.Port > 65535 || settings.Address != null &&
+                (!IPAddress.TryParse(settings.Address, out var address) || !CanvasMcpServerOptions.IsAllowedAddress(address)))
+                throw new InvalidDataException("保存的 MCP 设置格式无效，请检查连接配置。");
         }
 
         private void Write(CanvasMcpConnectionSettings settings)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_path));
-            byte[] clear = JsonSerializer.SerializeToUtf8Bytes(settings);
+            byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(settings);
             string temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                var secured = ProtectedData.Protect(clear, Entropy, DataProtectionScope.CurrentUser);
                 using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                { stream.Write(secured); stream.Flush(true); }
+                { stream.Write(bytes); stream.Flush(true); }
                 File.Move(temporary, _path, true);
             }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(clear);
-                if (File.Exists(temporary)) File.Delete(temporary);
-            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
 
         private T Locked<T>(Func<T> action)
@@ -174,13 +183,19 @@ namespace ImageColorChanger.Services.Automation
 
     public sealed class CanvasMcpConnectionSettings
     {
-        public int Version { get; set; } = 1;
+        [JsonPropertyName("Version")]
+        public int Version { get; set; } = 2;
+        [JsonPropertyName("EnabledOnStartup")]
         public bool EnabledOnStartup { get; set; }
+        [JsonPropertyName("EnabledModules")]
         public string[] EnabledModules { get; set; }
-        public string AccessToken { get; set; }
+        [JsonPropertyName("OwnerId")]
         public string OwnerId { get; set; }
+        [JsonPropertyName("IdentityId")]
         public string IdentityId { get; set; }
+        [JsonPropertyName("Address")]
         public string Address { get; set; }
+        [JsonPropertyName("Port")]
         public int Port { get; set; } = 8765;
     }
 }

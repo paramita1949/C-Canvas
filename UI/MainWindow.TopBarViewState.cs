@@ -45,20 +45,9 @@ namespace ImageColorChanger.UI
             }
         }
 
-        private void BtnReset_Click(object sender, RoutedEventArgs e)
-        {
-            ResetView();
-        }
-
         private void BtnOriginal_Click(object sender, RoutedEventArgs e)
         {
             ToggleOriginalMode();
-        }
-
-        private void BtnZoomReset_Click(object sender, RoutedEventArgs e)
-        {
-            ResetZoom();
-            ShowStatus("已重置缩放比例");
         }
 
         /// <summary>
@@ -66,6 +55,8 @@ namespace ImageColorChanger.UI
         /// </summary>
         private void ToggleOriginalMode()
         {
+            FlushPendingImageZoom();
+            SaveImageZoomPreference();
             _originalMode = !_originalMode;
             _imageProcessor.OriginalMode = _originalMode;
 
@@ -86,10 +77,12 @@ namespace ImageColorChanger.UI
             else
             {
                 BtnOriginal.Background = Brushes.Transparent;
+                ResetNormalImageZoomState();
                 ShowStatus("已关闭原图模式");
             }
 
             _imageProcessor.UpdateImage();
+            UpdateImageZoomControlsVisibility();
             UpdateProjection();
         }
 

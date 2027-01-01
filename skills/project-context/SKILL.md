@@ -21,13 +21,23 @@ description: "CanvasCast（咏慕投影）主仓库架构、源码入口与必�
 | 幻灯片/文本框/编辑器 | `UI/MainWindow.TextEditor.*.cs` |
 | 投影/NDI | `UI/MainWindow.Projection*.cs`、`Managers/ProjectionManager*.cs` |
 | AI/讲章/字幕 | `UI/MainWindow.AiSermon.cs`、`UI/MainWindow.LiveCaption*.cs`、`Services/Ai` |
+| MCP连接/旧设置迁移 | Services/Automation/YongMuMcpHost.cs、CanvasMcpLocalServer.cs、CanvasMcpConnectionStore.cs；本机与私网均免KEY，复制只有URL；新mcp-settings.json保留偏好，旧DPAPI只读迁移，失败默认停用且保留原件；详见docs/maintenance/canvas-mcp.md |
+| MCP码谱预览参数 | `Services/Automation/CanvasMcpScoreEditingService.cs`、`YongMuScoreTools.cs`；pageLines外节内页二维整数由ReadPageLines逐项验证，保持原几何校验；详见`docs/maintenance/structured-scores.md`的MCP排版草稿章节 |
 | 配置/默认值 | `Core/ConfigManager*.cs` |
 | 数据库/持久化 | `Database`、`Repositories` |
 | 授权 | `Services/Licensing`、`Services/Auth` |
 | 图像/文本渲染 | `Core/SkiaTextRenderer*.cs`、实际调用的布局与渲染模块 |
+| 图片缩放/原图模式 | `UI/MainWindow.Zoom.cs`、`UI/MainWindow.OriginalImageView.cs`、`Services/Images/OriginalImageViewController.cs`；底部滑条共用`OriginalImageLayoutPolicy`双向映射，浮标显示实际倍率100%默认，渲染帧轻量预览/停止后提交，右侧为唯一返回UI入口（顶部返回已删除），浮条按图片区悬停/捕获显示，图标有悬停文字，菜单只选模式，旧置顶字段保留兼容；详细规则见`docs/maintenance/structured-scores.md` |
 
 先定位并读取实际文件；MainWindow/ProjectionManager 使用 partial，不把示例入口当成固定文件清单。
-CodeGraph 可用时先缩小范围，失败时直接检查相关源码。
+查文案、XAML、配置与已知标识符先用 rg。C# 语义用项目 MCP `canvas_search.roslyn`（definition、references、implementation、typeDefinition、hover、documentSymbol；输入行和 UTF-16 列从 1 开始，返回 LSP 坐标从 0 开始）。首次按需加载 ImageColorChanger.sln，后续复用；跨文件修改后若结果过期，重启服务并核对源码。调用关系用 `canvas_search.graph`，query 限 5 秒，callers/callees/impact 限 15 秒，失败直接查看源码，不阻塞开发。
+
+本机入口 `.codex/config.toml`；依赖 Python 3.12、mcp、%LOCALAPPDATA%/CanvasSearch 下的 csharp-ls 0.30.0 与 %LOCALAPPDATA%/codegraph/current。新会话自动加载，已有会话可在仓库根运行：
+
+```powershell
+python -B .codex/canvas_search.py roslyn references Services/Images/OriginalImageLayoutPolicy.cs 7 30
+python -B .codex/canvas_search.py graph query OriginalImageLayoutPolicy
+```
 
 ## 必要构建
 

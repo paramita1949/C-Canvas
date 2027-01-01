@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace ImageColorChanger.Services.Automation
 {
-    /// <summary>只管理连接 / KEY / 监听，不依赖 WPF、码谱或幻灯片。停止连接不会删除持久 KEY。</summary>
+    /// <summary>只管理无令牌连接、账号偏好和监听，不依赖 WPF、码谱或幻灯片。</summary>
     public sealed class YongMuMcpHost : IDisposable
     {
         private readonly CanvasMcpConnectionStore _store;
@@ -18,7 +18,6 @@ namespace ImageColorChanger.Services.Automation
         private readonly object _lifetimeGate = new();
         private string _ownerId, _sessionId;
         private CanvasMcpLocalServer _server;
-        private string _accessToken;
         private CancellationTokenSource _connectionCancellation;
 
         public bool IsRunning => _server?.IsRunning == true;
@@ -26,7 +25,7 @@ namespace ImageColorChanger.Services.Automation
         public string Endpoint => _server?.Endpoint;
         public string[] Endpoints => _server?.Endpoints ?? Array.Empty<string>();
         private readonly Func<CanvasMcpServerOptions.LanAdapter[]> _lanAdapters;
-        public bool AccessTokenChangedForAccount { get; private set; }
+        public bool AccountBindingChanged { get; private set; }
 
         public YongMuMcpHost(Func<CanvasMcpToolCall, CancellationToken, Task<CanvasMcpToolResponse>> execute,
             Func<IReadOnlyList<CanvasMcpToolDefinition>> getTools, CanvasMcpConnectionStore store = null, Func<CanvasMcpAccountAccess> accountAccess = null,
@@ -68,7 +67,7 @@ namespace ImageColorChanger.Services.Automation
                 if (access?.IsAllowed != true) throw new UnauthorizedAccessException("当前账号未授权。");
                 var binding = _store.BindAccount(access.OwnerId);
                 if (binding.Changed) StopCore();
-                AccessTokenChangedForAccount = binding.Changed;
+                AccountBindingChanged = binding.Changed;
             }
         }
         internal void BindAuthenticatedIdentity(Func<CanvasMcpAuthenticationState> readIdentity)
@@ -77,7 +76,7 @@ namespace ImageColorChanger.Services.Automation
             {
                 var identity = readIdentity();
                 if (identity?.IsAuthenticated == true && _store.BindAuthenticatedIdentity(identity.Username))
-                { StopCore(); AccessTokenChangedForAccount = true; }
+                { StopCore(); AccountBindingChanged = true; }
             }
         }
 
@@ -103,7 +102,7 @@ namespace ImageColorChanger.Services.Automation
             StopCore();
             var binding = _store.BindAccount(access.OwnerId);
             var saved = binding.Settings;
-            AccessTokenChangedForAccount = binding.Changed;
+            AccountBindingChanged = binding.Changed;
             _ownerId = access.OwnerId; _sessionId = access.SessionId;
             string ownerId = access.OwnerId, sessionId = access.SessionId;
             bool Authorized()
@@ -119,7 +118,7 @@ namespace ImageColorChanger.Services.Automation
             var addresses = CurrentAddresses();
             var options = new CanvasMcpServerOptions
             {
-                Enabled = true, Port = port, AccessToken = saved.AccessToken,
+                Enabled = true, Port = port,
                 BindAddress = IPAddress.Loopback, AdditionalBindAddresses = addresses.Skip(1).ToArray()
             };
             CanvasMcpLocalServer server = null;
@@ -137,20 +136,10 @@ namespace ImageColorChanger.Services.Automation
                     () => Authorized() && !connectionCancellation.IsCancellationRequested);
                 server.Start(); // 固定端口被占用时明确失败，不静默改用随机端口。
                 if (!IsAuthorizedSession()) throw new UnauthorizedAccessException("登录会话已变化，请重新启用 MCP。");
-                _store.RememberEndpoint(IPAddress.Loopback, server.Port, options.AccessToken);
-                _server = server; _accessToken = options.AccessToken; server = null;
+                _store.RememberEndpoint(IPAddress.Loopback, server.Port);
+                _server = server; server = null;
             }
             finally { if (server != null) { connectionCancellation.Cancel(); server.Dispose(); } }
-        }
-
-        public void ResetAccessToken()
-        {
-            lock (_lifetimeGate)
-            {
-                RequireAccount();
-                _store.ResetAccessToken(); // 写入失败时保留当前连接与 KEY。
-                StopCore();
-            }
         }
 
         private IPAddress[] CurrentAddresses() => new[] { IPAddress.Loopback }.Concat(_lanAdapters()
@@ -171,14 +160,14 @@ namespace ImageColorChanger.Services.Automation
             if (!IsAuthorizedSession()) throw new UnauthorizedAccessException("请在当前登录账号下重新启用 MCP。");
             var endpoints = ConnectionAddresses;
             var servers = new Dictionary<string, object>
-            { [YongMuMcpIdentity.Name] = new { url = Endpoint, headers = new { Authorization = "Bearer " + _accessToken } } };
+            { [YongMuMcpIdentity.Name] = new { url = Endpoint } };
             return "咏慕投影 yongmu MCP\n" +
                 JsonSerializer.Serialize(new { mcpServers = servers, endpoint_candidates = endpoints }, new JsonSerializerOptions { WriteIndented = true }) +
-                "\n请AI根据客户端所在电脑选择endpoint_candidates中的地址，填入mcpServers.yongmu.url；所有地址使用同一个Authorization。" +
-                "\n同一台电脑用127.0.0.1；另一台电脑用可访问的局域网地址，不要把127当作远程电脑地址。逐个验证候选地址，不扫描其他地址。" +
-                "\nCodex使用[mcp_servers.yongmu]的url与http_headers.Authorization。不同子网需路由可达，端口需防火墙放行。" +
-                "\n连接绑定当前登录账号，退出登录停止调用，切换账号后重新复制配置；同账号正常重启保留KEY。" +
-                "\n先读取tools/list，仅调用已开放功能；编辑前读取真实状态与画布尺寸，完成后检查预览。不公开KEY。";
+                "\n本机和局域网均只需URL，无需KEY或Authorization；旧客户端可删除旧请求头，保留旧值也不影响连接。" +
+                "\n同一台电脑用127.0.0.1；另一台电脑从endpoint_candidates选择可达的局域网地址，填入mcpServers.yongmu.url。127指向客户端自身，逐个验证候选地址，不扫描其他地址。" +
+                "\nCodex只填写[mcp_servers.yongmu]的url。不同子网需路由可达，监听端口需防火墙放行。" +
+                "\n服务使用当前登录账号和已开放模块，退出登录停止调用，切换账号后需重新启用。" +
+                "\n先读取tools/list，仅调用已开放功能；编辑前读取真实状态与画布尺寸，完成后检查预览。";
         }
 
         public void Stop()
@@ -189,7 +178,7 @@ namespace ImageColorChanger.Services.Automation
         {
             _connectionCancellation?.Cancel();
             _connectionCancellation = null; // 已排队任务持有原令牌；不在任务结束前 Dispose。
-            _server?.Dispose(); _server = null; _accessToken = null; _ownerId = null; _sessionId = null;
+            _server?.Dispose(); _server = null; _ownerId = null; _sessionId = null;
         }
         public void Dispose() => Stop();
     }

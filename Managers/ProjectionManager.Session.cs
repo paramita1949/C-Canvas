@@ -282,6 +282,7 @@ namespace ImageColorChanger.Managers
 
         private void ClearProjectionUiReferences()
         {
+            ClearImageZoomPreview();
             _projectionScrollViewer = null;
             _projectionContainer = null;
             _projectionImageControl = null;

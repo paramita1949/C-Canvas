@@ -13,7 +13,6 @@ namespace ImageColorChanger.Services.Automation
         public int Port { get; init; } = 8765;
         public IPAddress BindAddress { get; init; } = IPAddress.Loopback;
         public IPAddress[] AdditionalBindAddresses { get; init; } = Array.Empty<IPAddress>();
-        public string AccessToken { get; init; }
         public static bool IsLocalAddress(IPAddress address) => address?.AddressFamily == AddressFamily.InterNetwork && IPAddress.IsLoopback(address);
         public static bool IsAllowedAddress(IPAddress address) => IsLocalAddress(address) || IsPrivateAddress(address);
         public sealed record LanAdapter(string AdapterId, string Name, IPAddress Address)
@@ -40,8 +39,7 @@ namespace ImageColorChanger.Services.Automation
             if (!IsPrivateAddress(address) || port < 1 || port > 65535) throw new ArgumentException("请选择有效的局域网 IPv4 地址及端口。");
             return new CanvasMcpServerOptions
             {
-                Enabled = true, Port = port, BindAddress = address,
-                AccessToken = (store ?? new CanvasMcpConnectionStore()).LoadOrCreate().AccessToken
+                Enabled = true, Port = port, BindAddress = address
             };
         }
 
@@ -50,8 +48,7 @@ namespace ImageColorChanger.Services.Automation
             if (port < 1 || port > 65535) throw new ArgumentException("MCP 本机端口应为 1–65535。");
             return new CanvasMcpServerOptions
             {
-                Enabled = true, Port = port, BindAddress = IPAddress.Loopback,
-                AccessToken = (store ?? new CanvasMcpConnectionStore()).LoadOrCreate().AccessToken
+                Enabled = true, Port = port, BindAddress = IPAddress.Loopback
             };
         }
 
@@ -74,8 +71,7 @@ namespace ImageColorChanger.Services.Automation
             return new CanvasMcpServerOptions
             {
                 Enabled = enabled,
-                Port = port,
-                AccessToken = Environment.GetEnvironmentVariable("CANVAS_MCP_TOKEN")
+                Port = port
             };
         }
     }

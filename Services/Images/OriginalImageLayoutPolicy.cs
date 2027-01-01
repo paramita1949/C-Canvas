@@ -15,6 +15,18 @@ namespace ImageColorChanger.Services.Images
         public static double NormalizeZoom(double value) => double.IsFinite(value)
             ? Math.Clamp(value, Constants.MinZoomRatio, Constants.MaxZoomRatio) : 1.0;
 
+        // 0–100 为连续调节位置：保留原有 0.1–10 倍范围，50 对应默认大小。
+        public static double SliderPercentToZoom(double percent)
+        {
+            percent = double.IsFinite(percent) ? Math.Clamp(percent, 0, 100) : 50;
+            return NormalizeZoom(Constants.MinZoomRatio * Math.Pow(
+                Constants.MaxZoomRatio / Constants.MinZoomRatio, percent / 100.0));
+        }
+
+        public static double ZoomToSliderPercent(double zoom) => Math.Clamp(100 *
+            Math.Log(NormalizeZoom(zoom) / Constants.MinZoomRatio) /
+            Math.Log(Constants.MaxZoomRatio / Constants.MinZoomRatio), 0, 100);
+
         public static OriginalDisplayMode NormalizeMode(OriginalDisplayMode value) =>
             Enum.IsDefined(value) ? value : OriginalDisplayMode.Fit;
 

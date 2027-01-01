@@ -122,27 +122,11 @@
                         </StackPanel>
                     </Button>
 
-                    <Button x:Name="BtnReset" Style="{StaticResource MenuButtonStyle}"
-                            ToolTip="重置视图" Click="BtnReset_Click">
-                        <StackPanel Orientation="Horizontal">
-                            <Path Data="{StaticResource IconLucideUndo2}" Style="{StaticResource LucideIconPathStyle}" Margin="0,0,6,0"/>
-                            <TextBlock Text="返回" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </Button>
-
                     <Button x:Name="BtnOriginal" Style="{StaticResource MenuButtonStyle}"
                             ToolTip="切换原图模式" Click="BtnOriginal_Click">
                         <StackPanel Orientation="Horizontal">
                             <Path Data="{StaticResource IconLucideImage}" Style="{StaticResource LucideIconPathStyle}" Margin="0,0,6,0"/>
                             <TextBlock Text="原图" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </Button>
-
-                    <Button x:Name="BtnZoomReset" Style="{StaticResource MenuButtonStyle}"
-                            ToolTip="重置缩放比例" Click="BtnZoomReset_Click">
-                        <StackPanel Orientation="Horizontal">
-                            <Path Data="{StaticResource IconLucideSearch}" Style="{StaticResource LucideIconPathStyle}" Margin="0,0,6,0"/>
-                            <TextBlock Text="缩放" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
 
@@ -1908,49 +1892,67 @@
                     </Grid>
                 </ScrollViewer>
 
-                <!-- 图片缩放按钮：固定在图片显示区域底部居中，不随图片内容滚动 -->
+                <!-- 图片缩放：固定在显示区域底部，不随图片内容滚动 -->
                 <Border x:Name="ImageZoomControlsPanel"
-                        Visibility="Collapsed"
+                        Tag="False"
                         Panel.ZIndex="300"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Bottom"
                         Margin="0,0,0,18"
-                        Padding="6,4"
-                        Background="#CC222222"
-                        BorderBrush="#66808080"
+                        Padding="8,4"
+                        Background="#EB202328"
+                        BorderBrush="#26FFFFFF"
                         BorderThickness="1"
-                        CornerRadius="8">
+                        CornerRadius="26" Unloaded="ImageZoomControlsPanel_Unloaded">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                        <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType={x:Type Grid}}}" Value="True"/>
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </MultiDataTrigger>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                        <Condition Binding="{Binding IsMouseCaptureWithin, RelativeSource={RelativeSource Self}}" Value="True"/>
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
                     <StackPanel Orientation="Horizontal">
-                        <Button x:Name="BtnImageZoomOut"
-                                Style="{StaticResource MenuButtonStyle}"
-                                Width="46" MinWidth="46" Height="40"
-                                Margin="0" Padding="0"
-                                Background="Transparent" BorderBrush="Transparent"
-                                ToolTip="缩小图片" Click="BtnImageZoomOut_Click">
-                            <Path Data="{StaticResource IconLucideMinus}"
+                        <Button x:Name="BtnImageZoomReset" Style="{StaticResource ImageZoomIconButtonStyle}"
+                                ToolTip="还原缩放" AutomationProperties.Name="还原缩放"
+                                Click="BtnImageZoomReset_Click" Margin="0,0,8,0">
+                            <Path Data="{StaticResource IconLucideRotateCcw}"
                                   Style="{StaticResource LucideIconPathStyle}"
-                                  Stroke="White" Width="20" Height="20"/>
-                        </Button>
-                        <Border x:Name="ImageZoomWheelHint"
-                                Width="50" Height="40"
-                                Background="Transparent"
-                                Cursor="SizeNS"
-                                ToolTip="滚轮缩放图片"
-                                PreviewMouseWheel="ImageZoomWheelHint_PreviewMouseWheel">
-                            <Path Data="{StaticResource IconLucideMouseWheel}"
-                                  Style="{StaticResource LucideIconPathStyle}"
-                                  Stroke="#D9FFFFFF" Width="20" Height="20"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="18" Height="18"
                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <Button x:Name="BtnImageZoomIn"
-                                Style="{StaticResource MenuButtonStyle}"
-                                Width="46" MinWidth="46" Height="40"
-                                Margin="0" Padding="0"
-                                Background="Transparent" BorderBrush="Transparent"
-                                ToolTip="放大图片" Click="BtnImageZoomIn_Click">
-                            <Path Data="{StaticResource IconLucidePlus}"
+                        </Button>
+                        <Slider x:Name="ImageZoomSlider" Width="176" Height="44"
+                                Style="{StaticResource ImageZoomSliderStyle}"
+                                Minimum="0" Maximum="100" Value="50"
+                                SmallChange="1" LargeChange="10" IsSnapToTickEnabled="False"
+                                IsMoveToPointEnabled="True"
+                                AutomationProperties.Name="图片缩放"
+                                AutomationProperties.HelpText="拖动或滚轮调节，点击还原图标恢复默认大小"
+                                ValueChanged="ImageZoomSlider_ValueChanged"
+                                PreviewMouseWheel="ImageZoomSlider_PreviewMouseWheel"
+                                Thumb.DragStarted="ImageZoomSlider_DragStarted"
+                                Thumb.DragCompleted="ImageZoomSlider_DragCompleted"/>
+                        <Button x:Name="BtnImageReturnTop"
+                                Style="{StaticResource ImageZoomIconButtonStyle}"
+                                Margin="8,0,0,0" AutomationProperties.Name="返回顶部"
+                                ToolTip="返回顶部" Click="BtnImageReturnTop_Click">
+                            <Path Data="{StaticResource IconLucideArrowUpToLine}"
                                   Style="{StaticResource LucideIconPathStyle}"
-                                  Stroke="White" Width="20" Height="20"/>
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  Width="18" Height="18"/>
                         </Button>
                     </StackPanel>
                 </Border>

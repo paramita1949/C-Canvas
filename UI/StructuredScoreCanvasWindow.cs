@@ -108,7 +108,11 @@ namespace ImageColorChanger.UI
         }
         public void MarkSaved(StructuredScoreCanvasEdits stored = null)
         {
-            if (stored != null) { draft.Portable = stored.Portable; draft.SchemaVersion = stored.SchemaVersion; }
+            if (stored != null)
+            {
+                draft.Portable = stored.Portable; draft.PresetPortableCanvases = stored.PresetPortableCanvases;
+                draft.LongPagePortableCanvases = stored.LongPagePortableCanvases; draft.SchemaVersion = stored.SchemaVersion;
+            }
             savedState = dirtyState = JsonSerializer.Serialize(draft.Profiles); dirtyRevision = pages.Sum(p => (long)p.Revision);
         }
         public void SetInteractionEnabled(bool enabled)
@@ -120,9 +124,9 @@ namespace ImageColorChanger.UI
         {
             EndWheel(); EndDrag(); if (!ApplyProperties()) throw new ScoreIntegrationException("画布属性无效，未保存。");
             var copy = draft.Clone(); document.CanvasEdits = copy;
-            if (copy.Portable == null || !copy.Portable.Matches(document))
+            if (copy.GetMatchingPortable(document) == null)
                 copy.CapturePortable(document, pages, background, CancellationToken.None);
-            copy.UpdateChorusLinks(pages);
+            copy.UpdateChorusLinks(document, pages);
             return copy;
         }
 
@@ -133,9 +137,9 @@ namespace ImageColorChanger.UI
             return Task.Run(() =>
             {
                 var copy = draft.Clone(); document.CanvasEdits = copy;
-                if (copy.Portable == null || !copy.Portable.Matches(document))
+                if (copy.GetMatchingPortable(document) == null)
                     copy.CapturePortable(document, pages, background, CancellationToken.None);
-                copy.UpdateChorusLinks(pages);
+                copy.UpdateChorusLinks(document, pages);
                 return copy;
             });
         }

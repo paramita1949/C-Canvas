@@ -58,9 +58,6 @@ namespace ImageColorChanger.UI
         private const int UI_UPDATE_DELAY_MILLISECONDS = 100;   // UI更新延迟
 
         // 缩放相关常量
-        private const double MinZoom = Constants.MinZoomRatio;
-        private const double MaxZoom = Constants.MaxZoomRatio;
-        private const double ZoomStep = 0.05;
 
         // 时间转换常量
         private const int MILLISECONDS_PER_SECOND = 1000;

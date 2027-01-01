@@ -201,7 +201,7 @@ namespace ImageColorChanger.UI
                         modified.Notation = CanvasMcpArguments.GetRequiredString(arguments, "notation");
                         if (modified.Notation != original.Document.Notation)
                         {
-                            if (modified.CanvasEdits != null) modified.CanvasEdits.Portable = null;
+                            // Saved canvas slots remain available for undo; their notation hash no longer matches.
                             modified.PageLines = null; modified.PageLinesManual = false; modified.PageLinesGeometryKey = null;
                             modified.CombinedPageLines = null; modified.CombinedPageLinesManual = false; modified.CombinedPageLinesGeometryKey = null;
                         }

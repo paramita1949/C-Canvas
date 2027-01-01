@@ -15,7 +15,8 @@
 3. 在主源码上做与影响面匹配的验证，报告实际命令、结果和未验证项。
 4. 默认只汇报结果，不自动新增计划、发现、进度、门禁或测试报告文件。
 - 每次加载 `skills/project-context/SKILL.md` 和适用的验证技能；诊断、UI、浏览器、发布等技能按任务需要加载，不堆叠无关流程。
-- CodeGraph 可用时优先缩小代码定位范围；CLI 使用 `status/query/callers/callees/impact`，没有 `context` 子命令。索引过期先同步；工具失败或长时间无输出时记录实际问题并直接检查相关源码，不阻塞任务。
+- 文案、XAML、配置及已知符号先用 `rg`；C# 定义、引用、重载、接口实现与分部类优先用 `canvas_search.roslyn`，事件绑定、反射另查源码。
+- 跨模块调用链及影响范围用 `canvas_search.graph`（query 5 秒，callers/callees/impact 15 秒）。这些时限仅适用于该入口，不强制调用 Magpie Explore。索引过期、超时或失败时记录原因，直接用 rg、Roslyn 和当前源码，不重复等待；索引维护单独执行。入口和示例见 `skills/project-context/SKILL.md`。
 - 明确需求直接执行；只有会改变结果的实质歧义才询问，不重复索要确认。
 
 ## 3. 验证不是副本开发

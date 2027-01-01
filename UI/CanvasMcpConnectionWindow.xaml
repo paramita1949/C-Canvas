@@ -160,7 +160,6 @@
                         <RadioButton x:Name="ConnectionNav" Content="连接" Tag="Connection" GroupName="Sections" Style="{StaticResource SectionTab}" Checked="Navigation_Checked"/>
                         <RadioButton x:Name="ModulesNav" Content="功能模块" Tag="Modules" GroupName="Sections" Style="{StaticResource SectionTab}" Checked="Navigation_Checked"/>
                         <RadioButton x:Name="GuideNav" Content="使用说明" Tag="Guide" GroupName="Sections" Style="{StaticResource SectionTab}" Checked="Navigation_Checked"/>
-                        <RadioButton x:Name="SecurityNav" Content="KEY 管理" Tag="Security" GroupName="Sections" Style="{StaticResource SectionTab}" Checked="Navigation_Checked"/>
                     </StackPanel>
                 </Border>
                 <Button Width="44" MinWidth="44" HorizontalAlignment="Right" Margin="0,0,16,0" Padding="0" Style="{StaticResource McpButton}" BorderThickness="0" Background="Transparent" Click="Close_Click" ToolTip="关闭窗口，不停止服务" AutomationProperties.Name="关闭窗口">
@@ -316,28 +315,7 @@
                     </ControlTemplate>
                 </FlowDocumentScrollViewer.Template>
             </FlowDocumentScrollViewer>
-            <ScrollViewer Grid.Row="1" x:Name="SecurityPanel" Visibility="Collapsed" Style="{StaticResource SectionScroll}">
-                <StackPanel MaxWidth="800">
-                    <TextBlock Text="访问 KEY" FontSize="24" FontWeight="SemiBold"/>
-                    <TextBlock Text="KEY 用于验证本机 AI 客户端的身份，按当前 Windows 用户加密保存。" TextWrapping="Wrap" Margin="0,14,0,8"/>
-                    <TextBlock Text="停用、重启或切换网络都会保留 KEY。临时断开连接，只需在“连接”中点“停用”。" Style="{StaticResource McpCaption}"/>
-                    <Border BorderBrush="{DynamicResource BrushMediaDialogBorder}" BorderThickness="0,1,0,0" Margin="0,28,0,0" Padding="0,24,0,0">
-                        <StackPanel>
-                            <TextBlock Text="何时需要重置？" Style="{StaticResource Heading}"/>
-                            <TextBlock Text="如果配置曾发给他人，或要撤销旧客户端的访问权限，请重置 KEY。" Style="{StaticResource McpCaption}" Margin="0,8,0,18"/>
-                            <Button x:Name="ResetButton" Content="重置 KEY" Click="Reset_Click" Style="{StaticResource McpButton}" HorizontalAlignment="Left"/>
-                            <StackPanel x:Name="ResetConfirmation" Visibility="Collapsed">
-                                <TextBlock Text="确认重置 KEY？" FontWeight="SemiBold" FontSize="16" Foreground="#982D22"/>
-                                <TextBlock Text="MCP 将停用，旧 KEY 立即失效。重新启用后，请更新所有 AI 客户端的配置。" TextWrapping="Wrap" Margin="0,8,0,16"/>
-                                <StackPanel Orientation="Horizontal">
-                                    <Button x:Name="CancelResetButton" Content="取消" Click="CancelReset_Click" Style="{StaticResource McpButton}"/>
-                                    <Button Content="确认重置 KEY" Click="ConfirmReset_Click" Background="#982D22" Foreground="White" Style="{StaticResource McpButton}" Margin="12,0,0,0"/>
-                                </StackPanel>
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-            </ScrollViewer>
+
             <TextBlock Grid.Row="2" x:Name="ConnectionMessage" Margin="36,0,36,10" AutomationProperties.LiveSetting="Polite">
                 <TextBlock.Style>
                     <Style TargetType="TextBlock" BasedOn="{StaticResource McpCaption}">

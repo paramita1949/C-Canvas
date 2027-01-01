@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using ImageColorChanger.Core;
+using Point = System.Windows.Point;
 
 namespace ImageColorChanger.Managers
 {
@@ -12,6 +13,63 @@ namespace ImageColorChanger.Managers
     /// </summary>
     public partial class ProjectionManager
     {
+        private MatrixTransform _imageZoomPreviewTransform;
+        private Transform _imageZoomPreviewPreviousTransform;
+        private Point _imageZoomPreviewPreviousOrigin;
+        private Point _imageZoomPreviewPosition;
+        private System.Windows.Controls.Image _imageZoomPreviewControl;
+        private BitmapScalingMode _imageZoomPreviewPreviousScalingMode;
+
+        /// <summary>缩放交互只变换已显示的位图，不生成新帧、缓存或滚动布局。</summary>
+        internal void PreviewImageZoom(SkiaSharp.SKBitmap image, Services.Images.OriginalImageViewSnapshot view)
+        {
+            if (_projectionWindow == null || !ReferenceEquals(image, _currentImage) ||
+                view.IsOriginal != _isOriginalMode || view.Mode != _originalDisplayMode) return;
+            RunOnMainDispatcher(() =>
+            {
+                var control = _projectionImageControl;
+                if (control?.Source == null || _projectionContainer == null ||
+                    !double.IsFinite(control.Width) || !double.IsFinite(control.Height) || control.Width <= 0 || control.Height <= 0) return;
+                if (_imageZoomPreviewControl != control)
+                {
+                    ClearImageZoomPreview();
+                    _imageZoomPreviewControl = control;
+                    _imageZoomPreviewPreviousTransform = control.RenderTransform;
+                    _imageZoomPreviewPreviousOrigin = control.RenderTransformOrigin;
+                    _imageZoomPreviewPreviousScalingMode = RenderOptions.GetBitmapScalingMode(control);
+                    _imageZoomPreviewPosition = control.TranslatePoint(new Point(0, 0), _projectionContainer);
+                    _imageZoomPreviewTransform = new MatrixTransform();
+                    control.RenderTransformOrigin = new Point(0, 0);
+                    control.RenderTransform = _imageZoomPreviewTransform;
+                    RenderOptions.SetBitmapScalingMode(control, BitmapScalingMode.LowQuality);
+                }
+                var screen = GetCurrentProjectionScreenOrNull();
+                var (width, height) = GetProjectionContainerSize(screen?.PhysicalWidth ?? DefaultProjectionWidth,
+                    screen?.PhysicalHeight ?? DefaultProjectionHeight);
+                var target = ProjectionSizingPolicy.Calculate(image.Width, image.Height, width, height, view.IsOriginal,
+                    view.Mode, view.TopPercent, view.ZoomRatio);
+                bool top = Services.Images.OriginalImageLayoutPolicy.ShouldAlignTop(view.IsOriginal, view.IsScorePage, view.Mode);
+                double x = Math.Max(0, (width - target.width) / 2);
+                double y = view.IsOriginal && !top ? Math.Max(0, (height - target.height) / 2) : 0;
+                _imageZoomPreviewTransform.Matrix = new Matrix(target.width / control.Width, 0, 0,
+                    target.height / control.Height, x - _imageZoomPreviewPosition.X, y - _imageZoomPreviewPosition.Y);
+            });
+        }
+
+        internal void ClearImageZoomPreview()
+        {
+            var control = _imageZoomPreviewControl;
+            if (control == null) return;
+            if (ReferenceEquals(control.RenderTransform, _imageZoomPreviewTransform))
+            {
+                control.RenderTransform = _imageZoomPreviewPreviousTransform;
+                control.RenderTransformOrigin = _imageZoomPreviewPreviousOrigin;
+                RenderOptions.SetBitmapScalingMode(control, _imageZoomPreviewPreviousScalingMode);
+            }
+            _imageZoomPreviewControl = null;
+            _imageZoomPreviewTransform = null;
+        }
+
         /// <summary>
         /// 更新投影内容
         /// </summary>
@@ -83,6 +141,7 @@ namespace ImageColorChanger.Managers
 
         private void ApplyProjectionBitmapToImageControl(BitmapSource bitmap, int width, int height)
         {
+            ClearImageZoomPreview();
             if (_projectionImageControl == null || bitmap == null)
             {
                 return;

@@ -91,7 +91,8 @@ namespace ImageColorChanger.UI
             StructuredScorePaginationProfiles.Collect(document);
             // 长页有效样式仅用于显示，不把临时标准版当成原分页/合页草稿。
             var selectedStyle=document.Layout==StructuredScoreLayout.LongPage
-                ? (document.UseEmbeddedRenderStyle?document.RenderStyle:null) ?? Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(document.OriginPath)
+                ? Core.ConfigManager.Instance.GetSavedStructuredScoreFolderRenderStyle(document.OriginPath) ??
+                    (document.UseEmbeddedRenderStyle?document.RenderStyle:null) ?? Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(document.OriginPath)
                 : document.EffectiveRenderStyle;
             _configModel=new(selectedStyle, document.OriginPath);
             _original = document; _applyCuts = applyCuts; _textColorHex = defaultTextColor; _defaultTextColor = defaultTextColor;
@@ -112,6 +113,8 @@ namespace ImageColorChanger.UI
             DockPanel.SetDock(actions, Dock.Right); footer.Children.Add(actions);
             var close = MakeButton(applyCuts == null ? "取消" : "关闭"); close.IsCancel = true; actions.Children.Add(close);
             _save = MakeButton("保存"); _save.Background = EditorBrush("#2563EB"); _save.Foreground = Brushes.White;
+            _save.ToolTip = _configModel.IsFolderScoped
+                ? "保存谱文；分页和合页的谱面配置对当前文件夹生效。" : "保存当前歌谱及谱面配置。";
             _save.Click += async (_, _) => await SaveScoreAsync(); actions.Children.Add(_save);
             _status = new TextBlock { Foreground = EditorBrush("#64748B"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
             footer.Children.Add(_status);
@@ -670,6 +673,9 @@ namespace ImageColorChanger.UI
         {
             if ((StructuredScoreLayout)_layout.SelectedIndex == StructuredScoreLayout.LongPage)
             { _pageSummary.Text = "长页"; return; }
+            // 首次回填手动分页早于 Loaded 分析，尚无当前谱文的行数可供校验。
+            if (_totalLines <= 0 || _needsAnalysis || _analyzedNotation != _notation.Text)
+            { _pageSummary.Text = "待分析"; return; }
             try
             {
                 var values = ReadNumbers();
@@ -924,7 +930,12 @@ namespace ImageColorChanger.UI
                             throw new ScoreIntegrationException("合页须在正常字号下完整放入一页且不超过5个谱行，请改用分页。");
                         document.Render(CancellationToken.None);
                     });
-                    if (_configModel.IsDirty) _configModel.SaveFolder();
+                    if (_configModel.IsFolderScoped && _configModel.CanEditLayout)
+                    {
+                        // 保存即确认文件夹样式，包括首次把已有单曲字体应用到同目录。
+                        _configModel.SaveFolder();
+                        document.UseEmbeddedRenderStyle = false;
+                    }
                     document.RenderStyleOverride = null;
                     Result = document; _numbersDirty = false; _needsAnalysis = false;
                 }

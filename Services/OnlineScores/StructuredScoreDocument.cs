@@ -42,13 +42,15 @@ namespace ImageColorChanger.Services.OnlineScores
         public StructuredScoreCanvasEdits CanvasEdits { get; set; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public StructuredScoreRenderStyle RenderStyle { get; set; }
-        /// <summary>显式单曲后台排版；缺省仍使用原有文件夹方案。</summary>
+        /// <summary>未设置文件夹配置时使用显式单曲后台排版；已保存的文件夹配置优先。</summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         public bool UseEmbeddedRenderStyle { get; set; }
         public string PageLinesGeometryKey { get; set; }
         public string CombinedPageLinesGeometryKey { get; set; }
         [System.Text.Json.Serialization.JsonIgnore]
         public StructuredScoreRenderStyle EffectiveRenderStyle => StructuredScoreRenderStyleResolver.Resolve(this, RenderStyleOverride).Snapshot;
+        [System.Text.Json.Serialization.JsonIgnore]
+        internal StructuredScorePortableCanvas MatchingPortable => CanvasEdits?.GetMatchingPortable(this, EffectiveRenderStyle);
         /// <summary>编辑预览及单次作业冻结，不序列化，不成为第二份用户配置。</summary>
         [System.Text.Json.Serialization.JsonIgnore]
         internal StructuredScoreRenderStyle RenderStyleOverride { get; set; }
@@ -89,7 +91,7 @@ namespace ImageColorChanger.Services.OnlineScores
         public void SetLongPageMode(StructuredScoreLongPageMode mode)
         {
             if (!Enum.IsDefined(mode)) throw new ScoreIntegrationException("未知长页显示方式。");
-            CanvasEdits?.SwitchLongPagePortable(LongPageMode, mode);
+            CanvasEdits?.SwitchLongPagePortable(this, LongPageMode, mode);
             LongPageMode = mode;
         }
         /// <summary>歌本显式指定的打开首选；旧文件null保持原来的自动选择，不覆盖当前会话手动切换。</summary>
@@ -182,7 +184,8 @@ namespace ImageColorChanger.Services.OnlineScores
             {
                 var document = JsonSerializer.Deserialize<StructuredScoreDocument>(bytes, JsonOptions);
                 if (document == null) throw new ScoreIntegrationException("结构化歌谱为空。");
-                document.Validate(); document.ExpectedNotation=document.Notation;return document;
+                document.Validate(); document.CanvasEdits?.BindLegacyOwners(document);
+                document.ExpectedNotation=document.Notation;return document;
             }
             catch (JsonException) { throw new ScoreIntegrationException("结构化歌谱 JSON 无效。"); }
         }
@@ -276,6 +279,9 @@ namespace ImageColorChanger.Services.OnlineScores
             var plan = Layout == StructuredScoreLayout.Paginated ? PageLines : Layout == StructuredScoreLayout.Combined && CombinedPageLines != null ? new[] { CombinedPageLines } : null;
             bool manual = Layout == StructuredScoreLayout.Paginated ? PageLinesManual == true : Layout == StructuredScoreLayout.Combined && CombinedPageLinesManual == true;
             string revision = CurrentRenderRevision + (Layout == StructuredScoreLayout.LongPage ? "|" + StructuredScoreCanvasEdits.LongPageGeometryRevision + "|mode=" + LongPageMode : "");
+            if (CanvasEdits?.Portable != null || CanvasEdits?.PresetPortableCanvases?.Count > 0 || CanvasEdits?.LongPagePortableCanvases?.Count > 0)
+                revision += "|canvas-template-scope-v1";
+            if (transparentSurface && MatchingPortable != null) revision += "|portable-display-palette-v1";
             return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(revision + "|" + geometry + "|" + (renderStyle==null&&!transparentSurface?"opaque":"premul-transparent") + "|" + text + "|lyrics=" + (lyricColor ?? ResolveLyricColor(text)) + "|" + background + "|" + (chords ?? EffectiveRenderChords) + "|" + Layout + "|" + manual + "|" + JsonSerializer.Serialize(plan) + "|" + Notation + "|canvas=" + JsonSerializer.Serialize(CanvasEdits))));
         }
 
@@ -290,9 +296,10 @@ namespace ImageColorChanger.Services.OnlineScores
         public IReadOnlyList<StructuredScoreCanvasPage> CreateCanvas(SKColor color, CancellationToken ct, SKColor? lyricColor = null)
         {
             Validate();
-            if (CanvasEdits?.Portable?.Matches(this) == true)
+            var portable = MatchingPortable;
+            if (portable != null)
             {
-                var pages = CanvasEdits.Portable.Open(CanvasEdits, ct);
+                var pages = portable.Open(CanvasEdits, ct);
                 try { StructuredScoreChorusLink.AttachLegacy(this, pages, ct); return pages; }
                 catch { foreach (var page in pages) page.Dispose(); throw; }
             }
@@ -344,7 +351,7 @@ namespace ImageColorChanger.Services.OnlineScores
         internal void PreparePageLinesCore(CancellationToken ct,StructuredScoreRenderStyle renderStyle, bool renderChords)
         {
             Validate(); ct.ThrowIfCancellationRequested(); PaginationWasUpdated = false; PaginationNotice = null;
-            if (CanvasEdits?.Portable?.Matches(this) == true) return;
+            if (MatchingPortable != null) return;
             object canvasPlan = Layout == StructuredScoreLayout.Paginated && PageLinesManual == true ? PageLines :
                 Layout == StructuredScoreLayout.Combined && CombinedPageLinesManual == true ? CombinedPageLines : null;
             if (CanvasEdits?.UsesLegacyEndingGeometry(Notation, renderStyle, renderChords, Layout, canvasPlan, StructuredScoreCanvasEdits.Key(this, renderStyle, renderChords)) == true) return;
@@ -442,7 +449,7 @@ namespace ImageColorChanger.Services.OnlineScores
         internal bool PrepareSinglePageCombinedAvailability(CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            if (Layout == StructuredScoreLayout.Combined && CanvasEdits?.Portable?.Matches(this) == true) return true;
+            if (Layout == StructuredScoreLayout.Combined && MatchingPortable != null) return true;
             if (!ExtendedScoreNotationRenderer.CanCombine(Notation, ct)) return false;
             // Prepare只替换字段，不写数组元素；浅快照不复制歌词，也不更新分页版本。
             var combined = RenderSnapshot();
@@ -506,8 +513,10 @@ namespace ImageColorChanger.Services.OnlineScores
                     var committed = expected.Select(p => Path.Combine(directory, Path.GetFileName(p))).ToArray();
                     firstBitmapReady(committed, page, bitmap); // 借用位图，仅在回调期间有效；PNG尚未编码。
                 }
-                var paths = CanvasEdits?.Portable?.Matches(this) == true
-                    ? CanvasEdits.Portable.Render(CanvasEdits, stage, transparentSurface, ct, pageReady == null ? null : PublishPage, firstBitmapReady == null ? null : PublishBitmap)
+                var portable = MatchingPortable;
+                var paths = portable != null
+                    ? portable.Render(CanvasEdits, stage, transparentSurface, ct, pageReady == null ? null : PublishPage, firstBitmapReady == null ? null : PublishBitmap,
+                        displayTextColor: transparentSurface ? text : null, displayLyricColor: transparentSurface ? lyricColor ?? text : null)
                     : pageReady == null ? StructuredScoreLayoutRenderer.Render(Notation, Layout, stage, ct, plan, text, background, ignoreSourcePageBreaks: manual, renderChords: renderChords, renderStyle:renderStyle, transparentSurface:transparentSurface, canvasEdits:CanvasEdits, canvasProfile:StructuredScoreCanvasEdits.Key(this, renderStyle, renderChords), lyricColor:lyricColor, longPageMode:EffectiveLongPageMode)
                     : StructuredScoreLayoutRenderer.RenderProgressively(Notation, Layout, stage, ct, plan, text, background, manual, PublishPage,
                         firstBitmapReady == null ? null : PublishBitmap, renderChords: renderChords, renderStyle:renderStyle, transparentSurface:transparentSurface, preferredPage:firstBitmapReady==null?Page:0, canvasEdits:CanvasEdits, canvasProfile:StructuredScoreCanvasEdits.Key(this, renderStyle, renderChords), lyricColor:lyricColor, longPageMode:EffectiveLongPageMode);

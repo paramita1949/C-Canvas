@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Input;
 using ImageColorChanger.Core;
 using ImageColorChanger.Database.Models.Enums;
+using Point = System.Windows.Point;
 
 namespace ImageColorChanger.UI
 {
@@ -22,62 +23,200 @@ namespace ImageColorChanger.UI
             }
         }
 
-        private void ImageZoomWheelHint_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
-        {
+        private bool _syncingImageZoomControls;
+        private bool _updatingImageZoomLayout;
+        private double? _pendingImageZoom;
+        private string _pendingImageZoomPath;
+        private bool _pendingImageZoomOriginal;
+        private bool _imageZoomSliderDragging;
+        private bool _imageZoomPreviewActive;
+        private bool _imageZoomFrameSubscribed;
+        private double _imageZoomPreviewBaseZoom;
+        private double _imageZoomPreviewVisualZoom;
+        private System.Windows.Media.ImageSource _imageZoomPreviewSource;
+        private System.Windows.Media.Transform _imageZoomPreviousTransform;
+        private System.Windows.Media.ScaleTransform _imageZoomPreviewTransform;
+        private Point _imageZoomPreviousOrigin;
+        private System.Windows.Media.BitmapScalingMode _imageZoomPreviousScalingMode;
+        private TimeSpan _lastImageZoomRenderingTime;
+        private System.Windows.Threading.DispatcherTimer _imageZoomSaveTimer;
+
+        private void ImageZoomSlider_PreviewMouseWheel(object sender, MouseWheelEventArgs e) =>
             ChangeZoomFromMouseWheel(e);
-        }
 
         private void ChangeZoomFromMouseWheel(MouseWheelEventArgs e)
         {
-            if (!CanChangeImageZoom())
-                return;
-
+            if (!CanChangeImageZoom() || ImageZoomSlider == null) return;
             e.Handled = true;
-            ChangeZoomByStep(e.Delta / 120.0 * ZoomStep);
+            ImageZoomSlider.Value = Math.Clamp(ImageZoomSlider.Value + e.Delta / 120.0 * 2, 0, 100);
         }
 
-        private void BtnImageZoomOut_Click(object sender, RoutedEventArgs e)
+        private void ImageZoomSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
-            ChangeZoomByStep(-ZoomStep);
-        }
-
-        private void BtnImageZoomIn_Click(object sender, RoutedEventArgs e)
-        {
-            ChangeZoomByStep(ZoomStep);
-        }
-
-        private void ChangeZoomByStep(double delta)
-        {
-            if (!CanChangeImageZoom())
-                return;
-
-            double newZoom = Math.Max(MinZoom, Math.Min(MaxZoom, _currentZoom + delta));
-
-            // 正常模式由 ImageProcessor 重新渲染，原图模式由 UI 变换缩放。
-            if (_imageProcessor != null && !_originalMode)
+            if (_syncingImageZoomControls || !CanChangeImageZoom()) return;
+            if (_imageZoomPreviewActive && !IsImageZoomPreviewCurrent()) CancelPendingImageZoom();
+            if (!_imageZoomPreviewActive) BeginImageZoomPreview();
+            _pendingImageZoom = Services.Images.OriginalImageLayoutPolicy.SliderPercentToZoom(e.NewValue);
+            _pendingImageZoomPath = _imagePath;
+            _pendingImageZoomOriginal = _originalMode;
+            if (!_imageZoomFrameSubscribed)
             {
-                _currentZoom = newZoom;
-                _imageProcessor.ZoomRatio = newZoom;
-
-                if (_projectionManager?.IsProjecting == true)
-                {
-                    SyncImageViewProjection();
-                }
+                _lastImageZoomRenderingTime = TimeSpan.Zero;
+                System.Windows.Media.CompositionTarget.Rendering += ImageZoomPreview_Rendering;
+                _imageZoomFrameSubscribed = true;
             }
+            _imageZoomSaveTimer ??= new System.Windows.Threading.DispatcherTimer(
+                TimeSpan.FromMilliseconds(180), System.Windows.Threading.DispatcherPriority.Background,
+                (_, _) => { if (!_imageZoomSliderDragging) { FlushPendingImageZoom(); SaveImageZoomPreference(); } }, Dispatcher);
+            _imageZoomSaveTimer.Stop();
+            _imageZoomSaveTimer.Start();
+        }
+
+        private void BeginImageZoomPreview()
+        {
+            _imageZoomPreviewBaseZoom = Services.Images.OriginalImageLayoutPolicy.NormalizeZoom(_currentZoom);
+            _imageZoomPreviewVisualZoom = _imageZoomPreviewBaseZoom;
+            _imageZoomPreviewSource = ImageDisplay.Source;
+            _imageZoomPreviousTransform = ImageDisplay.RenderTransform;
+            _imageZoomPreviousOrigin = ImageDisplay.RenderTransformOrigin;
+            _imageZoomPreviousScalingMode = System.Windows.Media.RenderOptions.GetBitmapScalingMode(ImageDisplay);
+            _imageZoomPreviewTransform = new System.Windows.Media.ScaleTransform(1, 1);
+            ImageDisplay.RenderTransform = _imageZoomPreviewTransform;
+            ImageDisplay.RenderTransformOrigin = _originalMode
+                ? new Point(0.5, ShouldUseOriginalTopAlignedZoomLayout() ? 0 : 0.5) : new Point(0, 0);
+            System.Windows.Media.RenderOptions.SetBitmapScalingMode(ImageDisplay, System.Windows.Media.BitmapScalingMode.LowQuality);
+            _imageZoomPreviewActive = true;
+        }
+
+        private bool IsImageZoomPreviewCurrent() => CanChangeImageZoom() &&
+            _pendingImageZoomPath == _imagePath && _pendingImageZoomOriginal == _originalMode &&
+            ReferenceEquals(_imageZoomPreviewSource, ImageDisplay.Source);
+
+        private void ImageZoomPreview_Rendering(object sender, EventArgs e)
+        {
+            if (e is not System.Windows.Media.RenderingEventArgs frame) return;
+            double seconds = _lastImageZoomRenderingTime == TimeSpan.Zero
+                ? 1.0 / 60 : (frame.RenderingTime - _lastImageZoomRenderingTime).TotalSeconds;
+            if (seconds <= 0) return;
+            _lastImageZoomRenderingTime = frame.RenderingTime;
+            PreviewPendingImageZoom(seconds);
+        }
+
+        private void PreviewPendingImageZoom(double seconds)
+        {
+            if (!_pendingImageZoom.HasValue || !IsImageZoomPreviewCurrent()) { CancelPendingImageZoom(); return; }
+            double target = _pendingImageZoom.Value;
+            // 跟随渲染帧而非输入次数；在对数空间快速平滑追随最新目标，不积压旧滚轮任务。
+            double alpha = SystemParameters.ClientAreaAnimation ? 1 - Math.Exp(-Math.Clamp(seconds, 0, 0.1) / 0.028) : 1;
+            double logDelta = Math.Log(target / _imageZoomPreviewVisualZoom);
+            _imageZoomPreviewVisualZoom *= Math.Exp(logDelta * alpha);
+            bool settled = Math.Abs(Math.Log(target / _imageZoomPreviewVisualZoom)) < 0.0005;
+            if (settled) _imageZoomPreviewVisualZoom = target;
+            double scale = _imageZoomPreviewVisualZoom / _imageZoomPreviewBaseZoom;
+            _imageZoomPreviewTransform.ScaleX = _imageZoomPreviewTransform.ScaleY = scale;
+            if (_projectionManager?.IsProjecting == true && _imageProcessor?.CurrentImage != null)
+                _projectionManager.PreviewImageZoom(_imageProcessor.CurrentImage,
+                    OriginalImageView.Snapshot(_originalMode, _imageZoomPreviewVisualZoom) with { ZoomRatio = _imageZoomPreviewVisualZoom });
+            if (settled) StopImageZoomFrames();
+        }
+
+        private void StopImageZoomFrames()
+        {
+            if (!_imageZoomFrameSubscribed) return;
+            System.Windows.Media.CompositionTarget.Rendering -= ImageZoomPreview_Rendering;
+            _imageZoomFrameSubscribed = false;
+        }
+
+        private void EndImageZoomPreview()
+        {
+            StopImageZoomFrames();
+            if (!_imageZoomPreviewActive) return;
+            if (ReferenceEquals(ImageDisplay?.RenderTransform, _imageZoomPreviewTransform))
+            {
+                ImageDisplay.RenderTransform = _imageZoomPreviousTransform;
+                ImageDisplay.RenderTransformOrigin = _imageZoomPreviousOrigin;
+                System.Windows.Media.RenderOptions.SetBitmapScalingMode(ImageDisplay, _imageZoomPreviousScalingMode);
+            }
+            _projectionManager?.ClearImageZoomPreview();
+            _imageZoomPreviewActive = false;
+            _imageZoomPreviewSource = null;
+        }
+
+        private void FlushPendingImageZoom()
+        {
+            _imageZoomSaveTimer?.Stop();
+            var zoom = _pendingImageZoom;
+            bool valid = zoom.HasValue && IsImageZoomPreviewCurrent();
+            _pendingImageZoom = null;
+            EndImageZoomPreview();
+            if (!valid) { SyncImageZoomControls(); return; }
+            if (_originalMode) SetZoom(zoom.Value, persist: false);
             else
             {
-                SetZoom(newZoom);
+                _currentZoom = zoom.Value;
+                ImageScaleTransform.ScaleX = ImageScaleTransform.ScaleY = 1;
+                _imageProcessor?.SetZoomRatio(_currentZoom, forceRender: true, reuseCurrentPhoto: true);
+                SyncImageViewProjection();
+                SyncImageZoomControls();
             }
+            _keyframeManager?.UpdatePreviewLines();
+        }
+
+        private void SaveImageZoomPreference()
+        {
+            _imageZoomSaveTimer?.Stop();
+            _originalImageView?.Save();
+        }
+
+        private void CancelPendingImageZoom()
+        {
+            _pendingImageZoom = null;
+            _imageZoomSliderDragging = false;
+            EndImageZoomPreview();
+            SaveImageZoomPreference();
+        }
+
+        private void ImageZoomSlider_DragStarted(object sender, System.Windows.Controls.Primitives.DragStartedEventArgs e) =>
+            _imageZoomSliderDragging = true;
+
+        private void ImageZoomSlider_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+        {
+            _imageZoomSliderDragging = false;
+            FlushPendingImageZoom();
+            SaveImageZoomPreference();
+        }
+
+        private void ImageZoomControlsPanel_Unloaded(object sender, RoutedEventArgs e)
+        {
+            FlushPendingImageZoom();
+            CancelPendingImageZoom();
+        }
+        private void BtnImageZoomReset_Click(object sender, RoutedEventArgs e) => ResetZoom();
+
+        private void BtnImageReturnTop_Click(object sender, RoutedEventArgs e) => ResetView();
+
+        private void SyncImageZoomControls()
+        {
+            if (ImageZoomSlider == null) return;
+            _syncingImageZoomControls = true;
+            try
+            {
+                double zoom = _originalMode ? OriginalImageView.ZoomRatio : _currentZoom;
+                if (_pendingImageZoom.HasValue && _pendingImageZoomPath == _imagePath && _pendingImageZoomOriginal == _originalMode)
+                    zoom = _pendingImageZoom.Value;
+                ImageZoomSlider.Value = Services.Images.OriginalImageLayoutPolicy.ZoomToSliderPercent(zoom);
+            }
+            finally { _syncingImageZoomControls = false; }
         }
 
         private void UpdateImageZoomControlsVisibility()
         {
-            if (ImageZoomControlsPanel != null)
-            {
-                ImageZoomControlsPanel.Visibility = CanChangeImageZoom()
-                    ? Visibility.Visible
-                    : Visibility.Collapsed;
-            }
+            if (ImageZoomControlsPanel == null) return;
+            bool available = CanChangeImageZoom();
+            // 可用状态与显隐分开：父图片区悬停或浮条捕获鼠标时才显示，焦点不锁定显示。
+            ImageZoomControlsPanel.Tag = available;
+            if (!available) CancelPendingImageZoom();
+            SyncImageZoomControls();
         }
 
         private bool CanChangeImageZoom()
@@ -87,7 +226,7 @@ namespace ImageColorChanger.UI
 
             return ImageDisplay.Source != null &&
                    ImageScrollViewer.Visibility == Visibility.Visible &&
-                   VideoContainer?.IsVisible != true;
+                   VideoContainer?.Visibility != Visibility.Visible;
         }
 
         private void ImageZoomSurface_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -97,7 +236,8 @@ namespace ImageColorChanger.UI
 
         private void ResetZoom()
         {
-            if (ImageDisplay.Source == null) return;
+            if (!CanChangeImageZoom()) return;
+            CancelPendingImageZoom();
             
             _currentZoom = 1.0;
             
@@ -105,7 +245,6 @@ namespace ImageColorChanger.UI
             {
                 // 正常模式：使用ImageProcessor的渲染缩放
                 _imageProcessor?.ResetZoom();
-                _imageProcessor?.UpdateImage();
                 
                 // 更新投影屏幕
                 if (_projectionManager?.IsProjecting == true)
@@ -122,38 +261,33 @@ namespace ImageColorChanger.UI
             // 滚动到顶部
             ImageScrollViewer.ScrollToHorizontalOffset(0);
             ImageScrollViewer.ScrollToVerticalOffset(0);
-        }
-
-        private void FitImageToView()
-        {
-            if (ImageDisplay.Source == null) return;
-            
-            // 使用ImageProcessor的FitToView方法
-            _imageProcessor?.FitToView();
+            SyncImageZoomControls();
         }
 
         private void ImageScrollViewer_SizeChanged(object sender, SizeChangedEventArgs e)
         {
-            if (ShouldUseOriginalTopAlignedZoomLayout())
+            if (_updatingImageZoomLayout) return;
+            _updatingImageZoomLayout = true;
+            try
             {
+                if (_imageZoomPreviewActive) { FlushPendingImageZoom(); SaveImageZoomPreference(); }
+                // 窗口变化只重算画布尺寸，保留用户选定的缩放，不自动改写比例。
+                if (ImageDisplay.Source != null) _imageProcessor?.UpdateImage(forceRender: true);
                 ApplyOriginalZoomTopCenterLayout();
+                SyncImageZoomControls();
+                SyncImageViewProjection();
+                _keyframeManager?.UpdatePreviewLines();
             }
-
-            if (ImageDisplay.Source != null && _currentZoom <= 1.0)
-            {
-                FitImageToView();
-            }
-            
-            // 更新关键帧预览线和指示块
-            _keyframeManager?.UpdatePreviewLines();
+            finally { _updatingImageZoomLayout = false; }
         }
 
-        private void SetZoom(double zoom)
+        private void SetZoom(double zoom, bool persist = true)
         {
+            if (persist) CancelPendingImageZoom();
             _currentZoom = Services.Images.OriginalImageLayoutPolicy.NormalizeZoom(zoom);
             if (_originalMode)
             {
-                OriginalImageView.SetZoom(_currentZoom);
+                OriginalImageView.SetZoom(_currentZoom, persist);
                 _currentZoom = OriginalImageView.ZoomRatio;
                 _imageProcessor?.SetPreparedOriginalView(OriginalImageView.Snapshot(true, _currentZoom));
             }
@@ -163,10 +297,12 @@ namespace ImageColorChanger.UI
                 ApplyOriginalZoomTopCenterLayout();
                 SyncImageViewProjection();
             }
+            SyncImageZoomControls();
         }
 
         private void ResetNormalImageZoomState()
         {
+            CancelPendingImageZoom();
             _currentZoom = 1.0;
 
             if (_imageProcessor != null)
@@ -176,6 +312,7 @@ namespace ImageColorChanger.UI
 
             ImageScaleTransform.ScaleX = 1.0;
             ImageScaleTransform.ScaleY = 1.0;
+            SyncImageZoomControls();
 
             if (_isDragging)
             {
@@ -183,12 +320,6 @@ namespace ImageColorChanger.UI
                 ImageDisplay.Cursor = System.Windows.Input.Cursors.Hand;
                 ImageDisplay.ReleaseMouseCapture();
             }
-        }
-
-        private int GetCurrentOriginalTopActualScalePercent()
-        {
-            int rounded = (int)Math.Round(_currentZoom * 100.0);
-            return Math.Max(1, rounded);
         }
 
         private bool ShouldUseOriginalTopAlignedZoomLayout()
@@ -282,12 +413,13 @@ namespace ImageColorChanger.UI
 
         private void SetOriginalDisplayMode(OriginalDisplayMode mode, bool persist)
         {
+            FlushPendingImageZoom();
             OriginalImageView.SetDisplayMode(mode, persist);
             RefreshOriginalImageView();
 
             if (_originalDisplayMode == OriginalDisplayMode.FitTop)
             {
-                ShowStatus($"原图模式: 置顶显示 ({EffectiveOriginalTopScalePercent}%)");
+                ShowStatus("原图模式: 置顶显示");
             }
             else if (_originalDisplayMode == OriginalDisplayMode.Stretch)
             {
@@ -298,31 +430,6 @@ namespace ImageColorChanger.UI
                 ShowStatus("原图模式: 适中显示");
             }
         }
-
-        private void SetOriginalTopScalePercent(int percent, bool persist)
-        {
-            int normalized = NormalizeOriginalTopScalePercent(percent);
-            if (EffectiveOriginalTopScalePercent == normalized)
-            {
-                if (_originalDisplayMode == OriginalDisplayMode.FitTop)
-                {
-                    ShowStatus($"原图置顶缩放: {normalized}%");
-                }
-                return;
-            }
-
-            OriginalImageView.SetTopPercent(normalized, persist);
-
-            if (_originalMode && _originalDisplayMode == OriginalDisplayMode.FitTop)
-            {
-                RefreshOriginalImageView();
-            }
-
-            ShowStatus($"原图置顶缩放: {EffectiveOriginalTopScalePercent}%");
-        }
-
-        private static int NormalizeOriginalTopScalePercent(int percent) =>
-            Services.Images.OriginalImageLayoutPolicy.NormalizeTopPercent(percent);
 
         private void ImageDisplay_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {

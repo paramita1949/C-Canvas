@@ -5,7 +5,6 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -14,7 +13,7 @@ using System.Threading.Tasks;
 namespace ImageColorChanger.Services.Automation
 {
     /// <summary>
-    /// 本机/指定网卡的 HTTP/MCP 桥；全部监听端点共用 Bearer、账号和并发限制。
+    /// 本机/指定网卡的 HTTP/MCP 桥；本机和局域网均免令牌，保留账号、Host/Origin 和并发限制。
     /// </summary>
     public sealed class CanvasMcpLocalServer : IDisposable
     {
@@ -59,8 +58,6 @@ namespace ImageColorChanger.Services.Automation
             var addresses = new[] { _options.BindAddress }.Concat(_options.AdditionalBindAddresses ?? Array.Empty<IPAddress>()).Distinct().ToArray();
             if (addresses.Length > 64 || addresses.Any(address => !CanvasMcpServerOptions.IsAllowedAddress(address)) || _options.Port < 0 || _options.Port > 65535)
                 throw new ArgumentException("MCP 只允许绑定本机或局域网 IPv4 地址。");
-            if (string.IsNullOrWhiteSpace(_options.AccessToken) || _options.AccessToken.Length < 32)
-                throw new ArgumentException("MCP 必须配置至少 32 字符的访问令牌。");
             var listeners = new List<TcpListener>();
             try
             {
@@ -128,7 +125,7 @@ namespace ImageColorChanger.Services.Automation
                 timeout.CancelAfter(TimeSpan.FromMinutes(2));
                 try
                 {
-                    var request = await ReadRequestAsync(stream, ((IPEndPoint)client.Client.LocalEndPoint).Address, timeout.Token).ConfigureAwait(false);
+                    var request = await ReadRequestAsync(stream, client.Client, timeout.Token).ConfigureAwait(false);
                     var (statusCode, responseJson) = await RouteAsync(request, timeout.Token).ConfigureAwait(false);
                     RequireAccount();
                     await WriteResponseAsync(stream, statusCode, responseJson, timeout.Token).ConfigureAwait(false);
@@ -136,20 +133,45 @@ namespace ImageColorChanger.Services.Automation
                 catch (OperationCanceledException) { }
                 catch (Exception ex)
                 {
-                    try
-                    {
-                        string response = JsonSerializer.Serialize(
-                            CanvasMcpToolResponse.Failure("http", ex is McpHttpException ? ex.Message : "MCP 请求处理失败。", "http_error"),
-                            CanvasMcpJsonRpcRouter.JsonOptions);
-                        using var errorTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                        await WriteResponseAsync(stream, ex is McpHttpException error ? error.StatusCode : 500,
-                            response, errorTimeout.Token).ConfigureAwait(false);
-                    }
-                    catch
-                    {
-                    }
+                    var error = ex as McpHttpException;
+                    await WriteHttpErrorAsync(stream, error?.StatusCode ?? 500, error?.Message ?? "MCP 请求处理失败。").ConfigureAwait(false);
+                    FinishErrorResponse(client.Client);
                 }
             }
+        }
+
+        private static async Task WriteHttpErrorAsync(NetworkStream stream, int statusCode, string message)
+        {
+            try
+            {
+                string response = JsonSerializer.Serialize(CanvasMcpToolResponse.Failure("http", message, "http_error"),
+                    CanvasMcpJsonRpcRouter.JsonOptions);
+                using var errorTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                await WriteResponseAsync(stream, statusCode, response, errorTimeout.Token).ConfigureAwait(false);
+            }
+            catch (IOException) { } // 客户端可能已断开。
+            catch (OperationCanceledException) { }
+            catch (ObjectDisposedException) { }
+        }
+
+        private static void FinishErrorResponse(Socket socket)
+        {
+            // 提前返回 Host/Origin/账号错误时，丢弃已到达的正文，避免 Windows 关闭连接截断响应。
+            try
+            {
+                socket.Shutdown(SocketShutdown.Send);
+                int pending = Math.Min(socket.Available, MaxBodyBytes);
+                if (pending == 0) return;
+                Span<byte> discard = stackalloc byte[4096];
+                while (pending > 0)
+                {
+                    int read = socket.Receive(discard[..Math.Min(pending, discard.Length)], SocketFlags.None);
+                    if (read == 0) break;
+                    pending -= read;
+                }
+            }
+            catch (SocketException) { }
+            catch (ObjectDisposedException) { }
         }
 
         private async Task<(int statusCode, string responseJson)> RouteAsync(
@@ -223,7 +245,7 @@ namespace ImageColorChanger.Services.Automation
 
         private async Task<CanvasMcpHttpRequest> ReadRequestAsync(
             NetworkStream stream,
-            IPAddress localAddress,
+            Socket socket,
             CancellationToken cancellationToken)
         {
             using var headerBytes = new MemoryStream();
@@ -274,6 +296,7 @@ namespace ImageColorChanger.Services.Automation
                     throw new McpHttpException(400, "HTTP 请求头存在重复字段。");
             }
 
+            var localAddress = ((IPEndPoint)socket.LocalEndPoint).Address;
             string authority = $"{localAddress}:{Port}";
             if (!headers.TryGetValue("Host", out string host) ||
                 !string.Equals(host, authority, StringComparison.OrdinalIgnoreCase) &&
@@ -282,10 +305,9 @@ namespace ImageColorChanger.Services.Automation
             if (headers.TryGetValue("Origin", out string origin) &&
                 !string.Equals(origin, $"http://{host}", StringComparison.OrdinalIgnoreCase))
                 throw new McpHttpException(403, "MCP Origin 不在允许列表中。");
-            var expected = Encoding.UTF8.GetBytes("Bearer " + _options.AccessToken);
-            if (!headers.TryGetValue("Authorization", out string authorization) ||
-                !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(authorization), expected))
-                throw new McpHttpException(401, "需要有效的 MCP 访问令牌。");
+            string path = requestLine[1];
+            int queryIndex = path.IndexOf('?');
+            if (queryIndex >= 0) path = path.Substring(0, queryIndex);
             RequireAccount();
             if (headers.ContainsKey("Transfer-Encoding"))
                 throw new McpHttpException(400, "请使用带 Content-Length 的 JSON 请求。");
@@ -318,13 +340,6 @@ namespace ImageColorChanger.Services.Automation
                 body = Encoding.UTF8.GetString(bodyBytes, 0, offset);
             }
 
-            string path = requestLine[1];
-            int queryIndex = path.IndexOf('?');
-            if (queryIndex >= 0)
-            {
-                path = path.Substring(0, queryIndex);
-            }
-
             return new CanvasMcpHttpRequest
             {
                 Method = requestLine[0].ToUpperInvariant(),
@@ -332,6 +347,7 @@ namespace ImageColorChanger.Services.Automation
                 Body = body
             };
         }
+
         private void RequireAccount()
         {
             bool allowed;
@@ -366,7 +382,6 @@ namespace ImageColorChanger.Services.Automation
                 200 => "OK",
                 202 => "Accepted",
                 400 => "Bad Request",
-                401 => "Unauthorized",
                 403 => "Forbidden",
                 404 => "Not Found",
                 405 => "Method Not Allowed",
@@ -380,7 +395,6 @@ namespace ImageColorChanger.Services.Automation
                 "Content-Type: application/json; charset=utf-8\r\n" +
                 $"Content-Length: {bodyBytes.Length}\r\n" +
                 "Cache-Control: no-store\r\n" +
-                (statusCode == 401 ? "WWW-Authenticate: Bearer realm=\"CanvasCast MCP\"\r\n" : "") +
                 (statusCode == 405 ? "Allow: POST\r\n" : "") +
                 "Connection: close\r\n" +
                 "\r\n";

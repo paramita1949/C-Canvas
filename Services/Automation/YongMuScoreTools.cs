@@ -28,7 +28,9 @@ namespace ImageColorChanger.Services.Automation
             foreach (string name in new[] { "TitleSizePx", "LyricSizePx", "NoteSizePx", "HeaderTextSizePx", "MarginLeftPx", "MarginRightPx", "MarginTopPx", "MarginBottomPx", "HeaderGapPx", "BandGapPx", "LyricLineGapPx", "NoteLyricGapPx", "NoteColumnGapPx", "MaximumHorizontalExpansion" })
                 parameters[name] = NumberProperty(name + "，当前画布px；智能版正文大小为整歌搜索上限");
             p["parameters"] = new Dictionary<string, object> { ["type"] = "object", ["properties"] = parameters, ["additionalProperties"] = false };
-            p["pageLines"] = new Dictionary<string, object> { ["type"] = "array", ["maxItems"] = 16, ["items"] = new Dictionary<string, object> { ["type"] = "array", ["minItems"] = 1, ["maxItems"] = 6000, ["items"] = new Dictionary<string, object> { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 6000 } } };
+            p["pageLines"] = new Dictionary<string, object> { ["type"] = "array", ["minItems"] = 1, ["maxItems"] = 16,
+                ["description"] = "二维正整数数组：外层按节分组，内层按页填写完整谱行数。单节两页用[[4,4]]，两节各一页用[[4],[4]]；合页只接受一组，长页不使用。不要传[4,4]或字符串，也不要将一维数组自动拆成多节。",
+                ["items"] = new Dictionary<string, object> { ["type"] = "array", ["minItems"] = 1, ["maxItems"] = 6000, ["items"] = new Dictionary<string, object> { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 6000 } } };
             p["automaticPagination"] = BooleanProperty("true清空手动分页并恢复自动；不能同时指定pageLines");
             p["useFolderRenderStyle"] = BooleanProperty("true取消单曲方案并恢复文件夹默认；不能同时指定presetId或parameters");
             return Tool("preview_structured_score_edit", "先预览当前歌谱的谱文、模板、间距、边距或手动分页修改；不写原文件，不切换主画面。返回可继续编辑和确认应用的草稿。", p, new[] { "id", "expectedStateSha256" });

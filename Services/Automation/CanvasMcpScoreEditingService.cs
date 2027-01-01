@@ -103,24 +103,26 @@ namespace ImageColorChanger.Services.Automation
             }
             if (geometryChanged)
             {
-                // Keep historical profiles, but never transplant portable coordinates into a new scene.
-                if (document.CanvasEdits != null) document.CanvasEdits.Portable = null;
+                // Template/parameter changes select their own frozen slot; other slots stay intact.
+                // A changed notation hash naturally makes every prior snapshot inapplicable.
                 ResetPagination(document);
             }
             if (arguments.TryGetProperty("automaticPagination", out var automatic))
             {
                 if (automatic.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw new ArgumentException("automaticPagination 必须为布尔值。" );
-                if (automatic.GetBoolean()) ResetPagination(document);
+                if (automatic.GetBoolean())
+                {
+                    document.CanvasEdits?.RemoveMatchingPortable(document);
+                    ResetPagination(document);
+                }
                 if (automatic.GetBoolean() && arguments.TryGetProperty("pageLines", out _)) throw new ArgumentException("自动分页不能同时指定手动数字。" );
             }
             if (arguments.TryGetProperty("pageLines", out var lines))
             {
                 if (document.Layout == StructuredScoreLayout.LongPage) throw new ArgumentException("长页不使用分页数字。" );
-                int[][] plan = JsonSerializer.Deserialize<int[][]>(lines.GetRawText());
-                if (plan == null || plan.Length == 0 || plan.Length > 16 || plan.Any(p => p == null || p.Length == 0 || p.Length > 6000 || p.Any(n => n <= 0 || n > 6000)))
-                    throw new ArgumentException("分页须为正整数的二维数组。" );
+                int[][] plan = ReadPageLines(lines, ct);
                 if (document.Layout == StructuredScoreLayout.Combined && plan.Length != 1) throw new ArgumentException("合页只接受一组分页数字。" );
-                if (document.CanvasEdits != null) document.CanvasEdits.Portable = null;
+                document.CanvasEdits?.RemoveMatchingPortable(document);
                 var style = document.EffectiveRenderStyle;
                 string bands = StructuredScoreLayoutRenderer.BandIdentity(document.Notation, document.Layout, ct, document.EffectiveRenderChords, style);
                 string key = StructuredScoreDocument.ManualPaginationGeometryKey(bands, document.EffectiveRenderChords, style);
@@ -131,6 +133,41 @@ namespace ImageColorChanger.Services.Automation
                 if (notice != null) throw new ArgumentException(notice);
             }
             return StorePreview(current, document, Page(arguments), ct);
+        }
+
+        private static int[][] ReadPageLines(JsonElement lines, CancellationToken ct)
+        {
+            const string example = "单节分成两页用 [[4,4]]，两节各一页用 [[4],[4]]；每个数字表示该页的完整谱行数。";
+            ct.ThrowIfCancellationRequested();
+            if (lines.ValueKind != JsonValueKind.Array)
+                throw new ArgumentException("参数 pageLines 必须是二维数组。" + example);
+            int sections = lines.GetArrayLength();
+            if (sections is < 1 or > 16)
+                throw new ArgumentException("参数 pageLines 必须包含1～16组分页数字。" + example);
+
+            var plan = new int[sections][];
+            int section = 0;
+            foreach (var pages in lines.EnumerateArray())
+            {
+                ct.ThrowIfCancellationRequested();
+                string path = $"pageLines[{section}]";
+                if (pages.ValueKind != JsonValueKind.Array)
+                    throw new ArgumentException($"参数 {path} 必须是数组，请保留外层分组。" + example);
+                int count = pages.GetArrayLength();
+                if (count is < 1 or > 6000)
+                    throw new ArgumentException($"参数 {path} 必须包含1～6000个分页数字。");
+                var row = new int[count];
+                int page = 0;
+                foreach (var number in pages.EnumerateArray())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (number.ValueKind != JsonValueKind.Number || !number.TryGetInt32(out int value) || value is < 1 or > 6000)
+                        throw new ArgumentException($"参数 {path}[{page}] 必须是1～6000的整数，请使用JSON数字而非字符串。");
+                    row[page++] = value;
+                }
+                plan[section++] = row;
+            }
+            return plan;
         }
 
         private static void ResetPagination(StructuredScoreDocument document)
@@ -228,7 +265,7 @@ namespace ImageColorChanger.Services.Automation
                     }
                 }
                 document.CanvasEdits.CapturePortable(document, pages, SKColors.White, ct);
-                document.CanvasEdits.UpdateChorusLinks(pages);
+                document.CanvasEdits.UpdateChorusLinks(document, pages);
             }
             finally { foreach (var p in pages) p.Dispose(); }
             return StorePreview(current, document, Page(arguments), ct);

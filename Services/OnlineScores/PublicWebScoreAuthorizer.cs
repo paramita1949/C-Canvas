@@ -105,7 +105,8 @@ namespace ImageColorChanger.Services.OnlineScores
                     if (new FileInfo(_deviceFile).Length > 64 * 1024) throw new ScoreIntegrationException("诗歌本设备缓存无效，请检查本机资料。");
                     try
                     {
-                        byte[] clear = ProtectedData.Unprotect(await File.ReadAllBytesAsync(_deviceFile, ct), StoreEntropy, DataProtectionScope.CurrentUser);
+                        if (!ImageColorChanger.Core.CurrentUserDataProtection.TryUnprotect(await File.ReadAllBytesAsync(_deviceFile, ct), StoreEntropy, out byte[] clear, out _))
+                            throw new ScoreIntegrationException("诗歌本设备缓存解密失败，可能是 Windows 用户已更换或文件损坏；未自动重登记设备。");
                         try { _state = JsonSerializer.Deserialize<DeviceState>(clear); }
                         finally { CryptographicOperations.ZeroMemory(clear); }
                     }

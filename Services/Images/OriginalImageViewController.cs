@@ -52,7 +52,7 @@ namespace ImageColorChanger.Services.Images
             if (value != preferences) { preferences = value; settingsDirty = true; }
             if (persist) Save();
         }
-        public void SetZoom(double zoom) => Update(preferences with { ZoomRatio = zoom }, true);
+        public void SetZoom(double zoom, bool persist = true) => Update(preferences with { ZoomRatio = zoom }, persist);
         public void SetDisplayMode(OriginalDisplayMode mode, bool persist = true) => Update(UsesScorePreferences
             ? preferences with { ScoreMode = mode } : preferences with { ImageMode = mode }, persist);
         public void SetTopPercent(int percent, bool persist = true) => Update(UsesScorePreferences

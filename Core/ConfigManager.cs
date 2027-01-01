@@ -2250,12 +2250,16 @@ namespace ImageColorChanger.Core
 
         /// <summary>只读取歌谱所在直接文件夹的版式；未设置时统一使用智能版。</summary>
         public Services.OnlineScores.StructuredScoreRenderStyle GetStructuredScoreFolderRenderStyle(string scorePath)
+            => GetSavedStructuredScoreFolderRenderStyle(scorePath)
+                ?? Services.OnlineScores.StructuredScoreRenderStyle.CreatePreset(Services.OnlineScores.StructuredScoreRenderStyle.DefaultPresetId);
+
+        /// <summary>只返回显式保存的文件夹配置；无配置时保留单曲内嵌样式的兼容入口。</summary>
+        internal Services.OnlineScores.StructuredScoreRenderStyle GetSavedStructuredScoreFolderRenderStyle(string scorePath)
         {
             string key = StructuredScoreFolderKey(scorePath);
             var style = key == null ? null : _config.StructuredScoreFolderRenderStyles?.FirstOrDefault(
                 pair => string.Equals(pair.Key, key, StringComparison.OrdinalIgnoreCase)).Value;
-            return Services.OnlineScores.StructuredScoreRenderStyle.ForCurrentEngine(style)
-                ?? Services.OnlineScores.StructuredScoreRenderStyle.CreatePreset(Services.OnlineScores.StructuredScoreRenderStyle.DefaultPresetId);
+            return Services.OnlineScores.StructuredScoreRenderStyle.ForCurrentEngine(style);
         }
 
         public void SetStructuredScoreFolderRenderStyle(string scorePath, Services.OnlineScores.StructuredScoreRenderStyle style)
@@ -2264,6 +2268,8 @@ namespace ImageColorChanger.Core
             if (key == null) throw new ArgumentException("歌谱文件夹路径无效。", nameof(scorePath));
             ArgumentNullException.ThrowIfNull(style);
             style.Validate();
+            var saved = GetSavedStructuredScoreFolderRenderStyle(scorePath);
+            if (saved != null && JsonSerializer.Serialize(saved) == JsonSerializer.Serialize(style)) return;
             var next = new Dictionary<string, Services.OnlineScores.StructuredScoreRenderStyle>(StringComparer.OrdinalIgnoreCase);
             foreach (var pair in _config.StructuredScoreFolderRenderStyles ?? new()) next[pair.Key] = pair.Value;
             next[key] = style.Clone();

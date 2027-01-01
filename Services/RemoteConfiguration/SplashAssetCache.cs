@@ -187,7 +187,10 @@ namespace ImageColorChanger.Services.RemoteConfiguration
                 bool legacy = !File.Exists(path);
                 if (legacy) path = Path.Combine(_root, "current.json");
                 if (!File.Exists(path) || new FileInfo(path).Length > 65536) return Array.Empty<string>();
-                byte[] clear = legacy ? File.ReadAllBytes(path) : ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser);
+                byte[] stored = File.ReadAllBytes(path);
+                byte[] clear = stored;
+                if (!legacy && !ImageColorChanger.Core.CurrentUserDataProtection.TryUnprotect(stored, null, out clear, out _))
+                    return Array.Empty<string>();
                 SplashAssetConfiguration configuration;
                 try { configuration = JsonSerializer.Deserialize<SplashAssetConfiguration>(clear); }
                 finally { CryptographicOperations.ZeroMemory(clear); }

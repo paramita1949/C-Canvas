@@ -28,8 +28,9 @@ namespace ImageColorChanger.UI
         public StructuredScoreRenderConfigViewModel(StructuredScoreRenderStyle value, string scorePath = null)
         {
             this.scorePath = scorePath;
-            original = IsFolderScoped ? Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(scorePath)
-                : StructuredScoreRenderStyle.ForCurrentEngine(value) ?? StructuredScoreRenderStyle.CreatePreset(StructuredScoreRenderStyle.DefaultPresetId);
+            // 从当前实际样式开始编辑；未设置文件夹配置时保留单曲已有字体和间距。
+            original = StructuredScoreRenderStyle.ForCurrentEngine(value)
+                ?? Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(scorePath);
             draft = original.Clone();
         }
         public bool Edit(Action<StructuredScoreRenderSnapshot> update,string field="general")
@@ -52,6 +53,7 @@ namespace ImageColorChanger.UI
         public void ReloadFolder()=>Select(Core.ConfigManager.Instance.GetStructuredScoreFolderRenderStyle(scorePath));
         public void SaveFolder()
         {
+            if (!IsValid) throw new ScoreIntegrationException(Error);
             if (IsFolderScoped) Core.ConfigManager.Instance.SetStructuredScoreFolderRenderStyle(scorePath, DisplayStyle);
         }
         public void SetError(string error,string field="general"){errors[field]=error;Error=string.Join("\n",errors.Values);ValidationChanged?.Invoke();}

@@ -2,36 +2,30 @@
 
 ## 用户入口
 
-1. 登录当前账号后进入 文件 → MCP；未登录时隐藏入口，已登录但授权未就绪时置灰，可用模块按账号许可开放。
-2. 连接页直接显示127.0.0.1和当前所有可用私网IPv4地址，只保留启停和复制按钮；没有模式/网卡选择/手填地址。启用时同时监听这些精确地址，下次启动重新枚举。
-3. 默认地址为 `http://127.0.0.1:8765/mcp`，已有端口保留；一键复制标准mcpServers.yongmu与endpoint_candidates，AI按自身所在电脑从候选中选地址，所有地址共用Bearer。
-4. 在支持 Streamable HTTP 的 MCP 客户端中配置连接。点“停用”或退出主程序停止监听；普通重启保留令牌。
+1. 登录当前账号后进入 文件 → MCP；未登录时隐藏入口，授权未就绪时置灰，可用模块按账号许可开放。
+2. 连接页显示127.0.0.1和当前活跃私网IPv4地址，只有启停和复制配置；没有模式、网卡选择或手填地址。启用时同时监听这些精确地址，下次启动重新枚举。
+3. 默认地址 http://127.0.0.1:8765/mcp，已有端口保留。一键复制标准mcpServers.yongmu（只有url）和endpoint_candidates；本机、局域网均免KEY，不复制Authorization。旧客户端保留旧请求头也不影响连接。
+4. 点“停用”或退出主程序停止监听；关闭连接窗口不停止服务。已移除KEY管理和重置流程。退出登录停止调用，切换账号清除自动启用并需重新启用。
 
-顶部切换连接、功能模块、使用说明、KEY 管理。说明嵌入当前窗口，KEY 重置采用窗口内二次确认，不再另开说明或确认表单。
-使用说明采用窗口局部16DIP高对比滚动条，滚动块最小32DIP，无难辨箭头；PART_ContentHost.ScrollChanged按真实ViewportWidth同步FlowDocument.PageWidth，单栏正文随窗口宽度换行，避免默认页宽造成右侧大片空白。支持拖动、鼠标滚轮和键盘翻页。
-客户可分享的离线页：[MCP 使用说明与当前支持功能](../usage/canvas-mcp.html)。
+顶部仅连接、功能模块、使用说明。使用说明采用窗口局部16DIP高对比滚动条，滚动块最小32DIP；PART_ContentHost.ScrollChanged按真实ViewportWidth同步FlowDocument.PageWidth，支持拖动、滚轮和键盘翻页。
+客户离线页：[MCP 使用说明](../usage/canvas-mcp.html)。
 
-## 令牌持久化与重启
+## 无令牌设置与旧配置迁移
 
-`CanvasMcpConnectionStore` 将令牌、本机地址和实际端口以 Windows 当前用户 DPAPI 加密写入
-`%LOCALAPPDATA%\CanvasCast\Automation\mcp-connection.dat`。同一记录的 EnabledOnStartup 保存启用偏好，EnabledModules 保存模块 ID 白名单（缺失用默认，空数组全部关闭）。
-MainWindow 首次 ContentRendered → RestoreCanvasMcp → 只读 Preferences；先应用模块，再按偏好启动。成功监听后 RememberEndpoint 原子保存地址、端口和启用状态。
-退出 Stop 仅释放本次服务；手动 Disable 先 Stop 再清除偏好，写失败提示仍可能自动启用。自动启动失败可重试或取消自动启用。重置 KEY 同时清除自动启用，正常保留模块选择。
-本机回环不随Wi-Fi/DHCP变化；不新增连接模式、网卡ID或地址字段，DPAPI记录与旧字段保持原样，仅成功启动后保留原端口/KEY和启用偏好。账号绑定迁移仍独立轮换KEY；地址变化不轮换同账号KEY。默认端口8765，任一地址端口占用整体回滚，不换随机端口，启动失败不改偏好。
-
-“重置访问令牌”需要用户确认，成功后持久保存新令牌并关闭现有服务；旧客户端须重新配置。
-取消不写入、不停止服务。普通读取遇到损坏不会悄悄生成新令牌，显式重置可修复损坏；写入失败不报告重置成功。
-首次迁移到账号绑定时轮换KEY，需复制一次新连接配置。进程间命名互斥与原子替换防止并发写入损坏。
-复制令牌仍是安全敏感操作；本机模式不取消 Bearer 校验或现有账号功能许可。
-
-连接页使用独立的启用/停用按钮与“复制配置信息给 AI”按钮；状态取自 IsRunning。KEY 不明文展示。Esc 优先取消重置，关闭窗口不停止服务。
+CanvasMcpConnectionStore的新记录为 %LOCALAPPDATA%/CanvasCast/Automation/mcp-settings.json，Version=2；只保存EnabledOnStartup、EnabledModules、OwnerId/IdentityId摘要、Address和Port，不存令牌，不使用DPAPI写入。
+首次默认停用；缺失模块白名单用默认，空数组全部关闭。进程间命名互斥和临时文件原子替换保持；成功监听后才RememberEndpoint，写失败释放全部监听。
+新JSON不存在时读取旧mcp-connection.dat，通过Core.CurrentUserDataProtection.TryUnprotect调用Windows DPAPI迁移Version=1：保留端口、模块、启用偏好和账号摘要，忽略AccessToken，写新JSON且保留旧文件。无效旧密文返回失败，不触发CryptographicException；默认停用、原件保留，用户正常启用即可建立新设置。新JSON已存在后不再读取旧DPAPI文件。新JSON损坏或IO失败明确报错，不静默覆盖。
+账号变化只清除自动启用与旧会话，不生成或轮换KEY。新设置非功能许可证，功能权限仍由运行时登录会话及签名许可逐次决定。
+CurrentUserDataProtection.TryUnprotect同时供在线歌谱类型、线路、下载地址、设备缓存及开屏缓存读取；可重建缓存解密失败沿用原空缓存回退，设备缓存失败保持明确报错、不自动重新登记。此变更不改这些缓存的加密写入和原验证。
 
 ### 直接地址展示与监听
 
-MainWindow.UpdateCanvasMcpState/ShowCanvasMcpConnectionWindow → Host.ConnectionAddresses → 当前127.0.0.1及活跃网卡私网IPv4，停用时按保存端口展示；运行时仅展示已监听且仍存在的地址。Window.UpdateState写入只读多行EndpointBox，无下拉或手填输入。
-Host.Start → CurrentAddresses去重 → LocalServer主回环及AdditionalBindAddresses → 同一端口并行精确监听 → 全部成功才RememberEndpoint和发布运行状态。任何绑定失败释放全部已启动监听，不绑定0.0.0.0，不改防火墙；所有监听共享16个活跃客户槽，空闲地址不占配额。ReadRequestAsync用真实LocalEndPoint验证Host/Origin，各地址均保留Bearer/账号和原会话校验。
-Host.CreateConnectionText → mcpServers.yongmu（默认回环）及endpoint_candidates（全部当前真实监听地址），AI自行选用。消失的网卡地址不再复制；新增网卡需停用再启用才能监听，不使用地址轮询/持久化模式/网卡状态机。明确127只指向客户端本机，跨电脑/子网需路由和防火墙可达。
-验证：主工程0错误/2条既有WFAC010；直接地址43项、原认证43项和客户模块UI88项通过。本机真实192.168.18.7与127.0.0.1均通过HTTP/MCP协议，验证同KEY、Host/Origin、退出阻断、去重/重启/缺失网卡、绑定失败释放、整段复制、默认/最小UI无模式控件；已目视核对。另一台电脑、跨子网路由及防火墙实机未验收，不自动升版/安装/发布。
+MainWindow.UpdateCanvasMcpState/ShowCanvasMcpConnectionWindow → Host.ConnectionAddresses → 当前127.0.0.1及活跃私网IPv4；停用时按保存端口展示，运行时只列仍存在且已监听的地址。
+Host.StartCore → BindAccount → CurrentAddresses去重 → CanvasMcpLocalServer.Start → 同端口并行精确监听 → RememberEndpoint → 发布_server。任一失败释放监听，不绑定0.0.0.0，不改防火墙，不换随机端口；共享16个活跃客户槽，空闲地址不占配额。
+HandleClientAsync → ReadRequestAsync：真实LocalEndPoint校验Host，存在Origin时校验同源 → RequireAccount → 请求长度和正文 → RouteAsync → 再次RequireAccount → 响应。所有本机与局域网端点都不检查Authorization，没有令牌401/认证日志分支；保留账号403、Host/Origin403、大小限制及会话取消。
+Host.CreateConnectionText → mcpServers.yongmu和endpoint_candidates（只有URL，无headers），AI按客户端位置选用。网络地址变化后重新启用；不同电脑及子网仍需路由和防火墙可达。
+提前Host/Origin/账号错误经WriteHttpErrorAsync → FinishErrorResponse发送完整错误并限量丢弃已到达正文，避免Windows关闭连接截断403；无等待或正文解析。
+本节为当前源码规则。后文日期化验收中出现KEY/Bearer/DPAPI连接记录的内容为旧版证据，不代表当前连接行为。
 
 ### 功能模块
 
@@ -41,34 +35,38 @@ CanvasMcpGuide.GetModuleExamples按固定模块ID返回Topic/Prompt，为全部1
 Module_Click → SaveModuleSelection → SaveModules 写入成功后 SetEnabledModules 替换只读快照并清空最近结果。写入失败回滚勾选。工具发现、模块目录、操作详情和 ExecuteAsync 均按快照过滤，直接调用已停用工具返回 module_disabled。客户端需刷新工具列表；进行中的业务不会回滚。
 界面操作排除 MCP 设置窗口；通用点击和赋值按目标模块及许可开放，不要求全选；延后调度前复核原请求会话和实际控件归属。勾选不代替账号许可，不启动投影或设备。
 
-复制信息中的 `mcpServers.yongmu.url` 和 `headers.Authorization` 适用于支持此格式的客户端；
-Codex 使用对应的 `url` 和 `http_headers.Authorization`，例如（填入本次连接的真实值）：
+复制信息中的mcpServers.yongmu.url适用于支持此格式的客户端；Codex只填写url，本机和局域网都不设置Authorization：
 
 ```toml
 [mcp_servers.yongmu]
 url = "http://127.0.0.1:8765/mcp"
-http_headers = { Authorization = "Bearer TOKEN" }
 ```
 
-连接信息是访问凭据，不公开、不提交到Git，也不放入截图或日志。服务只绑定127.0.0.1与当前枚举的本机私网地址，不绑定0.0.0.0、IPv6、公网或所有网卡；
-同机客户端用127地址，另一台电脑用私网URL，需路由可达及防火墙放行；不同子网需路由互通。程序不自动改防火墙。上述示例使用默认端口，实际以复制配置为准。`CANVAS_MCP_PORT`可显式覆盖端口，为1–65535，非法值明确失败；
-占用时提示关闭占用程序再重试。`CreateLan/GetLanAddresses` 只保留底层兼容入口，主窗口和 `YongMuMcpHost.Start()` 不调用它们。
-兼容选项读取器保留 `CANVAS_MCP_ENABLED=1` 和 `CANVAS_MCP_TOKEN`，但主窗口启动不据此自动授权服务。
+连接配置只有URL，不携带访问令牌。服务只绑定127.0.0.1及当前枚举的本机私网地址，不绑定0.0.0.0、IPv6或公网；同机客户端用127，另一台电脑用可达私网URL。程序不自动改防火墙，不同子网需路由互通。实际端口以复制配置为准；CANVAS_MCP_PORT显式覆盖端口，为1–65535，非法或占用明确失败。
+CreateLocal/CreateLan保留底层兼容入口，不再读取KEY；主窗口使用YongMuMcpHost.Start。兼容读取器保留CANVAS_MCP_ENABLED和CANVAS_MCP_PORT，不再读取CANVAS_MCP_TOKEN，主窗口不据环境变量跳过账号检查。
 
 ## 网络和安全边界
 
 - 本机回环只供同一电脑上的 MCP 客户端访问；远程 / 云端 AI 需通过本机客户端或代理连接。复制地址到聊天并不建立连接。
-- 当前连接使用本机 HTTP，不开放 LAN / 公网监听，不自动安装客户端或远程中继。在线搜索仍依赖主程序的外网连接。
-- 所有端点均检查 Host、Origin（如存在）及 Bearer 令牌；令牌不放入 URL。
+- 当前连接使用本机和精确私网地址HTTP，不开放公网监听，不自动安装客户端或远程中继。在线搜索仍依赖主程序的外网连接。
+- 所有端点均检查 Host、Origin（如存在）及当前账号；不使用Bearer令牌。
 - 请求头最多 32 KiB、请求体最多 4 MiB，每连接最多 2 分钟，同时最多处理 16 个连接；工具串行进入 UI 线程。
-- 不自动添加防火墙规则；本机连接仍使用当前账号授权 / 许可，连接 KEY 不激活付费模块。
+- 不自动添加防火墙规则；本机连接仍使用当前账号授权 / 许可，无令牌连接不改变付费模块许可。
 - 关闭服务会取消连接并停止接收新请求；已经进入主程序保存流程的操作可能已提交，不等于撤销已完成编辑。
+
+## 本轮验证与回滚
+
+主工程执行dotnet build D:/img/Canvas/ImageColorChanger.csproj --no-restore -c Release -v minimal：0错误、2条既有WFAC010。主构建程序集内存检查55项通过：真实回环/本机私网无KEY与旧头部兼容、Host/Origin/账号退出403、health/tools、Host生命周期与纯URL复制、旧DPAPI/坏密文/无效新JSON、模块/端口/账号迁移、旧原件保持、停用和自动恢复偏好；坏数据用例CryptographicException=0。
+主程序集独立STA窗口14项检查通过；默认840×600和最小760×520的连接/说明真实样式PNG已目视核对，三页导航、无KEY控件及复制启用态正常。PNG存Codex指定visualizations目录，不在主仓库。
+本机私网验证是同一电脑访问其私网地址，不等于另一台电脑、跨子网、防火墙或第三方AI客户端已验收。未读取生产账号/设置，未安装、升版、提交、推送或发布；运行中的旧程序行为不由本次构建改变。
+回滚按当前Git差异恢复本轮Host/Store/Server/Options/UI及共享DPAPI读取变更，保留其他并行修改与用户数据；旧mcp-connection.dat保持原位，不删除mcp-settings.json或用户配置。旧版本仍读旧DPAPI记录，迁移后新偏好不会自动写回旧记录，需在旧版重新设置。
+清理：两种独立obj验证配置由finally删除，不保留测试脚本或测试工程；主构建复用标准bin/obj，未建第二套输出或历史目录。已有bin/McpVerification、用户资料、generated-images及其他未提交改动保持不动。
 
 ## 协议与当前功能
 
 HTTP 端点 `/mcp` 提供无会话 Streamable HTTP：initialize、ping、tools/list、tools/call；
 通知返回 HTTP 202 空响应；不提供 SSE 推送，GET /mcp 返回 405。
-辅助端点 `/mcp/health`、`/mcp/tools`、`/mcp/tools/call` 同样需要令牌。
+辅助端点 `/mcp/health`、`/mcp/tools`、`/mcp/tools/call` 同样免令牌，保留账号与Host/Origin检查。
 
 当前工具包括：窗口状态、幻灯片状态、选择 / 移动 / 编辑文本框、保存幻灯片、
 码谱状态、修改谱文、切换版式、翻页、当前预览 PNG 和最近操作结果，以及 AI 新谱目录、草稿预览和确认新建。
@@ -95,7 +93,7 @@ AI 助手接收客户截图或描述，整理完整谱文，不要求客户学�
 服务身份、连接配置名称统一为 `yongmu`。保留现有 `/mcp` 地址、工具名称、DPAPI 凭据文件和 KEY，
 命名调整不需要重装、不重新生成 KEY。客户端配置键改为 yongmu；不要同时维护两个重复的连接。
 
-- `YongMuMcpHost`：本机监听生命周期、固定端口、持久 KEY 与复制配置信息给 AI；无 WPF 或业务模块依赖。
+- `YongMuMcpHost`：本机/私网监听生命周期、固定端口、无令牌设置与复制配置信息给 AI；无 WPF 或业务模块依赖。
 - `IYongMuMcpModule` / `YongMuMcpModule`：模块同时提供工具定义与处理器，定义和执行必须一一对应。
 - `YongMuMcpToolRegistry`：唯一运行时目录、分发、错误与最近结果；原子注册、重复检查、初始化后冻结。
 - `CanvasMcpLocalServer` / `CanvasMcpJsonRpcRouter`：只处理鉴权与协议，通过注入的运行时目录列工具，不识别业务名。
@@ -224,7 +222,7 @@ SKILLS 说明完整模块工作流，不扩大工具权限。本轮接入情况�
 slides/text-editor 均要求 `PremiumFeature.Slides`，包括旧文本框工具和只读状态，不留旧入口越权。
 无登录、授权到期、设备不符、签名损坏和未开通功能沿用既有 FeatureGateResult 原因与用户提示，
 不信任请求参数中的登录标记、KEY 或客户端自称身份。get_capabilities 返回模块所需功能及真实许可状态。
-MCP Bearer KEY 是连接凭据，不是功能许可证；登录会话和签名许可主体检查通过后，已开放的只读模块目录、技能说明和免费模块可发现。
+MCP已移除连接KEY，不改变功能许可证检查；登录会话和签名许可主体检查通过后，已开放的只读模块目录、技能说明和免费模块可发现。
 AI面板、字幕、NDI、歌词、分割和包传输均绑定原功能许可，额外投影/保存保护仍放在原业务入口。
 
 ### 模块语义操作与逐操作权限
@@ -389,7 +387,7 @@ JSON-RPC 的预览image同时返回draftId、saved=false和expectedStateSha256�
 - 凭证快照在认证锁内整体捕获，再取得存储信号量并检查 revision；退出清理持有认证锁时不会与存储写入产生反向锁序。许可先验签并核对 Valid/Grace，再落盘和更新主体；旧快照字段缺失仍按原登录加载策略处理，MCP 等待刷新绑定。
 - CanvasMcpToolCall.SessionId/LifetimeCancellation 是服务器内部字段，JSON 参数不参与身份选择。Host 的监听回调冻结监听会话；Control 在 gate、Dispatcher 前后，Registry 在处理器前后复核原 SessionId、取消、模块及功能许可。RequireCallAccess(call, ct) 是显式复核入口，RequireCurrentCallAccess() 是随 async 流动的处理器上下文入口，业务在内部 await 后及落盘/设备副作用前可调用它；主程序CheckCanvasMcpSlideWrite已接入原请求复核钩子，后台服务每次写入/提交调用它；预览及现场控制同样复核。
 - UI operation 保存原请求 SessionId，使用连接生命周期令牌而非响应完成即释放的临时链接令牌；真正点击/赋值前后再次复核工具和目标模块许可。RequiredModule 附加属性提供明确业务归属，运行时及内嵌声明目录共用；主码谱工具栏归属 scores，编辑按钮有稳定名称，未命名且无模块声明的写控件关闭。
-- 认证账号名仅以摘要写入 DPAPI 连接配置的 IdentityId；账号变化立即轮换 KEY、清除旧 OwnerId 和自动启用，即使新账号尚未启用 MCP 或许可尚未就绪。同账号重启保留 KEY；后续签名主体绑定变化仍执行 BindAccount 轮换。
+- 认证账号名仅以摘要写入无令牌JSON的IdentityId；账号变化清除旧OwnerId和自动启用并停用旧会话，即使新账号尚未启用MCP或许可尚未就绪。同账号重启保留端口/模块偏好；签名主体变化仍执行BindAccount并清除自动启用，不轮换连接KEY。
 - 源码修复后，主程序集已验证会话、真实签名、HTTP和独立数据；未启动用户程序或访问真实账号/KEY。验收路径：旧账号成功/失败心跳迟到、原请求跨 Dispatcher 切换会话、ui-actions 与 application 开启而 scores 关闭、只开放目标模块、排队后停用/重置 KEY、A→B 不启用→A、同账号重启、异步期间撤销功能许可。
 
 本地反编译可查看和修改客户端逻辑。隐藏菜单、加密连接配置及混淆只增加分析成本；功能许可由服务端签名授予并逐请求核对会话，本轮未执行新的保护打包。对被修改的高权限本地客户端，不承诺绝对阻断。

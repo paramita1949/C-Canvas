@@ -23,19 +23,22 @@ namespace ImageColorChanger.UI
 
         private void ApplyOriginalImageViewContent(OriginalImageContent content, string path, bool markedOriginal)
         {
+            CancelPendingImageZoom();
             var view = OriginalImageView.SelectContent(content, path, markedOriginal, _originalMode, _currentZoom);
             _currentZoom = view.ZoomRatio;
             if (ImageScaleTransform != null) ImageScaleTransform.ScaleX = ImageScaleTransform.ScaleY = _currentZoom;
             _imageProcessor.SetPreparedOriginalView(view);
             ApplyOriginalModeUiState(view.IsOriginal);
+            SyncImageZoomControls();
         }
 
         private void RefreshOriginalImageView()
         {
             _imageProcessor.SetPreparedOriginalView(OriginalImageView.Snapshot(_originalMode, _currentZoom));
-            _imageProcessor.UpdateImage();
+            _imageProcessor.UpdateImage(forceRender: true);
             ApplyOriginalZoomTopCenterLayout();
             UpdateProjection();
+            SyncImageZoomControls();
         }
 
         private void SyncImageViewProjection()
