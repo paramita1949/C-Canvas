@@ -1499,6 +1499,8 @@ namespace ImageColorChanger.UI
         /// 设置分割模式
         /// </summary>
         private async void SetSplitMode(Database.Models.Enums.ViewSplitMode mode)
+        { await SetSplitModeAsync(mode); }
+        private async Task SetSplitModeAsync(Database.Models.Enums.ViewSplitMode mode)
         {
             if (!TryRequireSlidesFeature())
                 return;

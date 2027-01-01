@@ -46,6 +46,10 @@ namespace ImageColorChanger.UI
                     },
                 canvas = new
                 {
+                    width = GetCanvasMcpSlideSize().Width,
+                    height = GetCanvasMcpSlideSize().Height,
+                    units = "WPF DIP",
+                    origin = "top-left",
                     actualWidth = EditorCanvas?.ActualWidth ?? 0,
                     actualHeight = EditorCanvas?.ActualHeight ?? 0
                 },
@@ -71,6 +75,10 @@ namespace ImageColorChanger.UI
                 y = data.Y,
                 width = data.Width,
                 height = data.Height,
+                fontFamily = data.FontFamily, fontSize = data.FontSize, fontColor = data.FontColor,
+                textAlign = data.TextAlign, textVerticalAlign = data.TextVerticalAlign,
+                isBold = data.IsBold, isItalic = data.IsItalic, isUnderline = data.IsUnderline,
+                lineSpacing = data.LineSpacing, letterSpacing = data.LetterSpacing,
                 zIndex = data.ZIndex,
                 componentType = data.ComponentType ?? string.Empty,
                 content = data.Content ?? string.Empty,
@@ -98,6 +106,10 @@ namespace ImageColorChanger.UI
 
             double x = CanvasMcpArguments.GetRequiredDouble(arguments, "x");
             double y = CanvasMcpArguments.GetRequiredDouble(arguments, "y");
+            var size = GetCanvasMcpSlideSize();
+            if (!double.IsFinite(x) || !double.IsFinite(y) || x < 0 || y < 0 ||
+                x + textBox.Data.Width > size.Width || y + textBox.Data.Height > size.Height)
+                return CanvasMcpToolResponse.Failure(tool, "文本框位置应在实际画布内。", "out_of_bounds");
 
             textBox.Data.X = x;
             textBox.Data.Y = y;

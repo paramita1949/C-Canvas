@@ -294,7 +294,7 @@ namespace ImageColorChanger.UI
             InitializeTextEditor();
             StartupPerfLogger.Mark("MainWindow.InitializeTextEditor.Completed");
 
-            // MCP 生命周期：默认关闭，仅由“文件 → MCP”手动开启局域网控制。
+            // MCP 默认关闭；主窗口首次呈现后按上次选择恢复本机服务。
             InitializeCanvasMcpBridge();
             StartupPerfLogger.Mark("MainWindow.InitializeCanvasMcpBridge.Completed");
             

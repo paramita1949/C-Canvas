@@ -36,7 +36,7 @@ namespace ImageColorChanger.Managers
         /// 导入幻灯片项目文件
         /// </summary>
         /// <returns>导入的项目数量</returns>
-        public async Task<int> ImportProjectsAsync()
+        public async Task<int> ImportProjectsAsync(string sourcePath = null)
         {
             LastError = null;
             try
@@ -48,10 +48,10 @@ namespace ImageColorChanger.Managers
                     Title = "导入幻灯片项目"
                 };
 
-                if (openFileDialog.ShowDialog() != true)
+                if (sourcePath == null && openFileDialog.ShowDialog() != true)
                     return 0;
 
-                var selectedPath = openFileDialog.FileName;
+                var selectedPath = sourcePath ?? openFileDialog.FileName;
                 var exportData = await ReadExportDataAsync(selectedPath);
 
                 if (exportData == null || exportData.Projects == null || exportData.Projects.Count == 0)
@@ -423,6 +423,7 @@ namespace ImageColorChanger.Managers
                 suffix++;
             }
 
+            Directory.CreateDirectory(importAssetRoot);
             using (var inStream = entry.Open())
             using (var outStream = File.Create(targetPath))
             {
@@ -441,7 +442,6 @@ namespace ImageColorChanger.Managers
                 "data",
                 "slide-assets",
                 $"{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}");
-            Directory.CreateDirectory(dir);
             return dir;
         }
 

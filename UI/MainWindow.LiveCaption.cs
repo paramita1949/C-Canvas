@@ -540,6 +540,11 @@ namespace ImageColorChanger.UI
 
         private async void StartLiveCaption(LiveCaptionAudioSource source)
         {
+            await StartLiveCaptionAsync(source);
+        }
+
+        private async Task StartLiveCaptionAsync(LiveCaptionAudioSource source)
+        {
             if (!TryRequirePremiumFeature(Services.Licensing.PremiumFeature.LiveCaption))
             {
                 return;

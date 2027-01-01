@@ -73,6 +73,8 @@ namespace ImageColorChanger.Services.Automation
                         protocolVersion = requestedVersion is "2024-11-05" or "2025-03-26" or "2025-06-18" or "2025-11-25"
                             ? requestedVersion : "2025-06-18",
                         capabilities = new { tools = new { } },
+                        instructions = "按当前工具列表处理用户的自然语言请求。找谱默认用 search_online_scores 按歌名查全部格式；只记得歌词用 lyrics。明确说本地时查已导入曲库，不转网页检索。" +
+                            "若 get_skill 可用，在线找谱读 online-scores，制谱或改谱读 yongmu，幻灯片读 slides，媒体与现场控制读 workspace，界面定位读 ui-actions。查询和预览不代表授权保存或投影。",
                         serverInfo = new
                         {
                             name = YongMuMcpIdentity.Name,

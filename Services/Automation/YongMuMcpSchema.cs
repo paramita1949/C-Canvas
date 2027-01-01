@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using ImageColorChanger.Services.Licensing;
 
 namespace ImageColorChanger.Services.Automation
 {
@@ -8,12 +9,16 @@ namespace ImageColorChanger.Services.Automation
             string name,
             string description,
             IDictionary<string, object> properties = null,
-            IReadOnlyList<string> required = null)
+            IReadOnlyList<string> required = null,
+            bool readOnly = false, bool destructive = false, bool idempotent = false, bool openWorld = false,
+            IReadOnlyList<PremiumFeature> requiredFeatures = null)
         {
             return new CanvasMcpToolDefinition
             {
                 Name = name,
                 Description = description,
+                Annotations = new CanvasMcpToolAnnotations(readOnly, destructive, idempotent, openWorld),
+                RequiredFeatures = requiredFeatures ?? System.Array.Empty<PremiumFeature>(),
                 InputSchema = new Dictionary<string, object>
                 {
                     ["type"] = "object",

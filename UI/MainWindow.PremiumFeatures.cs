@@ -87,6 +87,7 @@ namespace ImageColorChanger.UI
             }
 
             bool allowed = TryGetPremiumFeatureUiState(feature, out string deniedToolTip);
+            Services.Automation.CanvasMcpUiActionService.SetRequiredFeatures(item, feature);
             item.IsEnabled = allowed;
             item.ToolTip = allowed ? null : deniedToolTip;
             ToolTipService.SetShowOnDisabled(item, !allowed);
@@ -100,6 +101,7 @@ namespace ImageColorChanger.UI
             }
 
             bool allowed = TryGetPremiumFeatureUiState(feature, out string deniedToolTip);
+            Services.Automation.CanvasMcpUiActionService.SetRequiredFeatures(button, feature);
             button.IsEnabled = allowed;
             button.Opacity = allowed ? 1.0 : 0.52;
             button.ToolTip = allowed ? allowedToolTip : deniedToolTip;

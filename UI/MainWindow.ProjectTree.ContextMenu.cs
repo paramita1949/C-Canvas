@@ -40,6 +40,10 @@ namespace ImageColorChanger.UI
                 }
 
                 var contextMenu = CreateNoBorderContextMenu();
+                if (item.Type is TreeItemType.Project or TreeItemType.TextProject)
+                    Services.Automation.CanvasMcpUiActionService.SetRequiredFeatures(contextMenu, Services.Licensing.PremiumFeature.Slides);
+                if (item.Type is TreeItemType.LyricsSong or TreeItemType.LyricsGroup or TreeItemType.LyricsRoot)
+                    Services.Automation.CanvasMcpUiActionService.SetRequiredFeatures(contextMenu, Services.Licensing.PremiumFeature.Lyrics);
 
                 switch (item.Type)
                 {

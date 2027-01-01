@@ -12,6 +12,8 @@ namespace ImageColorChanger.UI
     public partial class MainWindow
     {
         private async void BtnRecord_Click(object sender, RoutedEventArgs e)
+        { await RecordButtonActionAsync(sender, e); }
+        private async Task RecordButtonActionAsync(object sender, RoutedEventArgs e)
         {
             if (_playbackViewModel == null) return;
             ConfigureStructuredScoreTransport();
@@ -106,6 +108,8 @@ namespace ImageColorChanger.UI
         }
 
         private async void BtnPlay_Click(object sender, RoutedEventArgs e)
+        { await PlaybackButtonActionAsync(sender, e); }
+        private async Task PlaybackButtonActionAsync(object sender, RoutedEventArgs e)
         {
             if (_playbackViewModel == null) return;
             ConfigureStructuredScoreTransport();
@@ -130,6 +134,8 @@ namespace ImageColorChanger.UI
         }
 
         private async void BtnPauseResume_Click(object sender, RoutedEventArgs e)
+        { await PauseButtonActionAsync(sender, e); }
+        private async Task PauseButtonActionAsync(object sender, RoutedEventArgs e)
         {
             if (_playbackViewModel == null) return;
 

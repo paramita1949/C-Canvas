@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json.Serialization;
+using ImageColorChanger.Services.Licensing;
 
 namespace ImageColorChanger.Services.Automation
 {
@@ -7,7 +9,12 @@ namespace ImageColorChanger.Services.Automation
     public static class CanvasMcpToolCatalog
     {
         public static IReadOnlyList<CanvasMcpToolDefinition> GetToolDefinitions() => YongMuApplicationTools.GetDefinitions()
-            .Concat(YongMuTextEditorTools.GetDefinitions()).Concat(YongMuScoreTools.GetDefinitions()).ToArray();
+            .Concat(YongMuTextEditorTools.GetDefinitions()).Concat(YongMuSlideTools.GetDefinitions())
+            .Concat(YongMuScoreTools.GetDefinitions()).Concat(YongMuAssistantTools.GetDefinitions())
+            .Concat(YongMuWorkspaceTools.Library()).Concat(YongMuWorkspaceTools.Bible()).Concat(YongMuWorkspaceTools.Projection())
+            .Concat(YongMuWorkspaceTools.Ndi()).Concat(YongMuWorkspaceTools.Ai()).Concat(YongMuWorkspaceTools.Caption())
+            .Concat(YongMuUiActionTools.GetDefinitions()).Concat(YongMuCompletionTools.Lyrics()).Concat(YongMuCompletionTools.Transport())
+            .Concat(YongMuCompletionTools.Split()).Concat(YongMuCompletionTools.Transfer()).ToArray();
     }
 
     public sealed class CanvasMcpToolDefinition
@@ -15,5 +22,10 @@ namespace ImageColorChanger.Services.Automation
         public string Name { get; init; }
         public string Description { get; init; }
         public object InputSchema { get; init; }
+        public CanvasMcpToolAnnotations Annotations { get; init; }
+        [JsonIgnore]
+        public IReadOnlyList<PremiumFeature> RequiredFeatures { get; init; } = System.Array.Empty<PremiumFeature>();
     }
+
+    public sealed record CanvasMcpToolAnnotations(bool ReadOnlyHint, bool DestructiveHint, bool IdempotentHint, bool OpenWorldHint);
 }

@@ -43,7 +43,7 @@ namespace ImageColorChanger.Managers
         /// </summary>
         /// <param name="projectId">项目ID</param>
         /// <returns>是否成功</returns>
-        public async Task<bool> ExportProjectAsync(int projectId)
+        public async Task<bool> ExportProjectAsync(int projectId, string outputPath = null)
         {
             LastError = null;
             try
@@ -66,7 +66,7 @@ namespace ImageColorChanger.Managers
                 bool ok = await ExportProjectsToPackageAsync(
                     new List<TextProject> { project },
                     $"{project.Name}.hdp",
-                    "导出幻灯片项目");
+                    "导出幻灯片项目", outputPath);
                 return ok;
             }
             catch (Exception ex)
@@ -80,7 +80,7 @@ namespace ImageColorChanger.Managers
         /// 导出所有项目
         /// </summary>
         /// <returns>是否成功</returns>
-        public async Task<bool> ExportAllProjectsAsync()
+        public async Task<bool> ExportAllProjectsAsync(string outputPath = null)
         {
             LastError = null;
             try
@@ -103,7 +103,7 @@ namespace ImageColorChanger.Managers
                 bool ok = await ExportProjectsToPackageAsync(
                     projects,
                     $"所有项目_{DateTime.Now:yyyyMMdd_HHmmss}.hdp",
-                    "导出所有幻灯片项目");
+                    "导出所有幻灯片项目", outputPath);
                 return ok;
             }
             catch (Exception ex)
@@ -113,7 +113,7 @@ namespace ImageColorChanger.Managers
             }
         }
 
-        private async Task<bool> ExportProjectsToPackageAsync(List<TextProject> projects, string defaultFileName, string dialogTitle)
+        private async Task<bool> ExportProjectsToPackageAsync(List<TextProject> projects, string defaultFileName, string dialogTitle, string outputPath = null)
         {
             var saveFileDialog = new Microsoft.Win32.SaveFileDialog
             {
@@ -122,13 +122,13 @@ namespace ImageColorChanger.Managers
                 Title = dialogTitle
             };
 
-            if (saveFileDialog.ShowDialog() != true)
+            if (outputPath == null && saveFileDialog.ShowDialog() != true)
             {
                 return false;
             }
 
             var exportData = CreateExportData(projects);
-            await WritePackageAsync(saveFileDialog.FileName, exportData);
+            await WritePackageAsync(outputPath ?? saveFileDialog.FileName, exportData, overwrite: outputPath == null);
             return true;
         }
 
@@ -143,7 +143,7 @@ namespace ImageColorChanger.Managers
             };
         }
 
-        private async Task WritePackageAsync(string targetPath, SlideProjectExportData exportData)
+        private async Task WritePackageAsync(string targetPath, SlideProjectExportData exportData, bool overwrite = true)
         {
             var targetDir = Path.GetDirectoryName(targetPath);
             if (!string.IsNullOrWhiteSpace(targetDir) && !Directory.Exists(targetDir))
@@ -173,12 +173,7 @@ namespace ImageColorChanger.Managers
 
                 ValidatePackageFile(tempPath);
 
-                if (File.Exists(targetPath))
-                {
-                    File.Delete(targetPath);
-                }
-
-                File.Move(tempPath, targetPath, overwrite: true);
+                File.Move(tempPath, targetPath, overwrite);
             }
             finally
             {

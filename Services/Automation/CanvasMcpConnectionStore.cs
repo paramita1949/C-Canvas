@@ -8,7 +8,7 @@ using System.Threading;
 
 namespace ImageColorChanger.Services.Automation
 {
-    /// <summary>用户级 DPAPI 加密连接信息；不保存自动启用状态，不在普通重启时轮换令牌。</summary>
+    /// <summary>用户级 DPAPI 加密连接信息及启用偏好；旧配置缺少偏好时默认关闭。</summary>
     public sealed class CanvasMcpConnectionStore
     {
         private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("CanvasCast.MCP.Connection.v1");
@@ -24,6 +24,20 @@ namespace ImageColorChanger.Services.Automation
                 SHA256.HashData(Encoding.UTF8.GetBytes(_path.ToUpperInvariant())));
         }
 
+        public (bool EnabledOnStartup, string[] EnabledModules) Preferences => Locked(() =>
+        {
+            var settings = Read();
+            return (settings?.EnabledOnStartup == true, settings?.EnabledModules);
+        });
+
+        public void SaveModules(string[] modules) => Locked(() =>
+        {
+            var settings = Read() ?? NewSettings();
+            settings.EnabledModules = modules ?? throw new ArgumentNullException(nameof(modules));
+            Write(settings);
+            return true;
+        });
+
         public CanvasMcpConnectionSettings LoadOrCreate() => Locked(() =>
         {
             var settings = Read();
@@ -35,12 +49,22 @@ namespace ImageColorChanger.Services.Automation
 
         public void RememberEndpoint(IPAddress address, int port, string expectedToken) => Locked(() =>
         {
-            if (!CanvasMcpServerOptions.IsPrivateAddress(address) || port < 1 || port > 65535)
+            if (address == null || !IPAddress.IsLoopback(address) && !CanvasMcpServerOptions.IsPrivateAddress(address) || port < 1 || port > 65535)
                 throw new ArgumentException("MCP 保存地址或端口无效。");
             var settings = Read() ?? throw new InvalidOperationException("MCP 连接信息不存在，请重新开启。");
             if (!string.Equals(settings.AccessToken, expectedToken, StringComparison.Ordinal))
                 throw new InvalidOperationException("MCP 令牌已被重置，请重新开启并复制连接信息。");
             settings.Address = address.ToString(); settings.Port = port;
+            settings.EnabledOnStartup = true;
+            Write(settings);
+            return true;
+        });
+
+        public void DisableStartup() => Locked(() =>
+        {
+            var settings = Read();
+            if (settings?.EnabledOnStartup != true) return false;
+            settings.EnabledOnStartup = false;
             Write(settings);
             return true;
         });
@@ -53,12 +77,13 @@ namespace ImageColorChanger.Services.Automation
             catch (CryptographicException) { settings = NewSettings(); }
             catch (JsonException) { settings = NewSettings(); }
             settings.AccessToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            settings.EnabledOnStartup = false;
             Write(settings);
             return settings;
         });
 
         private static CanvasMcpConnectionSettings NewSettings() => new()
-        { AccessToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), Port = 8765 };
+        { AccessToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), Address = IPAddress.Loopback.ToString(), Port = 8765 };
 
         private CanvasMcpConnectionSettings Read()
         {
@@ -71,7 +96,7 @@ namespace ImageColorChanger.Services.Automation
                 var settings = JsonSerializer.Deserialize<CanvasMcpConnectionSettings>(clear);
                 if (settings == null || settings.Version != 1 || settings.AccessToken?.Length != 64 ||
                     !Array.TrueForAll(settings.AccessToken.ToCharArray(), Uri.IsHexDigit) || settings.Port < 1 || settings.Port > 65535 ||
-                    settings.Address != null && (!IPAddress.TryParse(settings.Address, out var address) || !CanvasMcpServerOptions.IsPrivateAddress(address)))
+                    settings.Address != null && (!IPAddress.TryParse(settings.Address, out var address) || !IPAddress.IsLoopback(address) && !CanvasMcpServerOptions.IsPrivateAddress(address)))
                     throw new InvalidDataException("保存的 MCP 连接信息无效；未更换令牌，请使用“重置访问令牌”修复。");
                 return settings;
             }
@@ -115,6 +140,8 @@ namespace ImageColorChanger.Services.Automation
     public sealed class CanvasMcpConnectionSettings
     {
         public int Version { get; set; } = 1;
+        public bool EnabledOnStartup { get; set; }
+        public string[] EnabledModules { get; set; }
         public string AccessToken { get; set; }
         public string Address { get; set; }
         public int Port { get; set; } = 8765;

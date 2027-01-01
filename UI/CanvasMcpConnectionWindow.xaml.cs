@@ -1,13 +1,13 @@
 using System;
+using System.Windows.Automation;
 using System.Linq;
-using System.Net;
+using ImageColorChanger.Services.Automation;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using Window = System.Windows.Window;
 using Color = System.Windows.Media.Color;
-using ImageColorChanger.Services.Automation;
-using System.Windows.Media.Animation;
+using ButtonBase = System.Windows.Controls.Primitives.ButtonBase;
 
 namespace ImageColorChanger.UI
 {
@@ -20,7 +20,6 @@ namespace ImageColorChanger.UI
         public event EventHandler StopRequested;
         public event EventHandler ResetRequested;
         public string ActiveSection { get; private set; } = "Connection";
-        public IPAddress SelectedAddress => NetworkCombo.SelectedItem as IPAddress;
 
         public CanvasMcpConnectionWindow()
         {
@@ -39,55 +38,56 @@ namespace ImageColorChanger.UI
                 Resources["BrushMcpOnEmphasis"] = new SolidColorBrush(luminance > .179 ? Colors.Black : Colors.White);
             }
             else Resources["BrushMcpOnEmphasis"] = System.Windows.Media.Brushes.White;
-            GuideViewer.Document = CanvasMcpGuide.CreateDocument();
+            GuidePanel.Document = CanvasMcpGuide.CreateDocument();
+            Examples.ItemsSource = CanvasMcpGuide.Examples;
+            UpdateState(false, null);
             ConnectionNav.IsChecked = true;
-            NetworkCombo.SelectionChanged += (_, _) => { if (!_running) UpdateState(false, null); };
             PreviewKeyDown += (_, e) =>
             {
                 if (e.Key != Key.Escape) return;
-                if (NetworkCombo.IsDropDownOpen) NetworkCombo.IsDropDownOpen = false;
-                else if (ResetConfirmation.Visibility == Visibility.Visible) ResetConfirmation.Visibility = Visibility.Collapsed;
+                if (ResetConfirmation.Visibility == Visibility.Visible) CancelReset_Click(this, e);
                 else Close();
                 e.Handled = true;
             };
-            Loaded += (_, _) => { if (_running) PrimaryButton.Focus(); else NetworkCombo.Focus(); };
+            Loaded += (_, _) => { if (_running) CopyButton.Focus(); else PowerButton.Focus(); };
         }
 
-        public void SetAddresses(IPAddress[] addresses)
+        public Func<string, bool, bool> SaveModuleSelection { get; set; }
+        public void SetModules(YongMuMcpToolRegistry.ModuleOption[] modules)
         {
-            NetworkCombo.ItemsSource = addresses ?? Array.Empty<IPAddress>();
-            if (NetworkCombo.Items.Count > 0) NetworkCombo.SelectedIndex = 0;
+            ModuleList.ItemsSource = modules;
+            ModuleSummary.Text = $"已选 {modules.Count(m => m.Enabled)} / {modules.Length} 个模块";
         }
 
-        public void SelectAddress(IPAddress address)
+        private void Module_Click(object sender, RoutedEventArgs e)
         {
-            var current = NetworkCombo.Items.OfType<IPAddress>().FirstOrDefault(item => item.Equals(address));
-            if (current != null) NetworkCombo.SelectedItem = current;
+            if (sender is not System.Windows.Controls.CheckBox { DataContext: YongMuMcpToolRegistry.ModuleOption option } box) return;
+            bool enabled = box.IsChecked == true;
+            if (SaveModuleSelection?.Invoke(option.Id, enabled) != true)
+            {
+                box.IsChecked = option.Enabled;
+                return;
+            }
+            var items = (YongMuMcpToolRegistry.ModuleOption[])ModuleList.ItemsSource;
+            option.Enabled = enabled;
+            ModuleSummary.Text = $"已选 {items.Count(m => m.Enabled)} / {items.Length} 个模块";
         }
 
-        public void UpdateState(bool running, string endpoint)
+        public void UpdateState(bool running, string endpoint, bool restorePending = false)
         {
             _running = running;
-            // 重开连接窗口时显示真实监听网卡，而不是列表第一项。
-            if (running && Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) && IPAddress.TryParse(uri.Host, out var address))
-            {
-                if (!NetworkCombo.Items.OfType<IPAddress>().Contains(address))
-                    NetworkCombo.ItemsSource = NetworkCombo.Items.OfType<IPAddress>().Prepend(address).ToArray();
-                NetworkCombo.SelectedItem = NetworkCombo.Items.OfType<IPAddress>().First(item => item.Equals(address));
-            }
             StatusBadge.Text = running ? "已启用" : "未启用";
-            StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty,
-                running ? "BrushMediaDialogSelected" : "StudioSideMuted");
-            NetworkCombo.IsEnabled = !running;
-            NetworkCombo.ToolTip = running ? "更换网络前，请先停用 MCP。" : null;
-            NetworkHint.Visibility = !running && NetworkCombo.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            NetworkHint.Text = "没有可用网络，请连接局域网后重新打开窗口。";
-            EndpointBox.Text = running ? endpoint : "启用后生成";
-            PrimaryButton.Content = running ? "复制连接信息" : "启用";
-            PrimaryButton.IsEnabled = running || SelectedAddress != null;
-            StopButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+            StatusDot.Fill = running ? new SolidColorBrush(Color.FromRgb(27, 131, 91)) : (System.Windows.Media.Brush)TryFindResource("BrushMediaDialogMuted");
+            StartupHint.Text = running ? "下次启动咏慕投影时自动启用。关闭此窗口不会断开连接。"
+                : restorePending ? "下次启动仍会尝试启用。也可以取消自动启用。"
+                : "启用后，AI 可在本机操作咏慕投影。下次启动时自动启用。";
+            CancelRestoreButton.Visibility = restorePending ? Visibility.Visible : Visibility.Collapsed;
+            EndpointBox.Text = running ? endpoint : "启用后显示本机地址";
+            PowerLabel.Text = running ? "停用" : "启用";
+            AutomationProperties.SetName(PowerButton, PowerLabel.Text + " MCP");
+            PowerButton.SetResourceReference(StyleProperty, running ? "McpButton" : "McpPrimaryButton");
+            CopyButton.IsEnabled = running;
             ConnectionMessage.Text = string.Empty;
-            ConnectionMessage.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "BrushMediaDialogMuted");
         }
 
         public void ShowFeedback(string message, bool error = false)
@@ -97,49 +97,67 @@ namespace ImageColorChanger.UI
             else ConnectionMessage.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "BrushMediaDialogEmphasis");
         }
 
-        private void Primary_Click(object sender, RoutedEventArgs e)
+        private void Power_Click(object sender, RoutedEventArgs e)
         {
-            if (_running) CopyRequested?.Invoke(this, EventArgs.Empty);
+            if (_running) StopRequested?.Invoke(this, EventArgs.Empty);
             else StartRequested?.Invoke(this, EventArgs.Empty);
+        }
+        private void Copy_Click(object sender, RoutedEventArgs e) => CopyRequested?.Invoke(this, EventArgs.Empty);
+        private void CopyExample_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not FrameworkElement { DataContext: CanvasMcpGuide.Example example }) return;
+            try
+            {
+                System.Windows.Clipboard.SetText(example.Prompt);
+                ShowFeedback(example.Topic + "示例已复制，可粘贴到 AI 对话中。");
+            }
+            catch (System.Runtime.InteropServices.ExternalException) { ShowFeedback("剪贴板正忙，请重新复制。", true); }
         }
         private void Stop_Click(object sender, RoutedEventArgs e) => StopRequested?.Invoke(this, EventArgs.Empty);
         public void SelectSection(string section)
         {
-            if (section is not ("Connection" or "Guide" or "Security")) throw new ArgumentException("未知工作台区域。");
+            if (section is not ("Connection" or "Modules" or "Guide" or "Security")) throw new ArgumentException("未知工作台区域。");
             ActiveSection = section;
             ContentScroller.Visibility = section == "Connection" ? Visibility.Visible : Visibility.Collapsed;
+            ModulesPanel.Visibility = section == "Modules" ? Visibility.Visible : Visibility.Collapsed;
             GuidePanel.Visibility = section == "Guide" ? Visibility.Visible : Visibility.Collapsed;
             SecurityPanel.Visibility = section == "Security" ? Visibility.Visible : Visibility.Collapsed;
-            SectionEyebrow.Text = "MCP";
-            var nav = section == "Connection" ? ConnectionNav : section == "Guide" ? GuideNav : SecurityNav;
+            if (section != "Security") HideResetConfirmation();
+            var nav = section == "Connection" ? ConnectionNav : section == "Modules" ? ModulesNav : section == "Guide" ? GuideNav : SecurityNav;
             if (nav.IsChecked != true) nav.IsChecked = true;
-            if (SystemParameters.ClientAreaAnimation)
-            {
-                var panel = section == "Connection" ? (UIElement)ContentScroller : section == "Guide" ? GuidePanel : SecurityPanel;
-                panel.BeginAnimation(OpacityProperty, new DoubleAnimation(0.7, 1, TimeSpan.FromMilliseconds(160)));
-            }
+
         }
         private void Navigation_Checked(object sender, RoutedEventArgs e)
         {
             if (ContentScroller != null && sender is System.Windows.Controls.RadioButton button) SelectSection((string)button.Tag);
         }
-        private void Guide_Click(object sender, RoutedEventArgs e) => SelectSection("Guide");
         private void Reset_Click(object sender, RoutedEventArgs e)
-        { ResetConfirmation.Visibility = Visibility.Visible; ConfirmResetButton.Focus(); }
+        {
+            ResetButton.Visibility = Visibility.Collapsed;
+            ResetConfirmation.Visibility = Visibility.Visible;
+            CancelResetButton.Focus();
+            ResetConfirmation.BringIntoView();
+        }
+        private void HideResetConfirmation()
+        {
+            ResetConfirmation.Visibility = Visibility.Collapsed;
+            ResetButton.Visibility = Visibility.Visible;
+        }
         private void ConfirmReset_Click(object sender, RoutedEventArgs e)
         {
             if (ResetConfirmation.Visibility != Visibility.Visible) return;
-            ResetConfirmation.Visibility = Visibility.Collapsed;
+            HideResetConfirmation();
             ResetRequested?.Invoke(this, EventArgs.Empty);
+            ResetButton.Focus();
         }
         private void CancelReset_Click(object sender, RoutedEventArgs e)
-        { ResetConfirmation.Visibility = Visibility.Collapsed; ResetButton.Focus(); }
+        { HideResetConfirmation(); ResetButton.Focus(); }
         private void Close_Click(object sender, RoutedEventArgs e) => Close();
         private void Header_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
             if (e.OriginalSource is DependencyObject source)
                 for (var current = source; current != null; current = VisualTreeHelper.GetParent(current))
-                    if (current is System.Windows.Controls.Button) return;
+                    if (current is ButtonBase) return;
             if (e.ClickCount == 2) WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
             else if (e.ButtonState == MouseButtonState.Pressed) DragMove();
         }

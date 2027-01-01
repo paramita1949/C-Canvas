@@ -213,82 +213,76 @@ namespace ImageColorChanger.UI
         private async void BibleVersionRadio_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not System.Windows.Controls.RadioButton radioButton) return;
-            
             try
             {
-                var dbFileName = radioButton.Tag?.ToString() ?? "bible.db";
-                var versionName = radioButton.Content?.ToString() ?? "和合本";
-                
-                // 检查是否真的切换了译本
-                if (_configManager.BibleDatabaseFileName == dbFileName)
-                {
-                    //#if DEBUG
-                    //Debug.WriteLine($"[圣经译本] 已经是当前译本: {versionName}");
-                    //#endif
-                    return;
-                }
-                
-                //#if DEBUG
-                //Debug.WriteLine($"[圣经译本] 快速切换: {versionName} ({dbFileName})");
-                //#endif
-                
-                // 保存配置
-                _configManager.BibleVersion = versionName;
-                _configManager.BibleDatabaseFileName = dbFileName;
-                
-                // 更新数据库路径
-                _bibleService?.UpdateDatabasePath();
-
-                // 译本切换：使用新索引，预热期间回退当前译本数据库，避免旧译本证据继续入槽
-                if (_bibleVerseContentIndex != null)
-                {
-                    _bibleVerseContentIndex = new Services.BibleVerseContentIndex();
-                    var index = _bibleVerseContentIndex;
-                    _ = Task.Run(() => index.LoadAsync(_bibleService, dbFilePath: GetBibleDbFilePath()));
-                }
-                
-                ResetCaptionBibleRecognition(_liveCaptionOverlayWindow?.CaptionText ?? string.Empty);
-                if (IsLiveCaptionInputMethodActive()) StartInputMethodBibleRecognition();
-
-                // 重新加载当前章节
-                if (_isBibleMode && _currentBook > 0 && _currentChapter > 0)
-                {
-                    await LoadChapterVersesAsync(_currentBook, _currentChapter);
-                    
-                    //#if DEBUG
-                    //Debug.WriteLine($"[圣经译本] 已重新加载: {BibleBookConfig.GetBook(_currentBook).Name} {_currentChapter}章");
-                    //#endif
-                }
-                
-                // 如果投影已开启，重新渲染投影
-                if (_projectionManager != null && _projectionManager.IsProjecting)
-                {
-                    // 检查是否有锁定记录
-                    bool hasLockedRecords = _historySlots.Any(x => x.IsLocked);
-                    
-                    if (hasLockedRecords)
-                    {
-                        // 锁定模式：译本切换时，更新锁定记录的投影
-                        await UpdateProjectionFromMergedVerses();
-                    }
-                    else
-                    {
-                        // 非锁定模式：更新当前章节的投影
-                        RenderBibleToProjection();
-                    }
-                }
-                
-                ShowStatus($"已切换到: {versionName}");
+                await ApplyBibleVersionAsync(radioButton.Tag?.ToString() ?? "bible.db", radioButton.Content?.ToString() ?? "和合本");
             }
-            catch (Exception ex)
+            catch { ShowStatus("切换译本失败"); }
+        }
+
+        /// <summary>译本按钮和MCP共用，保留索引、字幕识别及主显示同步。</summary>
+        private async Task ApplyBibleVersionAsync(string dbFileName, string versionName)
+        {
+            // 检查是否真的切换了译本
+            if (_configManager.BibleDatabaseFileName == dbFileName)
             {
                 //#if DEBUG
-                //Debug.WriteLine($"[圣经译本] 切换失败: {ex.Message}");
-                //#else
-                _ = ex;
+                //Debug.WriteLine($"[圣经译本] 已经是当前译本: {versionName}");
                 //#endif
-                ShowStatus($"切换译本失败");
+                return;
             }
+
+            //#if DEBUG
+            //Debug.WriteLine($"[圣经译本] 快速切换: {versionName} ({dbFileName})");
+            //#endif
+
+            // 保存配置
+            _configManager.BibleVersion = versionName;
+            _configManager.BibleDatabaseFileName = dbFileName;
+
+            // 更新数据库路径
+            _bibleService?.UpdateDatabasePath();
+
+            // 译本切换：使用新索引，预热期间回退当前译本数据库，避免旧译本证据继续入槽
+            if (_bibleVerseContentIndex != null)
+            {
+                _bibleVerseContentIndex = new Services.BibleVerseContentIndex();
+                var index = _bibleVerseContentIndex;
+                _ = Task.Run(() => index.LoadAsync(_bibleService, dbFilePath: GetBibleDbFilePath()));
+            }
+
+            ResetCaptionBibleRecognition(_liveCaptionOverlayWindow?.CaptionText ?? string.Empty);
+            if (IsLiveCaptionInputMethodActive()) StartInputMethodBibleRecognition();
+
+            // 重新加载当前章节
+            if (_isBibleMode && _currentBook > 0 && _currentChapter > 0)
+            {
+                await LoadChapterVersesAsync(_currentBook, _currentChapter);
+
+                //#if DEBUG
+                //Debug.WriteLine($"[圣经译本] 已重新加载: {BibleBookConfig.GetBook(_currentBook).Name} {_currentChapter}章");
+                //#endif
+            }
+
+            // 如果投影已开启，重新渲染投影
+            if (_projectionManager != null && _projectionManager.IsProjecting)
+            {
+                // 检查是否有锁定记录
+                bool hasLockedRecords = _historySlots.Any(x => x.IsLocked);
+
+                if (hasLockedRecords)
+                {
+                    // 锁定模式：译本切换时，更新锁定记录的投影
+                    await UpdateProjectionFromMergedVerses();
+                }
+                else
+                {
+                    // 非锁定模式：更新当前章节的投影
+                    RenderBibleToProjection();
+                }
+            }
+
+            ShowStatus($"已切换到: {versionName}");
         }
 
         /// <summary>

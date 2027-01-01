@@ -12,9 +12,9 @@
     <Company>咏慕投影</Company>
     <Title>咏慕投影</Title>
     <Description>咏慕投影 - 专业的图片浏览与管理工具</Description>
-    <Version>6.1.8.8</Version>
-    <FileVersion>6.1.8.8</FileVersion>
-    <AssemblyVersion>6.1.8.8</AssemblyVersion>
+    <Version>6.1.8.9</Version>
+    <FileVersion>6.1.8.9</FileVersion>
+    <AssemblyVersion>6.1.8.9</AssemblyVersion>
     <ApplicationIcon>baodian.ico</ApplicationIcon>
     <Copyright>Copyright © 2026 咏慕投影</Copyright>
     <!-- 🔧 优化编译输出：禁用卫星程序集（不使用多语言资源） -->
@@ -40,6 +40,14 @@
     <Compile Remove="BuildTools\**" />
     <EmbeddedResource Include="Services\UpdateTransactionRunner.ps1" LogicalName="CanvasCast.UpdateTransactionRunner.ps1" />
       <EmbeddedResource Include="Services\Updates\InstallerUpdateRunner.ps1" LogicalName="CanvasCast.InstallerUpdateRunner.ps1" />
+    <EmbeddedResource Include="skills\canvas-mcp\SKILL.md" LogicalName="CanvasCast.Skills.yongmu.md" />
+    <EmbeddedResource Include="skills\canvas-slides\SKILL.md" LogicalName="CanvasCast.Skills.slides.md" />
+    <EmbeddedResource Include="skills\canvas-online-scores\SKILL.md" LogicalName="CanvasCast.Skills.online-scores.md" />
+    <EmbeddedResource Include="skills\canvas-workspace\SKILL.md" LogicalName="CanvasCast.Skills.workspace.md" />
+    <EmbeddedResource Include="skills\canvas-ui-actions\SKILL.md" LogicalName="CanvasCast.Skills.ui-actions.md" />
+    <EmbeddedResource Include="UI\**\*.xaml">
+      <LogicalName>CanvasCast.McpUi.%(Identity)</LogicalName>
+    </EmbeddedResource>
     <Compile Remove="Canvas.TextEditor.Tests\**" />
     <Page Remove="Canvas.TextEditor.Tests\**" />
     <EmbeddedResource Remove="Canvas.TextEditor.Tests\**" />

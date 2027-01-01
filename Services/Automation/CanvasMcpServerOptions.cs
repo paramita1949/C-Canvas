@@ -40,6 +40,16 @@ namespace ImageColorChanger.Services.Automation
             };
         }
 
+        public static CanvasMcpServerOptions CreateLocal(int port = 8765, CanvasMcpConnectionStore store = null)
+        {
+            if (port < 1 || port > 65535) throw new ArgumentException("MCP 本机端口应为 1–65535。");
+            return new CanvasMcpServerOptions
+            {
+                Enabled = true, Port = port, BindAddress = IPAddress.Loopback,
+                AccessToken = (store ?? new CanvasMcpConnectionStore()).LoadOrCreate().AccessToken
+            };
+        }
+
         public static CanvasMcpServerOptions FromEnvironment()
         {
             bool enabled = string.Equals(

@@ -274,6 +274,11 @@ namespace ImageColorChanger.UI
         /// </summary>
         private async void BtnShowBible_Click(object sender, RoutedEventArgs e)
         {
+            await ToggleBibleViewAsync();
+        }
+
+        private async Task ToggleBibleViewAsync()
+        {
             //#if DEBUG
             //Debug.WriteLine($"[圣经] 圣经按钮被点击");
             //Debug.WriteLine($"   TextEditorPanel 可见性: {TextEditorPanel.Visibility}");

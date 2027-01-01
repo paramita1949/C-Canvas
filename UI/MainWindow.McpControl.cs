@@ -1,5 +1,6 @@
 using System;
-using System.Net;
+using System.Net.Sockets;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ImageColorChanger.Services.Automation;
@@ -15,12 +16,74 @@ namespace ImageColorChanger.UI
         private readonly SemaphoreSlim _canvasMcpToolGate = new(1, 1);
         private CanvasMcpConnectionWindow _canvasMcpConnectionWindow;
 
+        private string _mcpError;
+        private bool _mcpRestorePending;
+
         private void InitializeCanvasMcpBridge()
         {
-            // 统一接口不随启动开启；模块注册一次，之后协议与界面均复用同一目录。
             _yongmuMcpRegistry = CreateYongMuMcpRegistry();
             _yongmuMcpHost = new YongMuMcpHost(ExecuteCanvasMcpToolAsync, _yongmuMcpRegistry.GetToolDefinitions);
+            ContentRendered += RestoreCanvasMcp;
             Closed += (_, _) => ShutdownCanvasMcpBridge();
+        }
+
+        private void RestoreCanvasMcp(object sender, EventArgs e)
+        {
+            ContentRendered -= RestoreCanvasMcp;
+            try
+            {
+                var preferences = _yongmuMcpHost.Preferences;
+                _yongmuMcpRegistry.SetEnabledModules(preferences.EnabledModules);
+                _canvasMcpConnectionWindow?.SetModules(_yongmuMcpRegistry.GetOptions());
+                if (!preferences.EnabledOnStartup) return;
+                _mcpRestorePending = true;
+                StartCanvasMcp();
+            }
+            catch (Exception)
+            {
+                UpdateCanvasMcpState("读取 MCP 设置失败。请检查文件权限，或在“KEY 管理”中重置 KEY。", true);
+            }
+        }
+
+        private void UpdateCanvasMcpState(string message, bool error = false)
+        {
+            _mcpError = error ? message : null;
+            _canvasMcpConnectionWindow?.UpdateState(_yongmuMcpHost.IsRunning, _yongmuMcpHost.Endpoint, _mcpRestorePending);
+            _canvasMcpConnectionWindow?.ShowFeedback(message, error);
+            ShowStatus(message);
+        }
+
+        private void StartCanvasMcp()
+        {
+            try
+            {
+                _yongmuMcpHost.Start();
+                _mcpRestorePending = false;
+                UpdateCanvasMcpState("MCP 已启用。");
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
+            {
+                UpdateCanvasMcpState("MCP 端口已被占用。请关闭占用程序后重试，连接地址未更改。", true);
+            }
+            catch (Exception)
+            {
+                UpdateCanvasMcpState("MCP 启用失败。请检查端口和配置文件权限后重试。", true);
+            }
+        }
+
+        private void DisableCanvasMcp()
+        {
+            try
+            {
+                _yongmuMcpHost.Disable();
+                _mcpRestorePending = false;
+                UpdateCanvasMcpState("MCP 已停用，KEY 已保留。");
+            }
+            catch (Exception)
+            {
+                _mcpRestorePending = true;
+                UpdateCanvasMcpState("停用设置未保存，下次启动可能再次启用。请检查文件权限后重试。", true);
+            }
         }
 
         private MenuItem BuildCanvasMcpMenuItem()
@@ -36,9 +99,10 @@ namespace ImageColorChanger.UI
             try
             {
                 _yongmuMcpHost.ResetAccessToken();
-                _canvasMcpConnectionWindow?.UpdateState(false, null);
-                _canvasMcpConnectionWindow?.ShowFeedback("KEY 已重置。请重新启用并更新 AI 的连接信息。");
-                ShowStatus("MCP KEY 已重置，旧连接失效。");
+                _yongmuMcpRegistry.SetEnabledModules(_yongmuMcpHost.Preferences.EnabledModules);
+                _canvasMcpConnectionWindow?.SetModules(_yongmuMcpRegistry.GetOptions());
+                _mcpRestorePending = false;
+                UpdateCanvasMcpState("KEY 已重置。请回到“连接”重新启用，并更新 AI 客户端配置。");
             }
             catch (Exception ex)
             {
@@ -53,49 +117,37 @@ namespace ImageColorChanger.UI
             if (_canvasMcpConnectionWindow != null) { _canvasMcpConnectionWindow.Activate(); return; }
             var window = new CanvasMcpConnectionWindow { Owner = this };
             _canvasMcpConnectionWindow = window;
-            void Refresh()
+            window.SetModules(_yongmuMcpRegistry.GetOptions());
+            window.SaveModuleSelection = (id, enabled) =>
             {
-                window.UpdateState(_yongmuMcpHost?.IsRunning == true, _yongmuMcpHost?.Endpoint);
-            }
-            string networkError = null;
-            try { window.SetAddresses(CanvasMcpServerOptions.GetLanAddresses()); }
-            catch (Exception ex) { networkError = "读取网卡失败，请检查网络后重新打开窗口：" + ex.Message; }
-            try
-            {
-                var saved = _yongmuMcpHost.LoadConnectionSettings();
-                if (IPAddress.TryParse(saved.Address, out var address)) window.SelectAddress(address);
-            }
-            catch { networkError ??= "无法读取连接信息。请检查保存权限，或在“KEY 管理”中重置 KEY。"; }
-            window.StartRequested += (_, _) =>
-            {
-                try
+                var next = _yongmuMcpRegistry.GetOptions().Where(o => o.Id == id ? enabled : o.Enabled).Select(o => o.Id).ToArray();
+                try { _yongmuMcpHost.SaveModules(next); }
+                catch (Exception)
                 {
-                    _yongmuMcpHost.Start(window.SelectedAddress);
-                    networkError = null;
-                    ShowStatus("MCP 已启用，可复制连接信息。"); Refresh();
+                    window.ShowFeedback("模块设置未保存。请检查文件权限后重试。", true);
+                    return false;
                 }
-                catch (Exception ex) { Refresh(); window.ShowFeedback("启用失败，请检查网络或保存权限：" + ex.Message, true); }
+                _yongmuMcpRegistry.SetEnabledModules(next);
+                window.ShowFeedback("模块设置已保存。已连接的 AI 客户端请刷新工具列表。");
+                return true;
             };
+            window.StartRequested += (_, _) => StartCanvasMcp();
             window.CopyRequested += (_, _) =>
             {
-                if (_yongmuMcpHost?.IsRunning != true) { Refresh(); return; }
+                if (_yongmuMcpHost?.IsRunning != true) return;
                 try
                 {
                     System.Windows.Clipboard.SetText(_yongmuMcpHost.CreateConnectionText());
-                    window.ShowFeedback("已复制，请发送给可信 AI 助手。");
+                    window.ShowFeedback("已复制含 KEY 的配置，请粘贴到可信的本机 AI 客户端。");
                 }
                 catch (Exception ex) { window.ShowFeedback("复制失败，请重试：" + ex.Message, true); }
             };
-            window.StopRequested += (_, _) => { ShutdownCanvasMcpBridge(); Refresh(); ShowStatus("MCP 已停用，KEY 已保留。"); };
+            window.StopRequested += (_, _) => DisableCanvasMcp();
             window.ResetRequested += (_, _) => ResetCanvasMcpAccessToken();
-            // 服务停用后也刷新这个窗口，避免残留“已启用”的显示。
-            window.Activated += (_, _) =>
-            {
-                Refresh();
-                if (networkError != null) window.ShowFeedback(networkError, true);
-            };
             window.Closed += (_, _) => _canvasMcpConnectionWindow = null;
-            Refresh(); window.Show();
+            window.UpdateState(_yongmuMcpHost.IsRunning, _yongmuMcpHost.Endpoint, _mcpRestorePending);
+            if (_mcpError != null) window.ShowFeedback(_mcpError, true);
+            window.Show();
         }
 
         private void ShutdownCanvasMcpBridge()

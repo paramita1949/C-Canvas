@@ -13,7 +13,7 @@ using System.Threading.Tasks;
 namespace ImageColorChanger.Services.Automation
 {
     /// <summary>
-    /// 手动授权的 HTTP/MCP 桥：只绑定所选私网 IPv4，全部端点均需 Bearer 令牌。
+    /// 手动授权的 HTTP/MCP 桥：主程序使用本机回环，底层保留私网兼容；全部端点均需 Bearer 令牌。
     /// </summary>
     public sealed class CanvasMcpLocalServer : IDisposable
     {

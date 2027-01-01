@@ -27,6 +27,7 @@ namespace ImageColorChanger.UI
         internal MenuItem BuildNdiSubMenu()
         {
             var ndiMenu = new MenuItem { Header = "NDI网络流" };
+            Services.Automation.CanvasMcpUiActionService.SetRequiredFeatures(ndiMenu, Services.Licensing.PremiumFeature.Ndi);
             var openControlCenterItem = new MenuItem { Header = "NDI控制台" };
             var quickEnableItem = new MenuItem { Header = "NDI开启", IsCheckable = true };
             var runtimeStatusItem = new MenuItem { Header = "未连接", IsEnabled = false, Foreground = WpfBrushes.Gray };

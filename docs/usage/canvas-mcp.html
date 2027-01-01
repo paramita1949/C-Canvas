@@ -1,23 +1,38 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MCP 使用说明</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>智能 MCP 使用说明 · 咏慕投影</title>
 <style>
-:root{color-scheme:light;--ink:#282426;--muted:#655d61;--accent:#795f63;--line:#e8e0e4}*{box-sizing:border-box}
-body{margin:0;background:#f8f6f7;color:var(--ink);font:16px/1.8 "Microsoft YaHei UI","Microsoft YaHei",sans-serif}
-main{max-width:880px;margin:auto;padding:56px 28px}header{margin-bottom:36px}.brand{font:600 24px Consolas,monospace;color:var(--accent)}h1{font-size:36px;line-height:1.35;margin:18px 0}p{margin:12px 0;color:var(--muted)}
-.steps{display:grid;gap:16px}article{padding:24px 28px;border:1px solid var(--line);border-radius:14px;background:white}h2{font-size:21px;margin:0 0 10px}b.num{color:var(--accent);font:600 15px Consolas,monospace;margin-right:12px}.result{margin-top:24px;border-left:4px solid var(--accent);background:#f0eaed;padding:18px 24px;border-radius:8px}.result p{color:var(--ink)}footer{font-size:13px;color:var(--muted);margin-top:28px}
-@media(max-width:640px){main{padding:28px 18px}h1{font-size:28px}article{padding:20px}}@media print{body{background:white}main{padding:0}}
+*{box-sizing:border-box}body{margin:0;background:#fcfbfa;color:#282324;font:16px/1.8 "Microsoft YaHei UI",sans-serif}main{max-width:816px;margin:auto;padding:48px 28px 72px}
+header,section{border-bottom:1px solid #ded5d4;padding:26px 0}header{padding-top:0}h1,h2,h3,p{margin:0 0 12px}h1{font-size:32px}h2{font-size:22px}h3{font-size:17px}a,b,dt{color:#745654}nav{display:flex;flex-wrap:wrap;gap:8px 24px}a{text-underline-offset:5px}li+li{margin-top:12px}ol{padding-left:1.5em}dt{font-weight:bold}dd{margin:0 0 12px}code{overflow-wrap:anywhere}blockquote{margin:14px 0;padding:4px 18px;border-left:3px solid #927676}footer{margin-top:20px;color:#615659;font-size:14px}
+@media(max-width:560px){main{padding:24px 18px}h1{font-size:26px}}@media print{nav{display:none}body{background:white}main{padding:0}h2,h3,dt{break-after:avoid}}
 </style>
 </head>
 <body><main>
-<header><div class="brand">咏慕投影 / MCP</div><h1>把图片或想法发给 AI</h1><p>AI 帮你编写并创建，你不需要学习谱码。</p></header>
-<div class="steps">
-<article><h2><b class="num">01</b>连接一次</h2><p>打开“文件 → MCP”，点击“启用”，复制连接信息给 AI 助手。</p><p>重启保留 KEY；重启程序后，只需重新启用。</p></article>
-<article><h2><b class="num">02</b>把图片或想法发给 AI</h2><p>把清晰的歌谱图片复制给 AI，或直接说你的想法。AI 会帮你编写、检查并创建。图片看不清或内容有疑问时，AI 会向你确认。</p><p>已有歌谱无需打开：告诉 AI 曲名或要处理的文件夹，即可查找、读取谱文和歌词，在后台调整模板、分页、间距或画布；先看预览，确认后保存，也可撤销最近一次修改。后台操作不会切换主画面。正在显示、编辑或已有关键帧的歌谱会受到保护。</p></article>
-<article><h2><b class="num">03</b>完成后，直接打开</h2><p>创建成功后，AI 会告诉你：创建了什么、保存在哪里，以及从程序哪里打开。按照它给的位置打开查看即可。</p></article>
-</div>
-<div class="result"><strong>完成后的回复示例（不是已创建的文件）</strong><p>已创建《歌谱名称》。<br>保存位置：你选择的歌谱文件夹。<br>打开方式：咏慕投影 → 文件 → 对应文件夹 → 歌谱名称。</p></div>
-<footer>先连接可用的 AI 客户端；仅在可信局域网或加密 VPN 使用。不要公开连接 KEY。未完成创建时，AI 会说明原因，不会虚报成功。</footer>
+<header><h1>智能 MCP 使用说明</h1>
+<p>让同一台电脑上的 AI 客户端在咏慕投影中搜歌谱、排版或制作幻灯片。你可以决定开放哪些功能。</p>
+<nav aria-label="目录"><a href="#connect">连接</a><a href="#modules">功能模块</a><a href="#examples">示例</a><a href="#help">常见问题</a></nav></header>
+<section id="connect"><h2>首次连接</h2><ol>
+<li><b>启用本机服务。</b>打开“文件 → MCP → 连接”，点“启用”。“已启用”代表本机服务正在运行，并不代表 AI 已经连上。</li>
+<li><b>添加客户端配置。</b>点“复制配置信息给 AI”。在同机可信 AI 客户端的 MCP 设置中，新增名为 <code>yongmu</code> 的 Streamable HTTP 服务。按复制内容填写地址 <code>url</code> 和请求头 <code>Authorization</code>，保留 <code>Bearer </code> 前缀及空格。复制内容含访问 KEY，请勿公开分享。</li>
+<li><b>验证连接。</b>保留“常规”模块，保存后刷新客户端工具列表，问 AI：“请通过 yongmu 读取当前视图，不要切换画面。”核对它返回的实际状态。</li></ol>
+<p>关闭设置窗口不会中断服务。退出咏慕投影时服务停止，再次启动会恢复上次选择。要保持关闭，请点“停用”。</p></section>
+<section id="modules"><h2>功能模块</h2>
+<p>在“功能模块”中勾选要开放的功能，设置自动保存。取消勾选后会阻止新的调用，已经开始的任务不会自动撤销。更改后请刷新 AI 客户端的工具列表，必要时重新连接。</p>
+<dl><dt>默认勾选</dt><dd>常规、内置技能、在线搜歌谱、码谱编辑、幻灯片、文本编辑、歌词、媒体库、圣经。</dd>
+<dt>按需勾选</dt><dd>投影控制、录制与播放、NDI 输出、实时字幕、AI 解读、图片分割、导入与导出、界面操作。勾选投影控制不会打开投影。</dd></dl>
+<p>“界面操作”可读取控件信息。只有全部模块都勾选时，AI 才能通过通用接口点击按钮或修改控件。内置技能是操作说明，不代替工具和账号权限。</p></section>
+<section id="examples"><h2>可以这样问 AI</h2>
+<h3>在线搜歌谱</h3><blockquote>按歌名查找《奇异恩典》，列出有码谱或原图的版本，标明歌本和曲号。</blockquote>
+<p>只记得歌词时，把记得的词用空格隔开，告诉 AI “按歌词找，只看图片”或“只看码谱”。搜索只查诗歌本目录，不下载、不切换画面。格式未确认时，请按歌本和曲号核对。</p>
+<h3>歌谱排版</h3><blockquote>把这张谱图排成两页，保留歌词。先给我看预览，等我确认再保存。</blockquote><p>将清晰的图片发给能识图的 AI。已有歌谱可直接说曲名和文件夹，先看预览再保存。</p>
+<h3>幻灯片</h3><blockquote>把下面的讲章整理成 5 页幻灯片，每页一个要点，先给我看大纲。</blockquote><p>确认大纲后再指定项目。保存前检查字号和换行，现场使用时明确说明是否允许切换画面。</p></section>
+<section id="help"><h2>常见问题</h2><dl>
+<dt>找不到服务？</dt><dd>确保客户端与咏慕投影在同一台电脑。云端服务直接访问 127.0.0.1 找不到你的电脑。切换 Wi-Fi 不影响本机地址，旧局域网配置需更新一次。</dd>
+<dt>端口被占用？</dt><dd>关闭占用程序后再次启用，地址不会自动更换。若自动启用失败且不想下次再试，点“取消自动启用”。</dd>
+<dt>工具缺失或操作失败？</dt><dd>核对模块勾选和账号权限，再刷新工具列表。登录和文件选择由你在程序内完成。在线搜歌谱还需要联网。</dd>
+<dt>配置泄露或需要撤销访问？</dt><dd>在“KEY 管理”中点“重置 KEY”并确认。服务将停用，旧 KEY 失效。重新启用后请更新所有客户端配置。普通重启保留 KEY。</dd></dl></section>
+<footer>咏慕投影 · 文件 → MCP</footer>
 </main></body></html>

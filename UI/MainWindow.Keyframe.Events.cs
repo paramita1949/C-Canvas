@@ -210,6 +210,8 @@ namespace ImageColorChanger.UI
         /// 添加关键帧按钮点击事件
         /// </summary>
         private async void BtnAddKeyframe_Click(object sender, RoutedEventArgs e)
+        { await AddKeyframeActionAsync(sender, e); }
+        private async Task AddKeyframeActionAsync(object sender, RoutedEventArgs e)
         {
             if (IsStructuredScorePaged)
             { ShowStatus("分页按页录制；需要关键帧时请切换长页。"); return; }
@@ -328,6 +330,8 @@ namespace ImageColorChanger.UI
         /// 上一个关键帧/上一张图/上一个媒体按钮点击事件（四模式支持）
         /// </summary>
         private async void BtnPrevKeyframe_Click(object sender, RoutedEventArgs e)
+        { await PreviousKeyframeActionAsync(sender, e); }
+        private async Task PreviousKeyframeActionAsync(object sender, RoutedEventArgs e)
         {
             // 防重入：如果上一次操作还没完成，直接返回
             if (_isNavigatingKeyframe)
@@ -459,6 +463,8 @@ namespace ImageColorChanger.UI
         /// 下一个关键帧/下一张图/下一个媒体按钮点击事件（四模式支持）
         /// </summary>
         private async void BtnNextKeyframe_Click(object sender, RoutedEventArgs e)
+        { await NextKeyframeActionAsync(sender, e); }
+        private async Task NextKeyframeActionAsync(object sender, RoutedEventArgs e)
         {
             // 防重入：如果上一次操作还没完成，直接返回
             if (_isNavigatingKeyframe)
@@ -619,6 +625,8 @@ namespace ImageColorChanger.UI
         /// 合成播放按钮点击事件
         /// </summary>
         private async void BtnCompositePlay_Click(object sender, RoutedEventArgs e)
+        { await CompositeButtonActionAsync(sender, e); }
+        private async Task CompositeButtonActionAsync(object sender, RoutedEventArgs e)
         {
             if (_currentImageId == 0)
             {

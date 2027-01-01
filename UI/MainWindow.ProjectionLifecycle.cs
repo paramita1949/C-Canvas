@@ -25,45 +25,32 @@ namespace ImageColorChanger.UI
                 }
                 _projectionToggleDebounceUntilUtc = nowUtc.AddMilliseconds(500);
 
-                // 如果是圣经模式，处理圣经投影
-                if (BibleVerseScrollViewer.Visibility == Visibility.Visible && _isBibleMode)
-                {
-                    _projectionManager.ToggleProjection();
-                }
-                // 如果是歌词模式，处理歌词投影
-                else if (LyricsEditorPanel.Visibility == Visibility.Visible)
-                {
-                    _projectionManager.ToggleProjection();
-                }
-                // 如果是文本编辑器模式，先更新投影内容
-                else if (TextEditorPanel.Visibility == Visibility.Visible && _currentTextProject != null)
-                {
-                    if (!_projectionManager.IsProjectionActive)
-                    {
-                        _projectionManager.ToggleProjection();
-                        if (_projectionManager.IsProjectionActive)
-                        {
-                            UpdateProjectionFromCanvas();
-                        }
-                    }
-                    else
-                    {
-                        _projectionManager.ToggleProjection();
-                    }
-                }
-                else
-                {
-                    _projectionManager.ToggleProjection();
-                    if (_projectionManager.IsProjectionActive)
-                    {
-                        UpdateProjection();
-                    }
-                }
+                ApplyProjectionEnabled(_projectionManager?.IsProjectionActive != true);
             }
             catch (Exception ex)
             {
                 System.Windows.MessageBox.Show($"投影操作失败: {ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
             }
+        }
+
+        /// <summary>按钮与语义接口共用显式投影状态入口；原Manager仍检查账号和目标屏幕。</summary>
+        private bool ApplyProjectionEnabled(bool enabled)
+        {
+            if (_projectionManager == null) return false;
+            if (enabled && _authService?.CanUseProjection() != true) return false;
+            if (_projectionManager.IsProjectionActive == enabled) return true;
+            _projectionManager.ToggleProjection();
+            if (enabled && _projectionManager.IsProjectionActive)
+            {
+                bool nativeView = BibleVerseScrollViewer.Visibility == Visibility.Visible && _isBibleMode ||
+                    LyricsEditorPanel.Visibility == Visibility.Visible;
+                if (!nativeView)
+                {
+                    if (TextEditorPanel.Visibility == Visibility.Visible && _currentTextProject != null) UpdateProjectionFromCanvas();
+                    else UpdateProjection();
+                }
+            }
+            return _projectionManager.IsProjectionActive == enabled;
         }
 
         /// <summary>
