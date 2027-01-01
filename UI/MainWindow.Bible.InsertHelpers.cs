@@ -1023,106 +1023,27 @@ namespace ImageColorChanger.UI
                 double startX = insertPosition.X;
                 double startY = insertPosition.Y;
                 
-                switch (config.Style)
+                var elements = ImageColorChanger.Services.TextEditor.Application.BibleSlideInsertService.BuildElements(
+                    _currentSlide.Id, _textBoxes.Count == 0 ? 0 : _textBoxes.Max(t => t.Data.ZIndex),
+                    verses, reference, config, startX, startY, GetAvailableInsertHeight(startY),
+                    (text, family, size, spacing, x, y, height) => ComputeBibleInsertTextBounds(text, x, y, family, size, spacing, height));
+                foreach (var element in elements)
                 {
-                    case BibleTextInsertStyle.TitleOnTop:
-                        // 标题在上，经文在下
-                        double titleAvailableTop = Math.Min(220, GetAvailableInsertHeight(startY));
-                        double titleHeightTop = await CreateSingleTextElement(
-                            content: $"[{reference}]",
-                            x: startX,
-                            y: startY,
-                            fontFamily: config.FontFamily,
-                            fontSize: config.TitleStyle.FontSize,
-                            color: config.TitleStyle.ColorHex,
-                            isBold: config.TitleStyle.IsBold,
-                            maxHeightHint: titleAvailableTop
-                        );
-
-                        // 使用富文本方式创建经文（节号+经文内容）
-                        double verseYTop = startY + titleHeightTop + 20;
-                        await CreateRichTextVerseElement(
-                            verses: verses,
-                            x: startX,
-                            y: verseYTop,
-                            config: config,
-                            maxHeightHint: GetAvailableInsertHeight(verseYTop)
-                        );
-                        break;
-                        
-                    case BibleTextInsertStyle.TitleAtBottom:
-                        // 经文在上，标题在下
-                        // 使用富文本方式创建经文（节号+经文内容）
-                        double estimatedTitleContentHeight = EstimateBibleInsertContentHeight(
-                            $"[{reference}]",
-                            config.FontFamily,
-                            config.TitleStyle.FontSize,
-                            1.2,
-                            (float)Math.Max(80.0, GetBibleInsertPreferredWidth() - 24.0));
-                        double estimatedTitleBoxHeight = estimatedTitleContentHeight + 18.0;
-                        double verseAvailableBottom = Math.Max(80.0, GetAvailableInsertHeight(startY) - estimatedTitleBoxHeight - 20.0);
-
-                        double verseHeightBottom = await CreateRichTextVerseElement(
-                            verses: verses,
-                            x: startX,
-                            y: startY,
-                            config: config,
-                            maxHeightHint: verseAvailableBottom
-                        );
-
-                        double titleYBottom = startY + verseHeightBottom + 20;
-                        await CreateSingleTextElement(
-                            content: $"[{reference}]",
-                            x: startX,
-                            y: titleYBottom,
-                            fontFamily: config.FontFamily,
-                            fontSize: config.TitleStyle.FontSize,
-                            color: config.TitleStyle.ColorHex,
-                            isBold: config.TitleStyle.IsBold,
-                            maxHeightHint: GetAvailableInsertHeight(titleYBottom)
-                        );
-                        break;
-
-                    case BibleTextInsertStyle.InlineAtEnd:
-                        // 标注在末尾（使用富文本：节号+经文+标题）
-                        await CreateRichTextVerseWithTitleElement(
-                            verses: verses,
-                            reference: reference,
-                            x: startX,
-                            y: startY,
-                            config: config,
-                            maxHeightHint: GetAvailableInsertHeight(startY)
-                        );
-                        break;
-                        
-                    default:
-                        // 默认：标题在上
-                        double titleAvailableDefault = Math.Min(220, GetAvailableInsertHeight(startY));
-                        double titleHeightDefault = await CreateSingleTextElement(
-                            content: $"[{reference}]",
-                            x: startX,
-                            y: startY,
-                            fontFamily: config.FontFamily,
-                            fontSize: config.TitleStyle.FontSize,
-                            color: config.TitleStyle.ColorHex,
-                            isBold: config.TitleStyle.IsBold,
-                            maxHeightHint: titleAvailableDefault
-                        );
-
-                        double verseYDefault = startY + titleHeightDefault + 20;
-                        await CreateSingleTextElement(
-                            content: verseContent,
-                            x: startX,
-                            y: verseYDefault,
-                            fontFamily: config.FontFamily,
-                            fontSize: config.VerseStyle.FontSize,
-                            color: config.VerseStyle.ColorHex,
-                            isBold: config.VerseStyle.IsBold,
-                            maxHeightHint: GetAvailableInsertHeight(verseYDefault)
-                        );
-                        break;
+                    var spans = element.RichTextSpans;
+                    element.RichTextSpans = new List<Database.Models.RichTextSpan>();
+                    await _textProjectService.AddElementAsync(element);
+                    foreach (var span in spans)
+                    {
+                        span.TextElementId = element.Id;
+                        await _textProjectService.AddRichTextSpanAsync(span);
+                    }
+                    element.RichTextSpans = spans;
+                    var box = new UI.Controls.DraggableTextBox(element);
+                    AddTextBoxToCanvas(box);
+                    AutoFitTextBoxHeightToContent(box, (float)element.FontSize);
                 }
-                
+                MarkContentAsModified();
+
                 // 6. 自动隐藏圣经导航栏
                 if (config.AutoHideNavigationAfterInsert && 
                     BibleNavigationPanel.Visibility == Visibility.Visible)
@@ -1678,7 +1599,7 @@ namespace ImageColorChanger.UI
             string fontFamily,
             float fontSize,
             double lineSpacing,
-            double? maxHeightHint = null)
+            double? maxHeightHint = null, double? targetCanvasWidth = null, double? targetCanvasHeight = null)
         {
             const double margin = 20.0;
             const double minWidth = 360.0;
@@ -1692,8 +1613,8 @@ namespace ImageColorChanger.UI
             double horizontalPadding = Math.Max(24.0, chromeHorizontal + 6.0);
             double verticalPadding = Math.Max(18.0, chromeVertical + 8.0);
 
-            double canvasWidth = EditorCanvas?.ActualWidth > 1 ? EditorCanvas.ActualWidth : 1600;
-            double canvasHeight = EditorCanvas?.ActualHeight > 1 ? EditorCanvas.ActualHeight : 900;
+            double canvasWidth = targetCanvasWidth ?? (EditorCanvas?.ActualWidth > 1 ? EditorCanvas.ActualWidth : 1600);
+            double canvasHeight = targetCanvasHeight ?? (EditorCanvas?.ActualHeight > 1 ? EditorCanvas.ActualHeight : 900);
 
             double maxWidth = Math.Max(240.0, canvasWidth - margin * 2);
             double width = Math.Min(maxWidth, Math.Max(minWidth, canvasWidth * 0.9));
@@ -2060,71 +1981,75 @@ namespace ImageColorChanger.UI
         /// </summary>
         private BibleTextInsertConfig LoadBibleInsertConfigFromDatabase()
         {
+            return ParseBibleInsertConfig(DatabaseManagerService.GetBibleInsertConfigValue);
+        }
+
+        private static BibleTextInsertConfig ParseBibleInsertConfig(Func<string, string, string> getValue)
+        {
             var config = new BibleTextInsertConfig();
-            var dbManager = DatabaseManagerService;
 
             // 从数据库加载配置
-            config.Style = (BibleTextInsertStyle)int.Parse(dbManager.GetBibleInsertConfigValue("style", "0"));
-            config.FontFamily = dbManager.GetBibleInsertConfigValue("font_family", "DengXian");
-            config.TitleStyle.ColorHex = dbManager.GetBibleInsertConfigValue("title_color", "#FF0000");
-            config.TitleStyle.FontSize = float.Parse(dbManager.GetBibleInsertConfigValue("title_size", "50"));
-            config.TitleStyle.IsBold = dbManager.GetBibleInsertConfigValue("title_bold", "1") == "1";
+            config.Style = (BibleTextInsertStyle)int.Parse(getValue("style", "0"));
+            config.FontFamily = getValue("font_family", "DengXian");
+            config.TitleStyle.ColorHex = getValue("title_color", "#FF0000");
+            config.TitleStyle.FontSize = float.Parse(getValue("title_size", "50"));
+            config.TitleStyle.IsBold = getValue("title_bold", "1") == "1";
 
-            config.VerseStyle.ColorHex = dbManager.GetBibleInsertConfigValue("verse_color", "#FF9A35");
-            config.VerseStyle.FontSize = float.Parse(dbManager.GetBibleInsertConfigValue("verse_size", "40"));
-            config.VerseStyle.IsBold = dbManager.GetBibleInsertConfigValue("verse_bold", "0") == "1";
-            config.VerseStyle.VerseSpacing = float.Parse(dbManager.GetBibleInsertConfigValue("verse_spacing", "1.2"));
+            config.VerseStyle.ColorHex = getValue("verse_color", "#FF9A35");
+            config.VerseStyle.FontSize = float.Parse(getValue("verse_size", "40"));
+            config.VerseStyle.IsBold = getValue("verse_bold", "0") == "1";
+            config.VerseStyle.VerseSpacing = float.Parse(getValue("verse_spacing", "1.2"));
 
-            config.VerseNumberStyle.ColorHex = dbManager.GetBibleInsertConfigValue("verse_number_color", "#FFFF00");
-            config.VerseNumberStyle.FontSize = float.Parse(dbManager.GetBibleInsertConfigValue("verse_number_size", "40"));
-            config.VerseNumberStyle.IsBold = dbManager.GetBibleInsertConfigValue("verse_number_bold", "1") == "1";
+            config.VerseNumberStyle.ColorHex = getValue("verse_number_color", "#FFFF00");
+            config.VerseNumberStyle.FontSize = float.Parse(getValue("verse_number_size", "40"));
+            config.VerseNumberStyle.IsBold = getValue("verse_number_bold", "1") == "1";
 
-            config.AutoHideNavigationAfterInsert = dbManager.GetBibleInsertConfigValue("auto_hide_navigation", "1") == "1";
-            var popupPosition = dbManager.GetBibleInsertConfigValue("popup_position", "Top");
+            config.AutoHideNavigationAfterInsert = getValue("auto_hide_navigation", "1") == "1";
+            var popupPosition = getValue("popup_position", "Top");
             config.PopupPosition = popupPosition switch
             {
                 "Top" => BiblePopupPosition.Top,
                 "Center" => BiblePopupPosition.Center,
                 _ => BiblePopupPosition.Bottom
             };
-            config.PopupFontFamily = dbManager.GetBibleInsertConfigValue("popup_font_family", "Microsoft YaHei");
-            if (!int.TryParse(dbManager.GetBibleInsertConfigValue("popup_title_format", "0"), out var popupTitleFormat))
+            config.PopupFontFamily = getValue("popup_font_family", "Microsoft YaHei");
+            if (!int.TryParse(getValue("popup_title_format", "0"), out var popupTitleFormat))
             {
                 popupTitleFormat = 0;
             }
             config.PopupTitleFormat = Enum.IsDefined(typeof(BiblePopupTitleFormat), popupTitleFormat)
                 ? (BiblePopupTitleFormat)popupTitleFormat
                 : BiblePopupTitleFormat.DotChapterVerse;
-            config.PopupTitleStyle.ColorHex = dbManager.GetBibleInsertConfigValue("popup_title_color", config.TitleStyle.ColorHex);
-            config.PopupTitleStyle.FontSize = float.Parse(dbManager.GetBibleInsertConfigValue("popup_title_size", config.TitleStyle.FontSize.ToString()));
-            config.PopupTitleStyle.IsBold = dbManager.GetBibleInsertConfigValue("popup_title_bold", config.TitleStyle.IsBold ? "1" : "0") == "1";
-            config.PopupVerseStyle.ColorHex = dbManager.GetBibleInsertConfigValue("popup_verse_color", config.VerseStyle.ColorHex);
-            config.PopupVerseStyle.FontSize = float.Parse(dbManager.GetBibleInsertConfigValue("popup_verse_size", config.VerseStyle.FontSize.ToString()));
-            config.PopupVerseStyle.IsBold = dbManager.GetBibleInsertConfigValue("popup_verse_bold", config.VerseStyle.IsBold ? "1" : "0") == "1";
-            config.PopupVerseStyle.VerseSpacing = float.Parse(dbManager.GetBibleInsertConfigValue("popup_verse_spacing", config.VerseStyle.VerseSpacing.ToString("F1")));
-            config.PopupVerseNumberStyle.ColorHex = dbManager.GetBibleInsertConfigValue("popup_verse_number_color", config.VerseNumberStyle.ColorHex);
-            config.PopupVerseNumberStyle.FontSize = float.Parse(dbManager.GetBibleInsertConfigValue("popup_verse_number_size", config.VerseNumberStyle.FontSize.ToString()));
-            config.PopupVerseNumberStyle.IsBold = dbManager.GetBibleInsertConfigValue("popup_verse_number_bold", config.VerseNumberStyle.IsBold ? "1" : "0") == "1";
-            config.PopupBackgroundColorHex = dbManager.GetBibleInsertConfigValue("popup_bg_color", "#1C2740");
-            if (!int.TryParse(dbManager.GetBibleInsertConfigValue("popup_bg_opacity", "0"), out var popupOpacity))
+            config.PopupTitleStyle.ColorHex = getValue("popup_title_color", config.TitleStyle.ColorHex);
+            config.PopupTitleStyle.FontSize = float.Parse(getValue("popup_title_size", config.TitleStyle.FontSize.ToString()));
+            config.PopupTitleStyle.IsBold = getValue("popup_title_bold", config.TitleStyle.IsBold ? "1" : "0") == "1";
+            config.PopupVerseStyle.ColorHex = getValue("popup_verse_color", config.VerseStyle.ColorHex);
+            config.PopupVerseStyle.FontSize = float.Parse(getValue("popup_verse_size", config.VerseStyle.FontSize.ToString()));
+            config.PopupVerseStyle.IsBold = getValue("popup_verse_bold", config.VerseStyle.IsBold ? "1" : "0") == "1";
+            config.PopupVerseStyle.VerseSpacing = float.Parse(getValue("popup_verse_spacing", config.VerseStyle.VerseSpacing.ToString("F1")));
+            config.PopupVerseNumberStyle.ColorHex = getValue("popup_verse_number_color", config.VerseNumberStyle.ColorHex);
+            config.PopupVerseNumberStyle.FontSize = float.Parse(getValue("popup_verse_number_size", config.VerseNumberStyle.FontSize.ToString()));
+            config.PopupVerseNumberStyle.IsBold = getValue("popup_verse_number_bold", config.VerseNumberStyle.IsBold ? "1" : "0") == "1";
+            config.PopupBackgroundColorHex = getValue("popup_bg_color", "#1C2740");
+            if (!int.TryParse(getValue("popup_bg_opacity", "0"), out var popupOpacity))
             {
                 popupOpacity = 0;
             }
             config.PopupBackgroundOpacity = Math.Clamp(popupOpacity, 0, 100);
 
-            if (!int.TryParse(dbManager.GetBibleInsertConfigValue("popup_duration_minutes", "3"), out var popupDurationMinutes))
+            if (!int.TryParse(getValue("popup_duration_minutes", "3"), out var popupDurationMinutes))
             {
                 popupDurationMinutes = 3;
             }
             config.PopupDurationMinutes = popupDurationMinutes;
 
-            if (!int.TryParse(dbManager.GetBibleInsertConfigValue("popup_verse_count", "4"), out var popupVerseCount))
+            if (!int.TryParse(getValue("popup_verse_count", "4"), out var popupVerseCount))
             {
                 popupVerseCount = 4;
             }
             config.PopupVerseCount = popupVerseCount;
 
-            if (!int.TryParse(dbManager.GetBibleInsertConfigValue("slide_pinyin_quick_locate_action", "1"), out var quickLocateAction))
+            if (!int.TryParse(getValue("slide_pinyin_quick_locate_action", "1"), out var quickLocateAction))
             {
                 quickLocateAction = 1;
             }
@@ -2132,7 +2057,7 @@ namespace ImageColorChanger.UI
                 ? (BibleQuickLocateSlideAction)quickLocateAction
                 : BibleQuickLocateSlideAction.DirectInsert;
 
-            config.PopupHideSlideContent = dbManager.GetBibleInsertConfigValue("popup_hide_slide_content", "0") == "1";
+            config.PopupHideSlideContent = getValue("popup_hide_slide_content", "0") == "1";
             
             //#if DEBUG
             //Debug.WriteLine($"[圣经插入] 从数据库加载配置");

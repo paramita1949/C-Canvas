@@ -1,4 +1,6 @@
-using System;
+﻿using System;
+using System.Collections.Generic;
+using ImageColorChanger.Database.Models.DTOs;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -102,28 +104,44 @@ namespace ImageColorChanger.UI
             return McpApplied(call.Tool, saved, BuildMcpLyricsState(), "歌词已保存并应用");
         }
 
-        private object BuildMcpTransportState()
+        private async Task<object> BuildMcpTransportStateAsync()
         {
+            var identity = CaptureMcpTransportIdentity();
+            int imageId = _currentImageId; bool original = _originalMode;
             var composite = _playbackServiceFactory?.GetPlaybackService(PlaybackMode.Composite) as Services.Implementations.CompositePlaybackService;
-            return new { mediaId = _currentImageId, original = _originalMode, mode = _playbackViewModel?.CurrentMode.ToString(),
+            var frames = _keyframeManager != null && imageId > 0 ? await _keyframeManager.GetKeyframesAsync(imageId) : null;
+            VerifyMcpTransportIdentity(identity);
+            return new { keyframes = frames?.Select(f => new { f.Id, f.ImageId, f.Position, f.YPosition, f.OrderIndex, f.LoopCount, f.AutoPause }).ToArray(), mediaId = imageId, original, mode = _playbackViewModel?.CurrentMode.ToString(),
                 recording = _playbackViewModel?.IsRecording == true, playing = _playbackViewModel?.IsPlaying == true, paused = _playbackViewModel?.IsPaused == true,
+                playCount = _playbackViewModel?.PlayCount, compositeSpeed = composite?.Speed, projectionLocked = _isProjectionLocked,
                 compositePlaying = composite?.IsPlaying == true, keyframeIndex = _keyframeManager?.CurrentKeyframeIndex, projectionActive = _projectionManager?.IsProjectionActive == true };
         }
         private async Task<CanvasMcpToolResponse> ExecuteMcpTransportAsync(CanvasMcpToolCall call, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            if (call.Tool == "get_transport_state") return CanvasMcpToolResponse.Success(call.Tool, "已读取录制播放状态", McpSnapshot(BuildMcpTransportState()));
+            if (call.Tool == "get_transport_state") return CanvasMcpToolResponse.Success(call.Tool, "已读取录制播放状态", McpSnapshot(await BuildMcpTransportStateAsync()));
             if (call.Tool == "get_timing_script")
             {
                 if (IsStructuredScorePaged) return CanvasMcpToolResponse.Success(call.Tool, "已读取码谱脚本", _structuredPageTransport?.GetScriptInfo());
-                object timings = _originalMode ? await _originalModeRepository.GetOriginalTimingSequenceAsync(_currentImageId) : await _timingRepository.GetTimingSequenceAsync(_currentImageId);
-                return CanvasMcpToolResponse.Success(call.Tool, "已读取时间脚本", timings);
+                return CanvasMcpToolResponse.Success(call.Tool, "已读取时间脚本", McpSnapshot(await BuildMcpTimingStateAsync()));
             }
-            CanvasMcpActionArguments.CheckState(call.Arguments, BuildMcpTransportState()); CanvasMcpActionArguments.Confirm(call.Arguments);
+            if (call.Tool == "save_timing_script") return await SaveMcpTimingScriptAsync(call, ct);
+            CanvasMcpActionArguments.CheckState(call.Arguments, await BuildMcpTransportStateAsync()); CheckMcpScreenChange(call.Arguments, ct);
             if (_playbackViewModel == null || _currentImageId <= 0) throw new InvalidOperationException("请先打开可录制/播放的图片或码谱。");
+            if (call.Tool is "set_transport_play_count" or "set_composite_speed" or "delete_keyframe" or "clear_keyframes" or "jump_to_keyframe")
+                return await ExecuteMcpExtendedTransportAsync(call, ct);
             if (call.Tool == "set_composite_duration")
-            { bool saved = await SetCompositeTotalDuration(CanvasMcpActionArguments.Number(call.Arguments, "seconds", .1, 86400)); return McpApplied(call.Tool, saved, BuildMcpTransportState(), "合成时长已保存"); }
+            { bool saved = await SetCompositeTotalDuration(CanvasMcpActionArguments.Number(call.Arguments, "seconds", .1, 86400)); return McpApplied(call.Tool, saved, await BuildMcpTransportStateAsync(), "合成时长已保存"); }
             string action = CanvasMcpActionArguments.Choice(call.Arguments, "action", "recordStart", "recordStop", "play", "stop", "pauseResume", "compositeStart", "compositeStop", "previous", "next", "addKeyframe");
+            var actionIdentity = CaptureMcpTransportIdentity();
+            int beforeImage = _currentImageId; int? beforeIndex = _keyframeManager?.CurrentKeyframeIndex;
+            bool beforePaused = _playbackViewModel.IsPaused;
+            int beforeCount = _keyframeManager == null ? 0 : (await _keyframeManager.GetKeyframesAsync(beforeImage)).Count;
+            VerifyMcpTransportIdentity(actionIdentity);
+            CheckMcpScreenChange(call.Arguments, ct);
+            CanvasMcpActionArguments.CheckState(call.Arguments, await BuildMcpTransportStateAsync());
+            VerifyMcpTransportIdentity(actionIdentity);
+            ct.ThrowIfCancellationRequested();
             var e = new RoutedEventArgs();
             switch (action)
             {
@@ -138,7 +156,19 @@ namespace ImageColorChanger.UI
                 case "next": await NextKeyframeActionAsync(this, e); break;
                 case "addKeyframe": await AddKeyframeActionAsync(this, e); break;
             }
-            return CanvasMcpToolResponse.Success(call.Tool, "已调用原录制播放入口，请核对实际状态", new { requested = true, state = BuildMcpTransportState(), stateSha256 = CanvasMcpActionArguments.Hash(BuildMcpTransportState()) });
+            ct.ThrowIfCancellationRequested();
+            bool compositePlaying = (_playbackServiceFactory.GetPlaybackService(PlaybackMode.Composite) as Services.Implementations.CompositePlaybackService)?.IsPlaying == true;
+            bool applied = action switch
+            {
+                "recordStart" => _playbackViewModel.IsRecording, "recordStop" => !_playbackViewModel.IsRecording,
+                "play" => _playbackViewModel.IsPlaying, "stop" => !_playbackViewModel.IsPlaying,
+                "pauseResume" => _playbackViewModel.IsPaused != beforePaused,
+                "compositeStart" => compositePlaying, "compositeStop" => !compositePlaying,
+                "previous" or "next" => _currentImageId != beforeImage || _keyframeManager?.CurrentKeyframeIndex != beforeIndex,
+                "addKeyframe" => _keyframeManager != null && (await _keyframeManager.GetKeyframesAsync(beforeImage)).Count > beforeCount,
+                _ => false
+            };
+            return McpApplied(call.Tool, applied, await BuildMcpTransportStateAsync(), "原播放操作已调用并核对实际状态");
         }
 
         private object BuildMcpSplitState() => new { projectId = _currentTextProject?.Id, slideId = _currentSlide?.Id, mode = _currentSlide?.SplitMode, regionIndex = _selectedRegionIndex,
@@ -149,23 +179,62 @@ namespace ImageColorChanger.UI
             if (call.Tool == "get_split_state") return CanvasMcpToolResponse.Success(call.Tool, "已读取分割状态", McpSnapshot(BuildMcpSplitState()));
             CanvasMcpActionArguments.CheckState(call.Arguments, BuildMcpSplitState()); CheckMcpScreenChange(call.Arguments, ct);
             if (_currentSlide == null) throw new InvalidOperationException("请先打开幻灯片。");
+            var target = _currentSlide;
+            int projectId = target.ProjectId, slideId = target.Id;
+            int selectedIndex = _selectedRegionIndex;
+            string expectedPath = null;
+            SplitImageDisplayMode? expectedDisplayMode = null;
+            int? expectedMode = null;
             bool applied = true;
             if (call.Tool == "set_split_mode")
-            { int mode = CanvasMcpActionArguments.OptionalInt(call.Arguments, "mode", -1, 0, 4); await SetSplitModeAsync((ViewSplitMode)mode); applied = _currentSlide.SplitMode == mode; }
+            { int mode = CanvasMcpActionArguments.OptionalInt(call.Arguments, "mode", -1, 0, 4); expectedMode = mode; await SetSplitModeAsync((ViewSplitMode)mode); }
             else if (call.Tool == "select_split_region")
             {
                 int maximum = _currentSlide.SplitMode switch { 1 or 2 => 1, 3 => 3, 4 => 2, 0 => 0, _ => -1 };
-                int index = CanvasMcpActionArguments.OptionalInt(call.Arguments, "regionIndex", -1, 0, maximum); SelectRegion(index); applied = _selectedRegionIndex == index;
+                int index = CanvasMcpActionArguments.OptionalInt(call.Arguments, "regionIndex", -1, 0, maximum); selectedIndex = index; SelectRegion(index); applied = _selectedRegionIndex == index;
             }
             else if (call.Tool == "set_split_media")
             {
                 var media = DatabaseManagerService.GetMediaFileById(CanvasMcpArguments.GetRequiredInt32(call.Arguments, "mediaId"));
                 if (media?.FileType != FileType.Image || !File.Exists(media.Path)) throw new ArgumentException("请使用有效的已导入图片。");
-                await LoadImageToSplitRegion(media.Path); applied = _regionImagePaths.Values.Contains(media.Path, StringComparer.OrdinalIgnoreCase);
+                int index = _selectedRegionIndex;
+                if (index < 0) throw new InvalidOperationException("请先选择分割区域。");
+                expectedPath = media.Path;
+                await LoadImageToSplitRegion(media.Path);
             }
-            else if (call.Tool == "set_split_display_mode") await ApplySelectedSplitImageDisplayModeAsync(Enum.Parse<SplitImageDisplayMode>(CanvasMcpActionArguments.Choice(call.Arguments, "mode", "FitCenter", "Stretch", "FitTop")));
+            else if (call.Tool is "clear_split_region" or "set_split_image_path")
+            {
+                selectedIndex = CanvasMcpArguments.GetRequiredInt32(call.Arguments, "regionIndex");
+                applied = await ApplyMcpSplitRegionAsync(call, ct);
+            }
+            else if (call.Tool == "set_split_display_mode")
+            {
+                string value = CanvasMcpActionArguments.Choice(call.Arguments, "mode", "FitCenter", "Stretch", "Fill", "FitTop");
+                expectedDisplayMode = value is "Stretch" or "Fill" ? SplitImageDisplayMode.Fill : Enum.Parse<SplitImageDisplayMode>(value);
+                await ApplySelectedSplitImageDisplayModeAsync(expectedDisplayMode.Value);
+            }
             else throw new ArgumentException("未知分割操作。");
-            return McpApplied(call.Tool, applied, BuildMcpSplitState(), "分割操作已应用");
+            ct.ThrowIfCancellationRequested();
+            var stored = await _textProjectService.GetSlideByIdAsync(slideId);
+            ct.ThrowIfCancellationRequested();
+            applied &= stored?.ProjectId == projectId;
+            if (call.Tool == "select_split_region")
+                applied &= _currentSlide?.Id == slideId && _currentTextProject?.Id == projectId && _selectedRegionIndex == selectedIndex;
+            if (expectedMode.HasValue) applied &= stored?.SplitMode == expectedMode.Value && string.IsNullOrEmpty(stored.SplitRegionsData);
+            if (expectedPath != null)
+            {
+                var regions = JsonSerializer.Deserialize<List<SplitRegionData>>(stored?.SplitRegionsData ?? "[]") ?? new List<SplitRegionData>();
+                applied &= regions.Any(r => r.RegionIndex == selectedIndex && string.Equals(r.ImagePath, expectedPath, StringComparison.OrdinalIgnoreCase));
+            }
+            if (expectedDisplayMode.HasValue)
+                applied &= stored?.SplitStretchMode == expectedDisplayMode.Value && _splitImageDisplayModePreference == expectedDisplayMode.Value;
+            var persistedState = new { projectId, slideId, mode = stored?.SplitMode,
+                regionIndex = selectedIndex, displayMode = stored?.SplitStretchMode.ToString(),
+                images = JsonSerializer.Deserialize<List<SplitRegionData>>(stored?.SplitRegionsData ?? "[]"),
+                globalDisplayPreference = _splitImageDisplayModePreference.ToString(),
+                editorSynchronized = _currentSlide?.Id == slideId && _currentTextProject?.Id == projectId };
+            return McpApplied(call.Tool, applied, persistedState, expectedDisplayMode.HasValue
+                ? "显示模式已落库回读，同时保存全局偏好" : "分割操作已落库回读核对");
         }
 
         private async Task<object> BuildMcpTransferStateAsync() => (await _textProjectService.GetAllProjectsAsync())

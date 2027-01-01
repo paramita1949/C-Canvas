@@ -47,6 +47,39 @@ namespace ImageColorChanger.Services.Automation
             return settings;
         });
 
+        // 同一账号重启保留令牌；首次安全迁移及切换账号使旧连接令牌失效。
+        internal bool BindAuthenticatedIdentity(string username) => Locked(() =>
+        {
+            if (string.IsNullOrWhiteSpace(username)) throw new ArgumentException("缺少认证账号标识。");
+            string identity = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(username.Trim().ToUpperInvariant())));
+            var settings = Read() ?? NewSettings();
+            bool changed = settings.IdentityId != null && settings.IdentityId != identity;
+            if (changed)
+            {
+                settings.OwnerId = null;
+                settings.AccessToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+                settings.EnabledOnStartup = false;
+            }
+            if (settings.IdentityId != identity) { settings.IdentityId = identity; Write(settings); }
+            return changed;
+        });
+
+        public (CanvasMcpConnectionSettings Settings, bool Changed) BindAccount(string ownerId) => Locked(() =>
+        {
+            if (ownerId?.Length != 64 || !Array.TrueForAll(ownerId.ToCharArray(), Uri.IsHexDigit))
+                throw new ArgumentException("账号绑定标识无效。");
+            var settings = Read() ?? NewSettings();
+            bool changed = !string.Equals(settings.OwnerId, ownerId, StringComparison.Ordinal);
+            if (changed)
+            {
+                settings.OwnerId = ownerId;
+                settings.AccessToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+                settings.EnabledOnStartup = false;
+                Write(settings);
+            }
+            return (settings, changed);
+        });
+
         public void RememberEndpoint(IPAddress address, int port, string expectedToken) => Locked(() =>
         {
             if (address == null || !IPAddress.IsLoopback(address) && !CanvasMcpServerOptions.IsPrivateAddress(address) || port < 1 || port > 65535)
@@ -95,6 +128,8 @@ namespace ImageColorChanger.Services.Automation
             {
                 var settings = JsonSerializer.Deserialize<CanvasMcpConnectionSettings>(clear);
                 if (settings == null || settings.Version != 1 || settings.AccessToken?.Length != 64 ||
+                    settings.IdentityId != null && (settings.IdentityId.Length != 64 || !Array.TrueForAll(settings.IdentityId.ToCharArray(), Uri.IsHexDigit)) ||
+                    settings.OwnerId != null && (settings.OwnerId.Length != 64 || !Array.TrueForAll(settings.OwnerId.ToCharArray(), Uri.IsHexDigit)) ||
                     !Array.TrueForAll(settings.AccessToken.ToCharArray(), Uri.IsHexDigit) || settings.Port < 1 || settings.Port > 65535 ||
                     settings.Address != null && (!IPAddress.TryParse(settings.Address, out var address) || !IPAddress.IsLoopback(address) && !CanvasMcpServerOptions.IsPrivateAddress(address)))
                     throw new InvalidDataException("保存的 MCP 连接信息无效；未更换令牌，请使用“重置访问令牌”修复。");
@@ -143,6 +178,8 @@ namespace ImageColorChanger.Services.Automation
         public bool EnabledOnStartup { get; set; }
         public string[] EnabledModules { get; set; }
         public string AccessToken { get; set; }
+        public string OwnerId { get; set; }
+        public string IdentityId { get; set; }
         public string Address { get; set; }
         public int Port { get; set; } = 8765;
     }

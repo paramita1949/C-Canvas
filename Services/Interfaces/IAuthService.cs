@@ -11,6 +11,10 @@ namespace ImageColorChanger.Services.Interfaces
         #region 属性
 
         bool IsAuthenticated { get; }
+        global::ImageColorChanger.Services.Automation.CanvasMcpAuthenticationState GetAuthenticationState();
+        bool HasValidSession { get; }
+        long AuthenticationRevision { get; }
+        string VerifiedLicenseSubjectId { get; }
         string Username { get; }
         string LastAuthFailureReason { get; }
         global::ImageColorChanger.Services.PaymentInfo LastPaymentInfo { get; }

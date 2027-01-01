@@ -170,7 +170,10 @@ namespace ImageColorChanger.Core
         /// <summary>
         /// 保存配置文件
         /// </summary>
-        public void SaveConfig()
+        public void SaveConfig() => TrySaveConfig();
+
+        /// <summary>沿用原配置序列化与路径，并返回真实写入结果供业务接口核验。</summary>
+        public bool TrySaveConfig()
         {
             try
             {
@@ -182,6 +185,7 @@ namespace ImageColorChanger.Core
 
                 string json = JsonSerializer.Serialize(_config, options);
                 File.WriteAllText(_configFilePath, json);
+                return true;
                 
                 //#if DEBUG
                 //Debug.WriteLine($" [ConfigManager] 配置文件已保存: {_configFilePath}");
@@ -196,6 +200,7 @@ namespace ImageColorChanger.Core
                 #if DEBUG
                 Debug.WriteLine($" [ConfigManager] 保存配置文件失败: {ex.Message}");
                 #endif
+                return false;
             }
         }
 

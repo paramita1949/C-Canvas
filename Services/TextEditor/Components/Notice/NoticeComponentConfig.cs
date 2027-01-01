@@ -143,6 +143,22 @@ namespace ImageColorChanger.Services.TextEditor.Components.Notice
             return NoticePosition.Bottom;
         }
 
+        /// <summary>主编辑器与后台接口共用的通知位置识别，单位为真实画布 DIP。</summary>
+        public static NoticePosition DetectCanvasPosition(double y, double barHeight, double canvasHeight)
+        {
+            double centerY = Math.Max(0, (canvasHeight - barHeight) / 2);
+            double bottomY = Math.Max(0, canvasHeight - barHeight);
+            if (Math.Abs(y - centerY) <= 24) return NoticePosition.Center;
+            if (Math.Abs(y - bottomY) <= 24) return NoticePosition.Bottom;
+            return NoticePosition.Top;
+        }
+
+        public static NoticePosition ResolveCanvasPosition(NoticePositionFlags flags, double y, double barHeight, double canvasHeight)
+        {
+            var current = DetectCanvasPosition(y, barHeight, canvasHeight);
+            return HasPosition(flags, current) ? current : GetPrimaryPosition(flags);
+        }
+
         public static bool HasPosition(NoticePositionFlags flags, NoticePosition position)
         {
             var normalized = NormalizePositionFlags(flags);

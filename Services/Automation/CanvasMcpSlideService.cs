@@ -10,22 +10,43 @@ using System.Threading.Tasks;
 using ImageColorChanger.Database;
 using ImageColorChanger.Database.Models;
 using Microsoft.EntityFrameworkCore;
+using ImageColorChanger.Services.TextEditor.Rendering;
 
 namespace ImageColorChanger.Services.Automation
 {
     /// <summary>后台幻灯片编辑。每次请求使用独立上下文和事务，不污染本地编辑器的跟踪实体。</summary>
-    public sealed class CanvasMcpSlideService
+    public sealed partial class CanvasMcpSlideService
     {
         private readonly Func<CanvasDbContext> _createContext;
         private readonly Action<int> _beforeWrite;
+        private readonly Action<int, int[]> _beforeSlideRemoval;
         private readonly Func<(double Width, double Height)> _canvasSize;
+        private readonly AsyncLocal<(double Width, double Height)?> _operationCanvasSize = new();
+        private readonly SlideLayoutQualityService _layoutQuality;
+        private readonly Func<string> _productionOwner;
+        // editIdentity由宿主提供账号+登录会话标识；省略时只隔离服务实例，不代表跨账号会话隔离。
         public CanvasMcpSlideService(Func<CanvasDbContext> createContext, Action<int> beforeWrite,
-            Func<(double Width, double Height)> canvasSize)
+            Func<(double Width, double Height)> canvasSize, Func<string> editIdentity = null, Action<int, int[]> beforeSlideRemoval = null,
+            SlideLayoutQualityService layoutQuality = null, Func<string> productionOwner = null)
         {
-            _createContext = createContext; _beforeWrite = beforeWrite; _canvasSize = canvasSize;
+            _createContext = createContext; _beforeWrite = beforeWrite;
+            _canvasSize = () => _operationCanvasSize.Value ?? canvasSize();
+            _editIdentity = editIdentity ?? (() => _localEditIdentity);
+            _beforeSlideRemoval = beforeSlideRemoval;
+            _layoutQuality = layoutQuality;
+            _productionOwner = productionOwner ?? _editIdentity;
         }
 
         public async Task<object> ExecuteAsync(string tool, JsonElement args, CancellationToken ct)
+        {
+            await _editGate.WaitAsync(ct);
+            var previousSize = _operationCanvasSize.Value;
+            _operationCanvasSize.Value = _canvasSize();
+            try { return await ExecuteGuardedAsync(tool, args, ct); }
+            finally { _operationCanvasSize.Value = previousSize; _editGate.Release(); }
+        }
+
+        private async Task<object> ExecuteCoreAsync(string tool, JsonElement args, CancellationToken ct)
         {
             using var db = _createContext();
             if (tool == "list_slide_projects")
@@ -41,22 +62,28 @@ namespace ImageColorChanger.Services.Automation
             }
             if (tool == "create_slide_project")
             {
+                ValidateFields(args, new[] { "name", "requestId" });
                 string name = Name(args, "name");
-                _beforeWrite(0);
+                BeforeEditWrite(0);
                 using var tx = await db.Database.BeginTransactionAsync(ct);
+                var existing = await FindNamedProjectAsync(db, name, ct);
+                if (existing != null)
+                    return new { saved = true, created = false, reused = true, project = ProjectState(existing),
+                        note = "同名项目已存在，请在返回的项目上继续编辑，不重复创建。" };
                 var size = _canvasSize();
-                var project = new TextProject { Name = name, CanvasWidth = (int)size.Width, CanvasHeight = (int)size.Height };
+                var project = new TextProject { Name = name, CanvasWidth = (int)size.Width, CanvasHeight = (int)size.Height,
+                    SortOrder = (await db.TextProjects.MaxAsync(p => (int?)p.SortOrder, ct) ?? 0) + 1 };
                 project.Slides.Add(new Slide { Title = "幻灯片 1", SortOrder = 1, SplitMode = -1, BackgroundColor = "#FFFFFF" });
                 db.TextProjects.Add(project); await db.SaveChangesAsync(ct);
-                _beforeWrite(0); ct.ThrowIfCancellationRequested(); await tx.CommitAsync(ct);
                 await db.Entry(project).ReloadAsync(ct);
                 foreach (var page in project.Slides) await db.Entry(page).ReloadAsync(ct);
-                return new { saved = true, project = ProjectState(project), openLocation = $"咏慕投影 → 幻灯片 → {project.Name}" };
+                BeforeEditWrite(0); ct.ThrowIfCancellationRequested(); await tx.CommitAsync(ct);
+                return new { saved = true, created = true, reused = false, project = ProjectState(project), openLocation = $"咏慕投影 → 幻灯片 → {project.Name}" };
             }
 
             int projectId = CanvasMcpArguments.GetRequiredInt32(args, "projectId");
-            bool readOnly = tool is "get_slide_project" or "list_slides" or "get_slide_state";
-            if (!readOnly) _beforeWrite(projectId);
+            bool readOnly = tool is "get_slide_project" or "list_slides" or "get_slide_state" or "get_slide_notice";
+            if (!readOnly) BeforeEditWrite(projectId);
             // 写事务从读取状态之前开始，状态检查与提交之间不留数据库写入窗口。
             using var transaction = readOnly ? null : await db.Database.BeginTransactionAsync(ct);
             var target = await db.TextProjects.Include(p => p.Elements).ThenInclude(e => e.RichTextSpans)
@@ -66,13 +93,15 @@ namespace ImageColorChanger.Services.Automation
             if (tool == "list_slides") return new { projectId, canvas = Canvas(), slides = Ordered(target).Select(s => new
                 { s.Id, s.Title, s.SortOrder, elementCount = s.Elements.Count, stateSha256 = SlideHash(target, s) }).ToArray() };
             Slide slide = null;
-            if (tool is "get_slide_state" or "update_slide" or "delete_slide" or "duplicate_slide" or "apply_slide_elements")
+            if (tool is "get_slide_state" or "update_slide" or "delete_slide" or "duplicate_slide" or "apply_slide_elements" or "set_slide_background" or "get_slide_notice" or "create_slide_notice" or "update_slide_notice" or "delete_slide_notice")
             {
                 int slideId = CanvasMcpArguments.GetRequiredInt32(args, "slideId");
                 slide = target.Slides.SingleOrDefault(s => s.Id == slideId) ?? throw new InvalidOperationException("该页面不属于指定项目。");
                 if (tool == "get_slide_state") return SlideState(target, slide);
+                if (tool == "get_slide_notice") return NoticeState(target, slide);
             }
             CheckHash(args, slide == null ? ProjectHash(target) : SlideHash(target, slide));
+            var before = CloneProjectGraph(target);
             if (tool == "update_slide_project") target.Name = Name(args, "name");
             else if (tool == "delete_slide_project")
             {
@@ -84,25 +113,29 @@ namespace ImageColorChanger.Services.Automation
                     SortOrder = target.Slides.Count == 0 ? 1 : target.Slides.Max(s => s.SortOrder) + 1,
                     SplitMode = -1, BackgroundColor = "#FFFFFF" };
                 target.Slides.Add(slide);
+                InsertSlide(target, slide, OptionalInt(args, "insertIndex", target.Slides.Count - 1));
             }
             else if (tool == "duplicate_slide")
             {
-                var copy = CloneScalars(slide, "Id", "ProjectId", "CreatedTime", "ModifiedTime");
+                var copy = CloneSlideGraph(slide, false);
                 copy.ProjectId = target.Id; copy.Title = CanvasMcpArguments.GetOptionalString(args, "title", slide.Title + " 副本");
                 if (string.IsNullOrWhiteSpace(copy.Title) || copy.Title.Length > 200) throw new ArgumentException("标题为 1–200 字。");
                 copy.SortOrder = target.Slides.Max(s => s.SortOrder) + 1;
-                foreach (var element in slide.Elements)
-                {
-                    var cloned = CloneScalars(element, "Id", "ProjectId", "SlideId", "IsSymmetric", "SymmetricPairId", "SymmetricType");
-                    foreach (var span in element.RichTextSpans.OrderBy(s => s.SpanOrder))
-                        cloned.RichTextSpans.Add(CloneScalars(span, "Id", "TextElementId"));
-                    copy.Elements.Add(cloned);
-                }
+                ValidateCopiedSlide(copy);
+                if (target.Slides.Count >= 5000) throw new ArgumentException("每项目最多5000页。");
                 target.Slides.Add(copy); slide = copy;
             }
             else if (tool == "update_slide")
             {
-                Patch(slide, RequiredObject(args, "properties"), YongMuSlideTools.SlideProperties.Keys);
+                var properties = RequiredObject(args, "properties");
+                Patch(slide, properties, YongMuSlideTools.SlideProperties.Keys);
+                bool solidSpecified = properties.TryGetProperty("backgroundColor", out _);
+                bool gradientSpecified = properties.TryGetProperty("backgroundGradientEnabled", out var gradientEnabled);
+                if (solidSpecified || gradientSpecified && gradientEnabled.GetBoolean())
+                {
+                    slide.BackgroundImagePath = null; slide.VideoBackgroundEnabled = false;
+                }
+                if (solidSpecified && !gradientSpecified) slide.BackgroundGradientEnabled = false;
                 ValidateSlide(slide);
             }
             else if (tool == "delete_slide")
@@ -118,15 +151,21 @@ namespace ImageColorChanger.Services.Automation
                 for (int i = 0; i < ids.Length; i++) target.Slides.Single(s => s.Id == ids[i]).SortOrder = i + 1;
             }
             else if (tool == "apply_slide_elements") ApplyElements(db, slide, args);
+            else if (tool == "set_slide_background") await SetBackgroundAsync(db, slide, args, ct);
+            else if (tool is "create_slide_notice" or "update_slide_notice" or "delete_slide_notice") ApplyNotice(db, slide, tool, args);
             else throw new ArgumentException("未知幻灯片操作。");
             target.ModifiedTime = DateTime.Now;
             if (slide != null) slide.ModifiedTime = DateTime.Now;
-            _beforeWrite(projectId); ct.ThrowIfCancellationRequested();
-            await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct);
+            BeforeEditWrite(projectId); ct.ThrowIfCancellationRequested();
+            await db.SaveChangesAsync(ct);
+            await ResolveCopiedPairsAsync(db, target, ct);
             // 日期列按秒保存；提交后从数据库回读，返回的哈希可直接用于下一次操作。
-            if (tool == "delete_slide_project") return new { saved = true, deletedProjectId = projectId };
+            if (tool == "delete_slide_project")
+            { BeforeEditWrite(projectId); await transaction.CommitAsync(ct); return new { saved = true, deletedProjectId = projectId }; }
             await db.Entry(target).ReloadAsync(ct);
             foreach (var item in target.Slides) await db.Entry(item).ReloadAsync(ct);
+            BeforeEditWrite(projectId); await transaction.CommitAsync(ct);
+            RecordEdit(tool, before, target);
             return new { saved = true, project = ProjectState(target), slide = slide == null ? null : SlideState(target, slide) };
         }
 
@@ -143,7 +182,10 @@ namespace ImageColorChanger.Services.Automation
 
         public object Canvas()
         {
-            var size = _canvasSize();
+            return Canvas(_canvasSize());
+        }
+        public object Canvas((double Width, double Height) size)
+        {
             return new { width = size.Width, height = size.Height, units = "WPF DIP", origin = "top-left",
                 xDirection = "right", yDirection = "down", aspectRatio = size.Width / size.Height,
                 sizeSource = "editor-canvas/global-aspect-ratio",
@@ -152,7 +194,8 @@ namespace ImageColorChanger.Services.Automation
         private object ProjectPayload(TextProject project) => new { project = Scalars(project), canvas = Canvas(),
             legacyElements = project.Elements.OrderBy(e => e.Id).Select(ElementState).ToArray(),
             slides = Ordered(project).Select(s => new { slide = Scalars(s), elements = s.Elements.OrderBy(e => e.Id).Select(ElementState).ToArray() }).ToArray() };
-        private object SlidePayload(TextProject project, Slide slide) => new { projectId = project.Id, canvas = Canvas(),
+        private object SlidePayload(TextProject project, Slide slide) => SlidePayload(project, slide, _canvasSize());
+        public object SlidePayload(TextProject project, Slide slide, (double Width, double Height) size) => new { projectId = project.Id, canvas = Canvas(size),
             slide = Scalars(slide), elements = slide.Elements.OrderBy(e => e.Id).Select(ElementState).ToArray() };
         public object ProjectState(TextProject project) => new { project = Scalars(project), canvas = Canvas(), stateSha256 = ProjectHash(project),
             slides = Ordered(project).Select(s => new { s.Id, s.Title, s.SortOrder, elementCount = s.Elements.Count }).ToArray() };
@@ -160,6 +203,7 @@ namespace ImageColorChanger.Services.Automation
             stateSha256 = SlideHash(project, slide), elements = slide.Elements.OrderBy(e => e.ZIndex).ThenBy(e => e.Id).Select(ElementState).ToArray(),
             layoutIssues = LayoutIssues(slide) };
         public string SlideHash(TextProject project, Slide slide) => Hash(SlidePayload(project, slide));
+        public string SlideHash(TextProject project, Slide slide, (double Width, double Height) size) => Hash(SlidePayload(project, slide, size));
         private string ProjectHash(TextProject project) => Hash(ProjectPayload(project));
         private static string Hash(object value) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value, CanvasMcpJsonRpcRouter.JsonOptions)));
         private static IEnumerable<Slide> Ordered(TextProject project) => project.Slides.OrderBy(s => s.SortOrder).ThenBy(s => s.Id).ToArray();
@@ -178,11 +222,17 @@ namespace ImageColorChanger.Services.Automation
 
         private void ApplyElements(CanvasDbContext db, Slide slide, JsonElement args)
         {
+            ValidateOrdinaryOperations(slide, args);
             var operations = RequiredArray(args, "operations", 100);
+            if (operations.Length == 0) throw new ArgumentException("operations至少一项。");
             var seen = new HashSet<int>();
             foreach (var operation in operations)
             {
+                ValidateFields(operation, new[] { "action", "id", "properties", "richTextSpans" });
                 string action = CanvasMcpArguments.GetRequiredString(operation, "action");
+                if (action == "create" && operation.TryGetProperty("id", out _)) throw new ArgumentException("create不指定实体id。");
+                if (action == "delete" && (operation.TryGetProperty("properties", out _) || operation.TryGetProperty("richTextSpans", out _)))
+                    throw new ArgumentException("delete只指定id，不附修改字段。");
                 TextElement element;
                 if (action == "create")
                 {
@@ -194,6 +244,7 @@ namespace ImageColorChanger.Services.Automation
                 else
                 {
                     int id = CanvasMcpArguments.GetRequiredInt32(operation, "id");
+                    if (id <= 0) throw new ArgumentException("update/delete须使用真实正整数元素id。");
                     if (!seen.Add(id)) throw new ArgumentException("同一请求中每个元素仅操作一次。");
                     element = slide.Elements.SingleOrDefault(e => e.Id == id) ?? throw new ArgumentException("元素不属于目标页面。");
                     if (!string.IsNullOrEmpty(element.ComponentType) || element.IsSymmetric != 0 || element.SymmetricPairId.HasValue)
@@ -204,9 +255,11 @@ namespace ImageColorChanger.Services.Automation
                     Confirm(args); db.TextElements.Remove(element); slide.Elements.Remove(element); continue;
                 }
                 if (action is not ("create" or "update")) throw new ArgumentException("action 应为 create/update/delete。");
+                string previousContent = element.Content;
                 var properties = RequiredObject(operation, "properties");
                 Patch(element, properties, YongMuSlideTools.ElementProperties.Keys);
                 ValidateElement(element);
+                ValidateStyle(element);
                 bool hasSpans = operation.TryGetProperty("richTextSpans", out var spans);
                 if (hasSpans || properties.TryGetProperty("content", out _))
                 {
@@ -219,16 +272,17 @@ namespace ImageColorChanger.Services.Automation
                         {
                             var span = new RichTextSpan { SpanOrder = order++ };
                             Patch(span, item, YongMuSlideTools.SpanProperties.Keys);
+                            ValidateStyle(span);
                             if (span.FontSize.HasValue) Range(span.FontSize.Value, 1, 1000, "fontSize");
                             if (span.Text == null || span.Text.Length > 50000) throw new ArgumentException("片段文本请使用最多 50000 字的字符串。");
                             Range(span.IsBold, 0, 1, "isBold"); Range(span.IsItalic, 0, 1, "isItalic"); Range(span.IsUnderline, 0, 1, "isUnderline");
                             if (span.ParagraphIndex < 0 || span.RunIndex < 0 || span.FormatVersion is not (null or "v2"))
                                 throw new ArgumentException("富文本索引从0开始，formatVersion 为 v2 或 null。");
-                            if (span.FontColor != null) ValidateColor(span.FontColor);
+                            if (span.FontColor != null) ValidatePaint(span.FontColor);
                             if (span.FontFamily != null && (string.IsNullOrWhiteSpace(span.FontFamily) || span.FontFamily.Length > 200)) throw new ArgumentException("字体名称为 1–200 字。");
                             element.RichTextSpans.Add(span);
                         }
-                        if (element.RichTextSpans.Count != 0) element.Content = string.Concat(element.RichTextSpans.Select(s => s.Text));
+                        element.Content = ComposeSpanContent(element.RichTextSpans, properties, previousContent);
                     }
                 }
             }
@@ -248,8 +302,10 @@ namespace ImageColorChanger.Services.Automation
             if (properties.ValueKind != JsonValueKind.Object) throw new ArgumentException("properties 必须是对象。");
             var names = allowed.ToHashSet(StringComparer.Ordinal);
             var mapped = ScalarProperties(target.GetType()).ToDictionary(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name));
+            var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var property in properties.EnumerateObject())
             {
+                if (!seen.Add(property.Name)) throw new ArgumentException($"字段{property.Name}重复。");
                 if (!names.Contains(property.Name) || !mapped.TryGetValue(property.Name, out var member)) throw new ArgumentException($"字段 {property.Name} 未接入编辑。");
                 object value = JsonSerializer.Deserialize(property.Value.GetRawText(), member.PropertyType);
                 if (value is double number && !double.IsFinite(number)) throw new ArgumentException("数字必须有限。");
@@ -271,7 +327,7 @@ namespace ImageColorChanger.Services.Automation
             if (string.IsNullOrWhiteSpace(element.FontFamily) || element.FontFamily.Length > 200) throw new ArgumentException("字体名称为 1–200 字。");
             if (element.TextAlign is not ("Left" or "Center" or "Right" or "Justify") || element.TextVerticalAlign is not ("Top" or "Middle" or "Bottom")) throw new ArgumentException("对齐方式无效。");
             Range(element.IsBold, 0, 1, "isBold"); Range(element.IsItalic, 0, 1, "isItalic"); Range(element.IsUnderline, 0, 1, "isUnderline");
-            ValidateColor(element.FontColor); ValidateColor(element.BackgroundColor); ValidateColor(element.BorderColor);
+            ValidatePaint(element.FontColor); ValidatePaint(element.BackgroundColor); ValidatePaint(element.BorderColor);
         }
         private static void ValidateSlide(Slide slide)
         {

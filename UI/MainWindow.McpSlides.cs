@@ -21,7 +21,12 @@ namespace ImageColorChanger.UI
     {
         private CanvasMcpSlideService _canvasMcpSlides;
         private CanvasMcpSlideService McpSlides => _canvasMcpSlides ??= new CanvasMcpSlideService(
-            () => new CanvasDbContext(DatabaseManagerService.GetDatabasePath()), CheckCanvasMcpSlideWrite, GetCanvasMcpSlideSize);
+            () => new CanvasDbContext(DatabaseManagerService.GetDatabasePath()), CheckCanvasMcpSlideWrite, GetCanvasMcpSlideSize,
+            () => { var access = CheckCanvasMcpAccountAccess(); return access.IsAllowed ? access.SessionId : null; },
+            (projectId, slideIds) => { if (_currentTextProject?.Id == projectId && _currentSlide != null && slideIds.Contains(_currentSlide.Id))
+                throw new InvalidOperationException("操作将删除当前打开页，请先切换页面再操作。"); },
+            new ImageColorChanger.Services.TextEditor.Rendering.SlideLayoutQualityService(CreateMcpDetachedTextBox),
+            () => { var access = CheckCanvasMcpAccountAccess(); return access.IsAllowed ? access.OwnerId : null; });
 
         private (double Width, double Height) GetCanvasMcpSlideSize()
         {
@@ -32,6 +37,9 @@ namespace ImageColorChanger.UI
         }
         private void CheckCanvasMcpSlideWrite(int projectId)
         {
+            _yongmuMcpRegistry.RequireCurrentCallAccess();
+            var access = CheckCanvasMcpAccountAccess();
+            if (!access.IsAllowed) throw new UnauthorizedAccessException(access.UserMessage);
             if (!IsPremiumFeatureAllowed(PremiumFeature.Slides)) throw new InvalidOperationException("幻灯片功能尚未启用。");
             if (projectId > 0 && _lockedProjectionProjectId == projectId &&
                 (_projectionManager?.IsProjectionActive == true || _isProjectionLocked))
@@ -45,9 +53,16 @@ namespace ImageColorChanger.UI
         }
         private IYongMuMcpModule CreateYongMuSlidesModule()
         {
-            var handlers = YongMuSlideTools.GetDefinitions().ToDictionary(d => d.Name,
+            var slideDefinitions = YongMuSlideTools.GetDefinitions();
+            var controlDefinitions = YongMuSlideControlTools.GetDefinitions();
+            var previewDefinitions = YongMuSlidePreviewTools.GetDefinitions();
+            var definitions = slideDefinitions.Concat(controlDefinitions).Concat(previewDefinitions).ToArray();
+            var handlers = slideDefinitions.ToDictionary(d => d.Name,
                 d => (Func<CanvasMcpToolCall, CancellationToken, Task<CanvasMcpToolResponse>>)ExecuteCanvasMcpSlideAsync);
-            return new YongMuMcpModule("slides", YongMuSlideTools.GetDefinitions(), handlers, PremiumFeature.Slides);
+            foreach (var definition in controlDefinitions) handlers.Add(definition.Name, ExecuteMcpSlideControlAsync);
+            foreach (var definition in previewDefinitions) handlers.Add(definition.Name, ExecuteMcpSlidePreviewAsync);
+            handlers["preview_slide"] = ExecuteMcpSlidePreviewAsync;
+            return new YongMuMcpModule("slides", definitions, handlers, PremiumFeature.Slides);
         }
         private async Task<CanvasMcpToolResponse> ExecuteCanvasMcpSlideAsync(CanvasMcpToolCall call, CancellationToken ct)
         {
@@ -61,30 +76,44 @@ namespace ImageColorChanger.UI
             if (call.Tool == "delete_slide" && _currentSlide?.Id == CanvasMcpArguments.GetRequiredInt32(call.Arguments, "slideId"))
                 return CanvasMcpToolResponse.Failure(call.Tool, "页面当前已打开，请先切换到其他页面再删除。", "active_slide");
             var data = await McpSlides.ExecuteAsync(call.Tool, call.Arguments, ct);
-            bool write = call.Tool is not ("list_slide_projects" or "get_slide_project" or "list_slides" or "get_slide_state");
+            bool write = call.Tool is not ("list_slide_projects" or "get_slide_project" or "list_slides" or "get_slide_state" or "get_slide_notice" or "get_slide_library_state" or "get_slide_edit_history" or "validate_slide_project");
             if (!write) return CanvasMcpToolResponse.Success(call.Tool, "已读取幻灯片状态", data);
+            var resultJson = JsonSerializer.SerializeToElement(data, CanvasMcpJsonRpcRouter.JsonOptions);
+            int refreshProjectId = resultJson.TryGetProperty("project", out var resultProject) && resultProject.TryGetProperty("project", out var projectScalars)
+                ? projectScalars.GetProperty("id").GetInt32() : projectId;
+            var finishing = await FinishMcpSlideWriteAsync(call, data, refreshProjectId, ct);
             bool synchronized = false; string refreshError = null;
             try
             {
-                LoadTextProjectsToTree();
-                if (_currentTextProject?.Id == projectId)
+                await LoadTextProjectsToTreeAsync(++_textProjectTreeLoadToken);
+                if (_currentTextProject?.Id == refreshProjectId)
                 {
-                    CheckCanvasMcpSlideWrite(projectId);
-                    _currentTextProject = await _textProjectService.LoadProjectAsync(projectId);
+                    CheckCanvasMcpSlideWrite(refreshProjectId);
+                    _currentTextProject = await _textProjectService.LoadProjectAsync(refreshProjectId);
                     await RefreshSlideList();
-                    if (_currentSlide != null && (call.Tool is "update_slide" or "apply_slide_elements") &&
-                        _currentSlide.Id == CanvasMcpArguments.GetRequiredInt32(call.Arguments, "slideId"))
+                    if (_currentSlide != null)
                     {
-                        CheckCanvasMcpSlideWrite(projectId);
+                        CheckCanvasMcpSlideWrite(refreshProjectId);
                         var current = await _textProjectService.GetSlideByIdAsync(_currentSlide.Id);
-                        await LoadSlide(current);
+                        if (current != null) await LoadSlide(current);
                     }
                     synchronized = true;
                 }
             }
             catch (Exception ex) { refreshError = ex.Message; }
-            return CanvasMcpToolResponse.Success(call.Tool, refreshError == null ? "幻灯片修改已保存" : "修改已保存，编辑器刷新尚未完成",
-                new { saved = true, result = data, editorSynchronized = synchronized, refreshError });
+            bool production = call.Tool is "create_slide_deck" or "finalize_slide_project";
+            bool reused = resultJson.TryGetProperty("reused", out var reuse) && reuse.GetBoolean();
+            bool constructionApplied = resultJson.TryGetProperty("constructionApplied", out var applied) && applied.GetBoolean();
+            bool targetCompleted = !reused || constructionApplied;
+            var responseData = new { saved = true, result = data, editorSynchronized = synchronized, refreshError,
+                thumbnails = finishing, productionComplete = production && targetCompleted && finishing.Completed && finishing.LayoutPassed && refreshError == null,
+                nextStep = production && targetCompleted && finishing.Completed && finishing.LayoutPassed ? "preview_slide_project" :
+                    refreshProjectId > 0 ? "读取get_slide_project的最新哈希，再finalize_slide_project；保留原项目，不重复创建。" : null };
+            if (!finishing.Completed || production && (!finishing.LayoutPassed || !targetCompleted))
+                return CanvasMcpToolResponse.Failure(call.Tool, reused ? "已复用同名项目，未覆盖原内容；请继续编辑后完成制作。" :
+                    "数据已保存，缩略图或排版收尾尚未完成，请按返回状态修正原项目，不重复新建。", "slide_finish_incomplete", responseData);
+            return CanvasMcpToolResponse.Success(call.Tool, refreshError == null ?
+                reused && !constructionApplied ? "已复用指定项目，未重复创建" : production ? "幻灯片已保存并生成全部缩略图" : "幻灯片修改已保存，缩略图已更新" : "修改已保存，编辑器刷新尚未完成", responseData);
         }
 
         private async Task<CanvasMcpToolResponse> OpenCanvasMcpSlideAsync(CanvasMcpToolCall call, CancellationToken ct)
@@ -112,44 +141,10 @@ namespace ImageColorChanger.UI
 
         private async Task<CanvasMcpToolResponse> PreviewCanvasMcpSlideAsync(CanvasMcpToolCall call, CancellationToken ct)
         {
-            var snapshot = await McpSlides.ReadSlideAsync(CanvasMcpArguments.GetRequiredInt32(call.Arguments, "projectId"),
-                CanvasMcpArguments.GetRequiredInt32(call.Arguments, "slideId"), ct);
-            var slide = snapshot.Slide;
-            if (slide.VideoBackgroundEnabled || slide.SplitMode >= 0)
-                return CanvasMcpToolResponse.Failure(call.Tool, "后台预览当前支持普通文本、静态背景与渐变；视频/分割页请在程序内查看。", "preview_mode_unavailable");
-            var size = GetCanvasMcpSlideSize();
-            var canvas = new WpfCanvas { Width = size.Width, Height = size.Height, ClipToBounds = true, Background = BuildSlideBackgroundBrush(slide) };
-            if (!string.IsNullOrWhiteSpace(slide.BackgroundImagePath))
-            {
-                var source = SkiaWpfHelper.LoadBitmapSource(slide.BackgroundImagePath) ?? throw new InvalidOperationException("背景图片读取失败。");
-                canvas.Background = new ImageBrush(source) { Stretch = Stretch.Fill };
-            }
-            try
-            {
-                foreach (var element in slide.Elements.OrderBy(e => e.ZIndex))
-                {
-                    ct.ThrowIfCancellationRequested();
-                    if (!string.IsNullOrEmpty(element.ComponentType))
-                        return CanvasMcpToolResponse.Failure(call.Tool, "该页面含动态组件，请在程序内查看完整效果。", "preview_component_unavailable");
-                    var box = new DraggableTextBox(element); box.HideDecorations();
-                    var font = FindFontFamilyByName(element.FontFamily); if (font != null) box.ApplyFontFamily(font);
-                    WpfCanvas.SetLeft(box, element.X); WpfCanvas.SetTop(box, element.Y); System.Windows.Controls.Panel.SetZIndex(box, element.ZIndex);
-                    canvas.Children.Add(box);
-                }
-                canvas.Measure(new System.Windows.Size(size.Width, size.Height));
-                canvas.Arrange(new Rect(0, 0, size.Width, size.Height)); canvas.UpdateLayout();
-                double scale = Math.Min(1, 1600 / Math.Max(size.Width, size.Height));
-                int width = Math.Max(1, (int)(size.Width * scale)), height = Math.Max(1, (int)(size.Height * scale));
-                var visual = new DrawingVisual();
-                using (var drawing = visual.RenderOpen()) drawing.DrawRectangle(new VisualBrush(canvas), null, new Rect(0, 0, width, height));
-                var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32); bitmap.Render(visual);
-                var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-                using var bytes = new MemoryStream(); encoder.Save(bytes);
-                return CanvasMcpToolResponse.Success(call.Tool, "已渲染目标页面（未切换主画面）", new CanvasMcpPreviewImage
-                { Width = width, Height = height, Base64Png = Convert.ToBase64String(bytes.ToArray()), Title = slide.Title, Saved = false,
-                    ExpectedStateSha256 = McpSlides.SlideHash(snapshot.Project, slide) });
-            }
-            finally { canvas.Children.Clear(); }
+            return await ExecuteMcpSlidePreviewAsync(call, ct);
+
         }
+
+
     }
 }

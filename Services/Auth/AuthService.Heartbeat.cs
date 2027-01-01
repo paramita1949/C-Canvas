@@ -105,7 +105,8 @@ namespace ImageColorChanger.Services
 #if DEBUG
                 System.Diagnostics.Trace.WriteLine($" [刷新] 尝试从服务器刷新账号信息...");
 #endif
-                var jsonContent = BuildTokenHardwarePayloadJson();
+                var requestIdentity = CaptureAuthRequest(out var jsonContent);
+                if (requestIdentity == null) return false;
                 var response = await PostJsonWithFailoverAsync(
                     HEARTBEAT_ENDPOINT,
                     jsonContent,
@@ -124,11 +125,11 @@ namespace ImageColorChanger.Services
                 var authResponse = DeserializeAuthResponse(responseContent);
                 if (authResponse == null || !authResponse.Success || !authResponse.Valid)
                 {
-                    HandleInvalidAuthResponse(authResponse, "账号验证失败", "刷新", allowLocalCacheFallback: false);
+                    ApplyAuthRequest(requestIdentity, () => HandleInvalidAuthResponse(authResponse, "账号验证失败", "刷新", allowLocalCacheFallback: false));
                     return false;
                 }
 
-                ApplyServerAuthData(authResponse.Data, source: "refresh", updateLastSuccessfulHeartbeat: false, persistLocalCache: true);
+                if (!ApplyAuthRequest(requestIdentity, () => ApplyServerAuthData(authResponse.Data, source: "refresh", updateLastSuccessfulHeartbeat: false, persistLocalCache: true))) return false;
 
 #if DEBUG
                 System.Diagnostics.Trace.WriteLine($" [刷新] 成功，剩余{RemainingDays}天，解绑{_resetDeviceCount}次");
@@ -172,7 +173,8 @@ namespace ImageColorChanger.Services
 #if DEBUG
                 System.Diagnostics.Trace.WriteLine($" [通知心跳] 开始检查通知更新...");
 #endif
-                var jsonContent = BuildTokenHardwarePayloadJson();
+                var requestIdentity = CaptureAuthRequest(out var jsonContent);
+                if (requestIdentity == null) return;
                 const int maxAttempts = 2;
                 const int requestTimeoutSeconds = 30;
                 HttpResponseMessage response = null;
@@ -276,7 +278,7 @@ namespace ImageColorChanger.Services
                     return;
                 }
 
-                ApplyServerAuthData(authResponse.Data, source: "notice-heartbeat", updateLastSuccessfulHeartbeat: false, persistLocalCache: false);
+                if (!ApplyAuthRequest(requestIdentity, () => ApplyServerAuthData(authResponse.Data, source: "notice-heartbeat", updateLastSuccessfulHeartbeat: false, persistLocalCache: false))) return;
 
 #if DEBUG
                 string successUrl = $"{_authApiClient.CurrentApiBaseUrl}{HEARTBEAT_ENDPOINT}";
@@ -318,12 +320,14 @@ namespace ImageColorChanger.Services
                 return;
             }
 
+            var requestIdentity = CaptureAuthRequest(out var jsonContent);
+            if (requestIdentity == null) return;
+
             try
             {
 #if DEBUG
                 System.Diagnostics.Trace.WriteLine($" [心跳] 开始心跳检查... (当前时间: {DateTime.Now:HH:mm:ss})");
 #endif
-                var jsonContent = BuildTokenHardwarePayloadJson();
                 var response = await PostJsonWithFailoverAsync(HEARTBEAT_ENDPOINT, jsonContent, timeoutSeconds: 20);
 
                 if (response == null)
@@ -338,11 +342,12 @@ namespace ImageColorChanger.Services
                 var authResponse = DeserializeAuthResponse(responseContent);
                 if (authResponse == null || !authResponse.Success || !authResponse.Valid)
                 {
-                    bool keepUsingLocalCache = HandleInvalidAuthResponse(
+                    bool keepUsingLocalCache = false;
+                    ApplyAuthRequest(requestIdentity, () => keepUsingLocalCache = HandleInvalidAuthResponse(
                         authResponse,
                         "账号已失效",
                         "心跳",
-                        allowLocalCacheFallback: true);
+                        allowLocalCacheFallback: true));
                     if (keepUsingLocalCache)
                     {
                         return;
@@ -369,7 +374,7 @@ namespace ImageColorChanger.Services
                 }
 #endif
 
-                ApplyServerAuthData(authResponse.Data, source: "heartbeat", updateLastSuccessfulHeartbeat: true, persistLocalCache: true);
+                if (!ApplyAuthRequest(requestIdentity, () => ApplyServerAuthData(authResponse.Data, source: "heartbeat", updateLastSuccessfulHeartbeat: true, persistLocalCache: true))) return;
 
 #if DEBUG
                 var nextHeartbeat = DateTime.Now.Add(AUTH_HEARTBEAT_INTERVAL);
@@ -379,36 +384,39 @@ namespace ImageColorChanger.Services
             }
             catch (Exception ex)
             {
-                var offlineBaseline = ResolveOfflineBaselineTime();
-                var offlineDecision = _authHeartbeatPolicy.EvaluateOffline(offlineBaseline, DateTime.Now, MAX_OFFLINE_DAYS);
-                if (offlineDecision.Exceeded)
+                ApplyAuthRequest(requestIdentity, () =>
                 {
-                    AuthFailureLogger.Log("heartbeat", "offline_timeout", ex.Message);
+                    var offlineBaseline = ResolveOfflineBaselineTime();
+                    var offlineDecision = _authHeartbeatPolicy.EvaluateOffline(offlineBaseline, DateTime.Now, MAX_OFFLINE_DAYS);
+                    if (offlineDecision.Exceeded)
+                    {
+                        AuthFailureLogger.Log("heartbeat", "offline_timeout", ex.Message);
 #if DEBUG
-                    System.Diagnostics.Trace.WriteLine($" [AuthService] 离线基准时间: {offlineBaseline:O}");
-                    System.Diagnostics.Trace.WriteLine($" [AuthService] 离线时间超过 {MAX_OFFLINE_DAYS} 天，强制退出");
+                        System.Diagnostics.Trace.WriteLine($" [AuthService] 离线基准时间: {offlineBaseline:O}");
+                        System.Diagnostics.Trace.WriteLine($" [AuthService] 离线时间超过 {MAX_OFFLINE_DAYS} 天，强制退出");
 #endif
+                        Logout();
+                        RaiseUiMessage(
+                            "离线时间过长",
+                            $"账号已离线超过 {MAX_OFFLINE_DAYS} 天，请重新联网登录验证。",
+                            UiMessageLevel.Warning);
+                        return;
+                    }
+
+                    if (CanUseProjection())
+                    {
+#if DEBUG
+                        System.Diagnostics.Trace.WriteLine($" [AuthService] 本地缓存有效，允许离线使用");
+#endif
+                        return;
+                    }
+
+#if DEBUG
+                    System.Diagnostics.Trace.WriteLine($" [AuthService] 心跳网络异常且本地缓存已过期");
+#endif
+                    AuthFailureLogger.Log("heartbeat", "network_error_and_local_cache_expired", ex.Message);
                     Logout();
-                    RaiseUiMessage(
-                        "离线时间过长",
-                        $"账号已离线超过 {MAX_OFFLINE_DAYS} 天，请重新联网登录验证。",
-                        UiMessageLevel.Warning);
-                    return;
-                }
-
-                if (CanUseProjection())
-                {
-#if DEBUG
-                    System.Diagnostics.Trace.WriteLine($" [AuthService] 本地缓存有效，允许离线使用");
-#endif
-                    return;
-                }
-
-#if DEBUG
-                System.Diagnostics.Trace.WriteLine($" [AuthService] 心跳网络异常且本地缓存已过期");
-#endif
-                AuthFailureLogger.Log("heartbeat", "network_error_and_local_cache_expired", ex.Message);
-                Logout();
+                });
             }
         }
 

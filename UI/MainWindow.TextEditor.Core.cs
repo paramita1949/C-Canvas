@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -651,6 +651,9 @@ namespace ImageColorChanger.UI
         /// </summary>
         private void CloseTextEditor()
         {
+            foreach (var media in EditorCanvas.Children.OfType<MediaElement>().ToList())
+                ReleaseSlideBackgroundVideo(media);
+            HideBibleVersePopupIfVisible();
             //System.Diagnostics.Debug.WriteLine(" [CloseTextEditor] 开始关闭文本编辑器");
 
             _currentTextProject = null;
@@ -676,37 +679,46 @@ namespace ImageColorChanger.UI
         public async Task<bool> AutoExitTextEditorIfNeededAsync()
         {
             if (TextEditorPanel.Visibility == Visibility.Visible && _currentTextProject != null)
-            {
-                //System.Diagnostics.Debug.WriteLine(" 检测到文本编辑器模式，自动退出...");
-                
-                // 检查是否有未保存的更改
-                if (BtnSaveTextProject.Background is SolidColorBrush brush && brush.Color == Colors.LightGreen)
-                {
-                    //System.Diagnostics.Debug.WriteLine(" 有未保存的更改，自动保存");
-                    var saveResult = await SaveTextEditorStateAsync(
-                        Services.TextEditor.Application.Models.SaveTrigger.AutoExit,
-                        _textBoxes,
-                        persistAdditionalState: true,
-                        saveThumbnail: false);
-                    if (!saveResult.Succeeded)
-                    {
-                        WpfMessageBox.Show(
-                            $"自动保存失败，已取消退出：{saveResult.Exception?.Message}",
-                            "保存失败",
-                            MessageBoxButton.OK,
-                            MessageBoxImage.Warning);
-                        return false;
-                    }
-
-                    BtnSaveTextProject.Background = new SolidColorBrush(Colors.White);
-                }
-                
-                // 关闭文本编辑器
-                CloseTextEditor();
-                //System.Diagnostics.Debug.WriteLine(" 已自动退出文本编辑器");
-                return true;
-            }
+                return await CloseSlideProjectWithSaveAsync(saveChanges: true);
             return false;
+        }
+
+        // Shared Task path: an automation caller never displays a second save prompt or discards edits.
+        private bool _slideProjectCloseInProgress;
+        private Services.TextEditor.Application.Models.TextEditorSaveResult _lastSlideProjectCloseSaveResult;
+        private async Task<bool> CloseSlideProjectWithSaveAsync(bool saveChanges, Action verifyTarget = null)
+        {
+            if (_slideProjectCloseInProgress) return false;
+            _slideProjectCloseInProgress = true;
+            _lastSlideProjectCloseSaveResult = null;
+            var project = _currentTextProject; var slide = _currentSlide;
+            string account = _authService?.Username;
+            long? authenticationRevision = _authService?.AuthenticationRevision;
+            bool windowEnabled = IsEnabled;
+            try
+            {
+                if (_textBoxes.Any(b => b.IsInEditMode) || _isSwitchingSlide) return false;
+                verifyTarget?.Invoke();
+                bool dirty = BtnSaveTextProject?.Background is SolidColorBrush dirtyBrush && dirtyBrush.Color == Colors.LightGreen;
+                if (dirty)
+                {
+                    if (!saveChanges) return false;
+                    // Freeze local interaction only for the awaited native save; no project/page substitution.
+                    IsEnabled = false;
+                    var saved = await SaveTextEditorStateAsync(Services.TextEditor.Application.Models.SaveTrigger.AutoExit,
+                        _textBoxes, persistAdditionalState: true, saveThumbnail: true);
+                    _lastSlideProjectCloseSaveResult = saved;
+                    if (!saved.Succeeded) return false;
+                }
+                if (!ReferenceEquals(project, _currentTextProject) || !ReferenceEquals(slide, _currentSlide) ||
+                    account != _authService?.Username || authenticationRevision != _authService?.AuthenticationRevision ||
+                    _isSwitchingSlide || _textBoxes.Any(b => b.IsInEditMode)) return false;
+                verifyTarget?.Invoke();
+                if (dirty) BtnSaveTextProject.Background = new SolidColorBrush(Colors.White);
+                CloseTextEditor();
+                return _currentTextProject == null && _currentSlide == null;
+            }
+            finally { IsEnabled = windowEnabled; _slideProjectCloseInProgress = false; }
         }
 
         /// <summary>

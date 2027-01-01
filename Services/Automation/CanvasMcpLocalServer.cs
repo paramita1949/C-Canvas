@@ -23,6 +23,7 @@ namespace ImageColorChanger.Services.Automation
         private readonly CanvasMcpServerOptions _options;
         private readonly CanvasMcpJsonRpcRouter _jsonRpcRouter;
         private readonly Func<IReadOnlyList<CanvasMcpToolDefinition>> _getTools;
+        private readonly Func<bool> _authorizeAccount;
         private TcpListener _listener;
         private CancellationTokenSource _cancellationTokenSource;
         private Task _acceptLoopTask;
@@ -31,11 +32,12 @@ namespace ImageColorChanger.Services.Automation
         public CanvasMcpLocalServer(
             Func<CanvasMcpToolCall, CancellationToken, Task<CanvasMcpToolResponse>> executeToolAsync,
             CanvasMcpServerOptions options = null,
-            Func<IReadOnlyList<CanvasMcpToolDefinition>> getTools = null)
+            Func<IReadOnlyList<CanvasMcpToolDefinition>> getTools = null, Func<bool> authorizeAccount = null)
         {
             _executeToolAsync = executeToolAsync ?? throw new ArgumentNullException(nameof(executeToolAsync));
             _options = options ?? CanvasMcpServerOptions.FromEnvironment();
             _getTools = getTools ?? CanvasMcpToolCatalog.GetToolDefinitions;
+            _authorizeAccount = authorizeAccount;
             _jsonRpcRouter = new CanvasMcpJsonRpcRouter(_executeToolAsync, _getTools);
         }
 
@@ -50,6 +52,7 @@ namespace ImageColorChanger.Services.Automation
             {
                 return false;
             }
+            RequireAccount();
 
             if (_options.BindAddress == null ||
                 !IPAddress.IsLoopback(_options.BindAddress) && !CanvasMcpServerOptions.IsPrivateAddress(_options.BindAddress))
@@ -116,6 +119,7 @@ namespace ImageColorChanger.Services.Automation
                 {
                     var request = await ReadRequestAsync(stream, timeout.Token).ConfigureAwait(false);
                     var (statusCode, responseJson) = await RouteAsync(request, timeout.Token).ConfigureAwait(false);
+                    RequireAccount();
                     await WriteResponseAsync(stream, statusCode, responseJson, timeout.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) { }
@@ -141,6 +145,7 @@ namespace ImageColorChanger.Services.Automation
             CanvasMcpHttpRequest request,
             CancellationToken cancellationToken)
         {
+            RequireAccount();
             if (request.Method == "GET" && request.Path == "/mcp/health")
             {
                 return (200, JsonSerializer.Serialize(
@@ -252,7 +257,9 @@ namespace ImageColorChanger.Services.Automation
                     continue;
                 }
 
-                headers[line.Substring(0, colonIndex).Trim()] = line.Substring(colonIndex + 1).Trim();
+                string headerName = line.Substring(0, colonIndex).Trim();
+                if (!headers.TryAdd(headerName, line.Substring(colonIndex + 1).Trim()))
+                    throw new McpHttpException(400, "HTTP 请求头存在重复字段。");
             }
 
             string authority = $"{_options.BindAddress}:{Port}";
@@ -267,6 +274,7 @@ namespace ImageColorChanger.Services.Automation
             if (!headers.TryGetValue("Authorization", out string authorization) ||
                 !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(authorization), expected))
                 throw new McpHttpException(401, "需要有效的 MCP 访问令牌。");
+            RequireAccount();
             if (headers.ContainsKey("Transfer-Encoding"))
                 throw new McpHttpException(400, "请使用带 Content-Length 的 JSON 请求。");
 
@@ -311,6 +319,13 @@ namespace ImageColorChanger.Services.Automation
                 Path = path,
                 Body = body
             };
+        }
+        private void RequireAccount()
+        {
+            bool allowed;
+            try { allowed = _authorizeAccount?.Invoke() == true; }
+            catch { allowed = false; }
+            if (!allowed) throw new McpHttpException(403, "当前登录会话未授权 MCP，请在程序内登录后重新连接。");
         }
 
         private static bool EndsWithHeaderTerminator(MemoryStream stream)

@@ -29,23 +29,38 @@ namespace ImageColorChanger.Services.Automation
     public sealed class CanvasMcpUiActionService
     {
         public static readonly DependencyProperty RequiredFeaturesProperty = DependencyProperty.RegisterAttached("CanvasMcpRequiredFeatures", typeof(PremiumFeature[]), typeof(CanvasMcpUiActionService), new PropertyMetadata(null));
+        public static readonly DependencyProperty RequiredModuleProperty = DependencyProperty.RegisterAttached("RequiredModule", typeof(string), typeof(CanvasMcpUiActionService), new PropertyMetadata(null));
+        public static void SetRequiredModule(DependencyObject target, string module) => target.SetValue(RequiredModuleProperty, module);
+        public static string GetRequiredModule(DependencyObject target) => (string)target.GetValue(RequiredModuleProperty);
         public static void SetRequiredFeatures(DependencyObject target, params PremiumFeature[] features) => target.SetValue(RequiredFeaturesProperty, features.Distinct().ToArray());
         private sealed class Identity { public string Id { get; } = Guid.NewGuid().ToString("N"); }
         private sealed record Target(WeakReference<FrameworkElement> Element, WeakReference<WpfWindow> Window, string Scope);
         private sealed class Operation
         {
             public string Id = Guid.NewGuid().ToString("N"), ControlId, Phase = "queued", Error;
+            public string AccountSessionId;
             public bool? ValueApplied; public DateTime Created = DateTime.UtcNow;
         }
         private readonly Func<IReadOnlyList<WpfWindow>> _windows;
         private readonly Func<PremiumFeature, FeatureGateResult> _authorize;
         private readonly Func<object> _context;
         private readonly Func<bool> _canWrite;
+        private readonly Func<object> _businessCoverage;
+        private readonly Func<string> _sessionIdentity;
+        private readonly Func<string, bool> _moduleEnabled;
         private readonly ConditionalWeakTable<DependencyObject, Identity> _identities = new();
         private readonly Dictionary<string, Target> _targets = new(StringComparer.Ordinal);
         private readonly Dictionary<string, Operation> _operations = new(StringComparer.Ordinal);
-        public CanvasMcpUiActionService(Func<IReadOnlyList<WpfWindow>> windows, Func<PremiumFeature, FeatureGateResult> authorize, Func<object> context, Func<bool> canWrite = null)
-        { _canWrite = canWrite; _windows = windows; _authorize = authorize; _context = context; }
+        public CanvasMcpUiActionService(Func<IReadOnlyList<WpfWindow>> windows, Func<PremiumFeature, FeatureGateResult> authorize, Func<object> context, Func<bool> canWrite = null, Func<object> businessCoverage = null,
+            Func<string> sessionIdentity = null, Func<string, bool> moduleEnabled = null)
+        { _canWrite = canWrite; _businessCoverage = businessCoverage; _sessionIdentity = sessionIdentity; _moduleEnabled = moduleEnabled; _windows = windows; _authorize = authorize; _context = context; }
+        private string RequireSession()
+        {
+            string session = _sessionIdentity?.Invoke();
+            if (string.IsNullOrWhiteSpace(session)) throw new UnauthorizedAccessException("请先登录后使用 MCP。");
+            return session;
+        }
+        private bool ModulesAllowed(string scope, string key) => CanvasMcpUiManifest.RequiredModules(scope, key).All(module => _moduleEnabled?.Invoke(module) == true);
         private string Id(DependencyObject item) => _identities.GetValue(item, _ => new Identity()).Id;
         private static string Short(string text, int max = 200) => string.IsNullOrEmpty(text) ? "" : text[..Math.Min(max, text.Length)];
         private static string Label(object item)
@@ -96,6 +111,7 @@ namespace ImageColorChanger.Services.Automation
             var seen = new HashSet<DependencyObject>(ReferenceEqualityComparer.Instance);
             while (current != null && seen.Add(current))
             {
+                if (GetRequiredModule(current) is string module && !string.IsNullOrWhiteSpace(module)) parts.Add("@module:" + module);
                 if (current.GetValue(RequiredFeaturesProperty) is PremiumFeature[] requirements)
                     foreach (var feature in requirements) parts.Add("@feature:" + feature);
                 if (current is UserControl user) parts.Add(user.GetType().Name);
@@ -152,69 +168,104 @@ namespace ImageColorChanger.Services.Automation
             ToggleButton toggle => toggle.IsChecked, MenuItem menu when menu.IsCheckable => menu.IsChecked, _ => null };
         private object Describe(FrameworkElement element, WpfWindow window, string scope)
         {
+            string session = RequireSession();
             bool sensitive = CanvasMcpUiManifest.IsSensitive(scope, element.Name, SensitivityType(element));
-            var declaration = CanvasMcpUiManifest.GetDeclarations().FirstOrDefault(d => d.Name.Length > 0 && d.Name == element.Name && scope.Contains(d.Owner.Split('.').Last(), StringComparison.Ordinal));
+            var declaration = CanvasMcpUiManifest.GetDeclarations().FirstOrDefault(d => d.Name.Length > 0 && d.Name == element.Name && scope.Contains(d.Owner.Split('/')[0].Split('.').Last(), StringComparison.Ordinal));
             string key = element.Name + "/" + declaration?.Handler;
             var features = CanvasMcpUiManifest.Features(scope, key);
             var access = features.Select(CheckAccess).ToArray();
-            bool readable = !sensitive && access.All(a => a.IsAllowed);
+            bool identified = !string.IsNullOrWhiteSpace(element.Name) || scope.Contains("@module:", StringComparison.Ordinal);
+            bool readable = identified && !sensitive && access.All(a => a.IsAllowed) && ModulesAllowed(scope, key);
             bool enabled = element.IsEnabled && window.IsEnabled; bool visible = element.IsVisible && window.IsVisible;
             var state = new
             { id = Id(element), windowId = Id(window), owner = scope, name = element.Name, type = element.GetType().Name,
                 module = CanvasMcpUiManifest.Module(scope, key), label = !readable ? declaration?.Label ?? element.Name : (Label(element).Length > 0 ? Label(element) : declaration?.Label ?? element.Name),
-                enabled, visible, readable, manual = sensitive, valueKind = Kind(element), value = readable ? Value(element) : null,
+                enabled, visible, readable, manual = sensitive, accountSessionHash = CanvasMcpActionArguments.Hash(session), valueKind = Kind(element), value = readable ? Value(element) : null,
                 readOnly = element is WpfTextBox box && box.IsReadOnly,
                 minimum = element is Slider slider ? (double?)slider.Minimum : null, maximum = element is Slider range ? (double?)range.Maximum : null,
                 options = !readable ? null : element is Selector selector ? selector.Items.Cast<object>().Select((item, index) => new { index, label = Label(item) }).ToArray() : null,
                 hasSubmenu = element is MenuItem menu && menu.HasItems,
                 requiredFeatures = features.Select(f => f.ToString()).ToArray(), authorization = access,
-                callable = !sensitive && enabled && visible && access.All(a => a.IsAllowed),
+                callable = readable && enabled && visible,
                 businessContext = _context() };
             return new { state, stateSha256 = CanvasMcpActionArguments.Hash(state) };
         }
-        public object Windows() => _windows().Select(window => new { id = Id(window), type = window.GetType().Name, title = window.Title,
-            visible = window.IsVisible, enabled = window.IsEnabled, requiresUser = CanvasMcpUiManifest.IsAccountSurface(window.GetType().Name) }).ToArray();
+        public object Windows()
+        {
+            RequireSession();
+            return _windows().Where(window => !CanvasMcpUiManifest.IsAccountSurface(window.GetType().Name)).Select(window => new
+            { id = Id(window), type = window.GetType().Name, title = window.Title, visible = window.IsVisible, enabled = window.IsEnabled, requiresUser = false }).ToArray();
+        }
         public object Actions(JsonElement args)
         {
+            RequireSession();
             Collect(); string query = CanvasMcpArguments.GetOptionalString(args, "query"), module = CanvasMcpArguments.GetOptionalString(args, "module"), windowId = CanvasMcpArguments.GetOptionalString(args, "windowId");
             int offset = CanvasMcpActionArguments.OptionalInt(args, "offset", 0, 0, int.MaxValue), limit = CanvasMcpActionArguments.OptionalInt(args, "limit", 100, 1, 200);
             var rows = _targets.Select(pair =>
             { pair.Value.Element.TryGetTarget(out var element); pair.Value.Window.TryGetTarget(out var window); return element == null || window == null ? (JsonElement?)null : JsonSerializer.SerializeToElement(Describe(element, window, pair.Value.Scope), CanvasMcpJsonRpcRouter.JsonOptions); })
-                .Where(row => row.HasValue).Select(row => row.Value).Where(row => (module.Length == 0 || row.GetProperty("state").GetProperty("module").GetString() == module) &&
+                .Where(row => row.HasValue).Select(row => row.Value).Where(row => row.GetProperty("state").GetProperty("readable").GetBoolean() && (module.Length == 0 || row.GetProperty("state").GetProperty("module").GetString() == module) &&
                     (windowId.Length == 0 || row.GetProperty("state").GetProperty("windowId").GetString() == windowId) &&
                     (query.Length == 0 || row.GetProperty("state").GetProperty("label").GetString().Contains(query, StringComparison.OrdinalIgnoreCase) || row.GetProperty("state").GetProperty("name").GetString().Contains(query, StringComparison.OrdinalIgnoreCase))).OrderBy(row => row.GetProperty("state").GetProperty("id").GetString(), StringComparer.Ordinal).ToArray();
             return new { actions = rows.Skip(offset).Take(limit).ToArray(), total = rows.Length, offset, nextOffset = offset + limit < rows.Length ? (int?)(offset + limit) : null };
         }
-        public object Control(string id) { var target = Resolve(id); return Describe(target.Element, target.Window, target.Scope); }
+        public object Control(string id)
+        {
+            RequireSession(); var target = Resolve(id);
+            if (CanvasMcpUiManifest.IsSensitive(target.Scope, target.Element.Name, SensitivityType(target.Element)) || !ModulesAllowed(target.Scope, target.Element.Name))
+                throw new UnauthorizedAccessException("该控件需在本地界面操作或开放对应模块。");
+            return Describe(target.Element, target.Window, target.Scope);
+        }
         public object Declarations(JsonElement args)
         {
+            RequireSession();
             string module = CanvasMcpArguments.GetOptionalString(args, "module"), query = CanvasMcpArguments.GetOptionalString(args, "query");
             int offset = CanvasMcpActionArguments.OptionalInt(args, "offset", 0, 0, int.MaxValue), limit = CanvasMcpActionArguments.OptionalInt(args, "limit", 100, 1, 200);
-            var rows = CanvasMcpUiManifest.GetDeclarations().Where(d => (module.Length == 0 || d.Module == module) &&
+            var rows = CanvasMcpUiManifest.GetDeclarations().Where(d => !d.Manual && !CanvasMcpUiManifest.IsSensitive(d.Owner, d.Name, d.Type) &&
+                ModulesAllowed(d.Owner, d.Name + "/" + d.Handler) && CanvasMcpUiManifest.Features(d.Owner, d.Name + "/" + d.Handler).All(feature => CheckAccess(feature).IsAllowed) && (module.Length == 0 || d.Module == module) &&
                 (query.Length == 0 || (d.Label + d.Name + d.Handler).Contains(query, StringComparison.OrdinalIgnoreCase))).ToArray();
             return new { declarations = rows.Skip(offset).Take(limit).ToArray(), total = rows.Length, offset, nextOffset = offset + limit < rows.Length ? (int?)(offset + limit) : null,
                 note = "声明项不是运行时控件id；先打开对应功能，再get_ui_actions读取真实id。账号及凭据项由用户操作。" };
         }
         public object Coverage()
         {
-            var rows = CanvasMcpUiManifest.GetDeclarations();
-            return new { sourceCount = rows.Select(d => d.Source).Distinct().Count(), declarations = rows.Count,
+            RequireSession();
+            var rows = CanvasMcpUiManifest.GetDeclarations().Where(d => !d.Manual && !CanvasMcpUiManifest.IsSensitive(d.Owner, d.Name, d.Type) &&
+                ModulesAllowed(d.Owner, d.Name + "/" + d.Handler) && CanvasMcpUiManifest.Features(d.Owner, d.Name + "/" + d.Handler).All(feature => CheckAccess(feature).IsAllowed)).ToArray();
+            return new { sourceCount = rows.Select(d => d.Source).Distinct().Count(), declarations = rows.Length,
                 modules = rows.GroupBy(d => d.Module).Select(group => new { module = group.Key, count = group.Count() }).ToArray(),
                 standard = rows.Count(d => new[] { "Button", "ToggleButton", "RadioButton", "CheckBox", "MenuItem", "TextBox", "Slider", "ComboBox", "ListBox", "ListView", "TabControl", "DataGrid" }.Contains(d.Type) && !d.Manual),
                 manual = rows.Count(d => d.Manual || d.Type == "PasswordBox"),
                 customEvents = rows.Count(d => !new[] { "Button", "ToggleButton", "RadioButton", "CheckBox", "MenuItem", "TextBox", "PasswordBox", "Slider", "ComboBox", "ListBox", "ListView", "TabControl", "DataGrid" }.Contains(d.Type)),
-                note = "全界面声明目录已覆盖；标准按钮/菜单/参数由通用适配调用，动态窗口按运行时发现。自定义鼠标事件不伪装成按钮；需使用直接业务接口或本地交互。调用原事件不等于异步业务已完成。" };
+                slideBusinessCoverage = _businessCoverage?.Invoke(), businessCompletionVerified = false,
+                note = "声明数量仅统计界面入口；幻灯片业务覆盖另按实际工具和字段检查。动态窗口按运行时发现，调用原事件不等于异步业务已完成。" };
         }
         private void Validate(FrameworkElement element, WpfWindow window, string scope, JsonElement args)
         {
+            RequireSession();
+            scope = Scope(element, window);
+            if (string.IsNullOrWhiteSpace(element.Name) && !scope.Contains("@module:", StringComparison.Ordinal))
+                throw new UnauthorizedAccessException("该控件尚未声明功能归属，请在本地界面操作。");
             if (_canWrite?.Invoke() == false) throw new InvalidOperationException("模块设置已更改，界面写操作已停用。");
+            if (!ModulesAllowed(scope, element.Name + "/" + CanvasMcpUiManifest.GetDeclarations().FirstOrDefault(d => d.Name == element.Name && scope.Contains(d.Owner.Split('/')[0].Split('.').Last(), StringComparison.Ordinal))?.Handler))
+                throw new UnauthorizedAccessException("对应功能模块已关闭。");
             if (CanvasMcpUiManifest.IsSensitive(scope, element.Name, SensitivityType(element))) throw new InvalidOperationException("账号或凭据控件需要用户在程序内操作。");
             if (!element.IsEnabled || !window.IsEnabled || !element.IsVisible || !window.IsVisible) throw new InvalidOperationException("控件当前未显示或已禁用，请先打开对应功能并核对账号权限。");
-            foreach (var feature in CanvasMcpUiManifest.Features(scope, element.Name + "/" + CanvasMcpUiManifest.GetDeclarations().FirstOrDefault(d => d.Name == element.Name && scope.Contains(d.Owner.Split('.').Last(), StringComparison.Ordinal))?.Handler))
+            foreach (var feature in CanvasMcpUiManifest.Features(scope, element.Name + "/" + CanvasMcpUiManifest.GetDeclarations().FirstOrDefault(d => d.Name == element.Name && scope.Contains(d.Owner.Split('/')[0].Split('.').Last(), StringComparison.Ordinal))?.Handler))
             { var access = CheckAccess(feature); if (!access.IsAllowed) throw new InvalidOperationException(access.UserMessage); }
             var snapshot = JsonSerializer.SerializeToElement(Describe(element, window, scope), CanvasMcpJsonRpcRouter.JsonOptions);
             if (!string.Equals(CanvasMcpArguments.GetRequiredString(args, "expectedStateSha256"), snapshot.GetProperty("stateSha256").GetString(), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("控件或业务上下文已变化，请重新读取后操作。");
+        }
+        private void RecheckTargetPermissions(FrameworkElement element, WpfWindow window)
+        {
+            RequireSession();
+            string scope = Scope(element, window);
+            var declaration = CanvasMcpUiManifest.GetDeclarations().FirstOrDefault(d => d.Name.Length > 0 && d.Name == element.Name &&
+                scope.Contains(d.Owner.Split('/')[0].Split('.').Last(), StringComparison.Ordinal));
+            string key = element.Name + "/" + declaration?.Handler;
+            if (_canWrite?.Invoke() != true || !ModulesAllowed(scope, key) ||
+                CanvasMcpUiManifest.Features(scope, key).Any(feature => !CheckAccess(feature).IsAllowed))
+                throw new UnauthorizedAccessException("对应模块或功能许可已变化。");
         }
         private FeatureGateResult CheckAccess(PremiumFeature feature)
         {
@@ -280,22 +331,32 @@ namespace ImageColorChanger.Services.Automation
             element.SetCurrentValue(property, requested); BindingOperations.GetBindingExpression(element, property)?.UpdateSource();
             return Equals(element.GetValue(property), requested);
         }
-        public object Queue(JsonElement args, bool setValue, CancellationToken ct)
+        public object Queue(JsonElement args, bool setValue, CancellationToken ct, string expectedSessionId = null, Action recheck = null)
         {
             ct.ThrowIfCancellationRequested(); CanvasMcpActionArguments.Confirm(args);
+            recheck?.Invoke();
+            string originalSession = expectedSessionId ?? RequireSession();
+            if (RequireSession() != originalSession) throw new UnauthorizedAccessException("登录会话已变化。");
             string id = CanvasMcpArguments.GetRequiredString(args, "id"); var target = Resolve(id); Validate(target.Element, target.Window, target.Scope, args);
             if (setValue && !args.TryGetProperty("value", out _)) throw new ArgumentException("缺少value。");
             if (_operations.Count >= 64) throw new InvalidOperationException("操作记录已达上限，请等待旧记录过期。");
-            var operation = new Operation { ControlId = id }; _operations.Add(operation.Id, operation);
+            var operation = new Operation { ControlId = id, AccountSessionId = originalSession }; _operations.Add(operation.Id, operation);
             var frozen = args.Clone(); var elementRef = new WeakReference<FrameworkElement>(target.Element); var windowRef = new WeakReference<WpfWindow>(target.Window);
             target.Element.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
                 try
                 {
                     ct.ThrowIfCancellationRequested();
+                    recheck?.Invoke();
+                    if (RequireSession() != operation.AccountSessionId) throw new UnauthorizedAccessException("登录会话已变化。");
                     if (!elementRef.TryGetTarget(out var element) || !windowRef.TryGetTarget(out var window) || !_windows().Contains(window)) throw new InvalidOperationException("控件已关闭。");
                     Validate(element, window, target.Scope, frozen); operation.Phase = "dispatching";
+                    ct.ThrowIfCancellationRequested(); recheck?.Invoke();
+                    RecheckTargetPermissions(element, window);
                     if (setValue) operation.ValueApplied = SetValue(element, frozen.GetProperty("value")); else Click(element);
+                    recheck?.Invoke();
+                    RecheckTargetPermissions(element, window);
+                    if (RequireSession() != operation.AccountSessionId) throw new UnauthorizedAccessException("登录会话已变化。");
                     operation.Phase = "dispatched";
                 }
                 catch (OperationCanceledException) { operation.Phase = "cancelled"; }
@@ -307,6 +368,6 @@ namespace ImageColorChanger.Services.Automation
             valueApplied = operation.ValueApplied, errorType = operation.Error, businessCompletionVerified = false,
             note = "排队和dispatched表示原界面入口已调用；异步保存/设备/识别需读取业务状态或预览确认，原生文件选择与账号对话框由用户完成。" };
         public object GetOperation(string id)
-        { Collect(); if (!_operations.TryGetValue(id, out var operation)) throw new ArgumentException("操作记录不存在或已过期。"); return new { operation = OperationState(operation), windows = Windows() }; }
+        { string session = RequireSession(); Collect(); if (!_operations.TryGetValue(id, out var operation) || operation.AccountSessionId != session) throw new ArgumentException("操作记录不存在或已过期。"); return new { operation = OperationState(operation), windows = Windows() }; }
     }
 }

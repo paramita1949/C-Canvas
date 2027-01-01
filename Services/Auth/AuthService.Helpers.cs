@@ -25,16 +25,26 @@ namespace ImageColorChanger.Services
 
         private void SetAuthenticatedIdentity(string username, string token)
         {
-            _username = username;
-            _token = token;
-            _isAuthenticated = true;
+            lock (_authenticationStateGate)
+            {
+                System.Threading.Interlocked.Increment(ref _authenticationRevision);
+                _verifiedLicenseSubjectId = null;
+                _username = username;
+                _token = token;
+                _isAuthenticated = true;
+            }
         }
 
         private void ClearAuthenticatedIdentity()
         {
-            _isAuthenticated = false;
-            _username = null;
-            _token = null;
+            lock (_authenticationStateGate)
+            {
+                System.Threading.Interlocked.Increment(ref _authenticationRevision);
+                _verifiedLicenseSubjectId = null;
+                _isAuthenticated = false;
+                _username = null;
+                _token = null;
+            }
         }
 
         private void ApplyAuthData(AuthData data)
@@ -134,71 +144,78 @@ namespace ImageColorChanger.Services
             return (false, defaultMessage);
         }
 
-        private async Task ApplyLoginSuccessAsync(string username, AuthResponse authResponse)
+        private async Task<bool> ApplyLoginSuccessAsync(string username, AuthResponse authResponse)
         {
-            _lastAuthFailureReason = null;
-            _lastPaymentInfo = null;
-
-            SetAuthenticatedIdentity(username, authResponse.Data?.Token);
-            ApplyAuthData(authResponse.Data);
-            SaveSignedLicenseFromServer(authResponse.Data?.License, "login");
-
-#if DEBUG
-            if (_expiresAt.HasValue)
+            long loginRevision = MutateAuthentication(() =>
             {
-                System.Diagnostics.Trace.WriteLine($" [AuthService] 过期时间: {_expiresAt}");
-            }
-#endif
+                _lastAuthFailureReason = null;
+                _lastPaymentInfo = null;
 
-            _lastSuccessfulHeartbeat = DateTime.Now;
-
-#if DEBUG
-            System.Diagnostics.Trace.WriteLine($" [AuthService] 解绑次数: {_resetDeviceCount}次");
-            System.Diagnostics.Trace.WriteLine($" [AuthService] 服务器返回的 ResetDeviceCount: {authResponse.Data?.ResetDeviceCount?.ToString() ?? "null"}");
-#endif
-
-            GenerateAuthTokens();
+                SetAuthenticatedIdentity(username, authResponse.Data?.Token);
+                ApplyAuthData(authResponse.Data);
+                SaveSignedLicenseFromServer(authResponse.Data?.License, "login");
 
 #if DEBUG
-            if (_deviceInfo != null)
-            {
-                System.Diagnostics.Trace.WriteLine($" [AuthService] 设备绑定信息:");
-                System.Diagnostics.Trace.WriteLine($"   已绑定设备: {_deviceInfo.BoundDevices}台");
-                System.Diagnostics.Trace.WriteLine($"   最大设备数: {_deviceInfo.MaxDevices}台");
-                System.Diagnostics.Trace.WriteLine($"   剩余可绑定: {_deviceInfo.RemainingSlots}台");
-                if (_deviceInfo.IsNewDevice)
+                if (_expiresAt.HasValue)
                 {
-                    System.Diagnostics.Trace.WriteLine($"   ✨ 这是新绑定的设备");
+                    System.Diagnostics.Trace.WriteLine($" [AuthService] 过期时间: {_expiresAt}");
                 }
-            }
 #endif
 
-            UpdateServerTimeBaseline(authResponse.Data?.ServerTimeString);
+                _lastSuccessfulHeartbeat = DateTime.Now;
+
 #if DEBUG
-            if (_lastServerTime.HasValue && _lastLocalTime.HasValue)
-            {
-                System.Diagnostics.Trace.WriteLine($" [AuthService] 服务器时间: {_lastServerTime}");
-                System.Diagnostics.Trace.WriteLine($" [AuthService] 本地时间: {_lastLocalTime}");
-                System.Diagnostics.Trace.WriteLine($" [AuthService] TickCount: {_lastTickCount}");
-                var timeDiff = (_lastLocalTime.Value - _lastServerTime.Value).TotalSeconds;
-                System.Diagnostics.Trace.WriteLine($" [AuthService] 时间差: {timeDiff:F1}秒 (本地-服务器)");
-            }
+                System.Diagnostics.Trace.WriteLine($" [AuthService] 解绑次数: {_resetDeviceCount}次");
+                System.Diagnostics.Trace.WriteLine($" [AuthService] 服务器返回的 ResetDeviceCount: {authResponse.Data?.ResetDeviceCount?.ToString() ?? "null"}");
 #endif
 
-            TryShowHolidayBonusNotification(authResponse.Data?.HolidayBonus);
-            TryShowClientNotices(authResponse.Data, "login");
-            StartHeartbeat();
+                GenerateAuthTokens();
+
+#if DEBUG
+                if (_deviceInfo != null)
+                {
+                    System.Diagnostics.Trace.WriteLine($" [AuthService] 设备绑定信息:");
+                    System.Diagnostics.Trace.WriteLine($"   已绑定设备: {_deviceInfo.BoundDevices}台");
+                    System.Diagnostics.Trace.WriteLine($"   最大设备数: {_deviceInfo.MaxDevices}台");
+                    System.Diagnostics.Trace.WriteLine($"   剩余可绑定: {_deviceInfo.RemainingSlots}台");
+                    if (_deviceInfo.IsNewDevice)
+                    {
+                        System.Diagnostics.Trace.WriteLine($"   ✨ 这是新绑定的设备");
+                    }
+                }
+#endif
+
+                UpdateServerTimeBaseline(authResponse.Data?.ServerTimeString);
+#if DEBUG
+                if (_lastServerTime.HasValue && _lastLocalTime.HasValue)
+                {
+                    System.Diagnostics.Trace.WriteLine($" [AuthService] 服务器时间: {_lastServerTime}");
+                    System.Diagnostics.Trace.WriteLine($" [AuthService] 本地时间: {_lastLocalTime}");
+                    System.Diagnostics.Trace.WriteLine($" [AuthService] TickCount: {_lastTickCount}");
+                    var timeDiff = (_lastLocalTime.Value - _lastServerTime.Value).TotalSeconds;
+                    System.Diagnostics.Trace.WriteLine($" [AuthService] 时间差: {timeDiff:F1}秒 (本地-服务器)");
+                }
+#endif
+
+                TryShowHolidayBonusNotification(authResponse.Data?.HolidayBonus);
+                TryShowClientNotices(authResponse.Data, "login");
+                StartHeartbeat();
+                NotifyAuthenticationChanged(new AuthenticationChangedEventArgs { IsAuthenticated = true, IsAutoLogin = false });
+                return _authenticationRevision;
+            });
             // 登录成功后立即落盘一次，避免“登录后立刻退出”丢凭证。
             await SaveAuthDataAsync().ConfigureAwait(false);
-            AuthenticationChanged?.Invoke(this, new AuthenticationChangedEventArgs
+            bool stillCurrent = MutateAuthentication(() =>
             {
-                IsAuthenticated = true,
-                IsAutoLogin = false
+                if (_authenticationRevision == loginRevision && _isAuthenticated)
+                    NotifyAuthenticationChanged(new AuthenticationChangedEventArgs { IsAuthenticated = true, IsAutoLogin = false });
+                return _authenticationRevision == loginRevision && _isAuthenticated;
             });
 
 #if DEBUG
             System.Diagnostics.Trace.WriteLine($" [AuthService] 登录成功: {_username}, 剩余{RemainingDays}天");
 #endif
+            return stillCurrent;
         }
 
         private bool HandleInvalidAuthResponse(
@@ -274,6 +291,7 @@ namespace ImageColorChanger.Services
             UpdateServerTimeBaseline(data?.ServerTimeString);
             ApplyAuthData(data);
             bool signedLicenseUpdated = SaveSignedLicenseFromServer(data?.License, source);
+            if (_isAuthenticated) GenerateAuthTokens();
             TryShowHolidayBonusNotification(data?.HolidayBonus);
             TryShowClientNotices(data, source);
 
@@ -289,7 +307,7 @@ namespace ImageColorChanger.Services
 
             if (signedLicenseUpdated)
             {
-                AuthenticationChanged?.Invoke(this, new AuthenticationChangedEventArgs
+                NotifyAuthenticationChanged(new AuthenticationChangedEventArgs
                 {
                     IsAuthenticated = _isAuthenticated,
                     IsAutoLogin = false
@@ -299,46 +317,50 @@ namespace ImageColorChanger.Services
 
         private void ApplyPersistedSnapshot(AuthStateSnapshot authData)
         {
-            _username = authData.Username;
-            _token = authData.Token;
-
-            if (!string.IsNullOrWhiteSpace(authData.ExpiresAt))
+            lock (_authenticationStateGate)
             {
-                _expiresAt = TryParseSnapshotDateTime(authData.ExpiresAt);
-            }
+                _verifiedLicenseSubjectId = authData.LicenseSubjectId;
+                _username = authData.Username;
+                _token = authData.Token;
 
-            _remainingDays = authData.RemainingDays;
-
-            if (!string.IsNullOrWhiteSpace(authData.LastServerTime))
-            {
-                _lastServerTime = TryParseSnapshotDateTime(authData.LastServerTime);
-            }
-
-            if (!string.IsNullOrWhiteSpace(authData.LastLocalTime))
-            {
-                _lastLocalTime = TryParseSnapshotDateTime(authData.LastLocalTime);
-            }
-            else if (authData.SaveTime > 0)
-            {
-                try
+                if (!string.IsNullOrWhiteSpace(authData.ExpiresAt))
                 {
-                    _lastLocalTime = new DateTime(authData.SaveTime, DateTimeKind.Local);
+                    _expiresAt = TryParseSnapshotDateTime(authData.ExpiresAt);
                 }
-                catch
+
+                _remainingDays = authData.RemainingDays;
+
+                if (!string.IsNullOrWhiteSpace(authData.LastServerTime))
                 {
+                    _lastServerTime = TryParseSnapshotDateTime(authData.LastServerTime);
                 }
+
+                if (!string.IsNullOrWhiteSpace(authData.LastLocalTime))
+                {
+                    _lastLocalTime = TryParseSnapshotDateTime(authData.LastLocalTime);
+                }
+                else if (authData.SaveTime > 0)
+                {
+                    try
+                    {
+                        _lastLocalTime = new DateTime(authData.SaveTime, DateTimeKind.Local);
+                    }
+                    catch
+                    {
+                    }
+                }
+
+                _lastTickCount = authData.LastTickCount;
+                _resetDeviceCount = authData.ResetDeviceCount;
+                UpdateShownClientNoticeKeys(authData.ShownClientNoticeKeys);
+
+                if (!string.IsNullOrWhiteSpace(authData.LastSuccessfulHeartbeat))
+                {
+                    _lastSuccessfulHeartbeat = TryParseSnapshotDateTime(authData.LastSuccessfulHeartbeat);
+                }
+
+                _deviceInfo = MapDeviceInfo(authData.DeviceInfo);
             }
-
-            _lastTickCount = authData.LastTickCount;
-            _resetDeviceCount = authData.ResetDeviceCount;
-            UpdateShownClientNoticeKeys(authData.ShownClientNoticeKeys);
-
-            if (!string.IsNullOrWhiteSpace(authData.LastSuccessfulHeartbeat))
-            {
-                _lastSuccessfulHeartbeat = TryParseSnapshotDateTime(authData.LastSuccessfulHeartbeat);
-            }
-
-            _deviceInfo = MapDeviceInfo(authData.DeviceInfo);
         }
 
         private bool SaveSignedLicenseFromServer(SignedLicenseEnvelope license, string source)
@@ -361,7 +383,12 @@ namespace ImageColorChanger.Services
 
             try
             {
+                var verified = new SignedLicenseVerifier().Verify(license);
+                if (verified?.Status is not (LicenseVerificationStatus.Valid or LicenseVerificationStatus.Grace) ||
+                    string.IsNullOrWhiteSpace(verified.Payload?.SubjectId)) return false;
                 _licenseStore.Save(license);
+                // 调用者在认证状态锁内复核响应 revision；验签后才更新许可及绑定主体。
+                _verifiedLicenseSubjectId = verified.Payload.SubjectId;
 #if DEBUG
                 System.Diagnostics.Trace.WriteLine($" [AuthService] 已保存服务端签名授权: source={source}, key={license.KeyId}, alg={license.Algorithm}");
 #endif
@@ -506,15 +533,20 @@ namespace ImageColorChanger.Services
 
         private void CompleteAutoLoginSuccess()
         {
-            StartHeartbeat();
-            AuthenticationChanged?.Invoke(this, new AuthenticationChangedEventArgs
+            MutateAuthentication(() =>
             {
-                IsAuthenticated = true,
-                IsAutoLogin = true
-            });
+                System.Threading.Interlocked.Increment(ref _authenticationRevision);
+                StartHeartbeat();
+                NotifyAuthenticationChanged(new AuthenticationChangedEventArgs
+                {
+                    IsAuthenticated = true,
+                    IsAutoLogin = true
+                });
 #if DEBUG
-            System.Diagnostics.Trace.WriteLine($" [AuthService] 自动登录成功: {_username}, 剩余{RemainingDays}天");
+                System.Diagnostics.Trace.WriteLine($" [AuthService] 自动登录成功: {_username}, 剩余{RemainingDays}天");
 #endif
+                return true;
+            });
         }
 
         private void HandleAutoLoginExpired()

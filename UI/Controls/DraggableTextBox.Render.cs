@@ -29,120 +29,75 @@ namespace ImageColorChanger.UI.Controls
         #region 渲染输出
 
         public System.Windows.Media.Imaging.BitmapSource GetRenderedBitmap(double scaleX = 1.0, double scaleY = 1.0, double textOffsetX = 0.0)
-
         {
-
-            if (_border == null)
-
-                return null;
+            Dispatcher.VerifyAccess();
+            if (_border == null) return null;
+            if (!double.IsFinite(scaleX) || !double.IsFinite(scaleY) || scaleX <= 0 || scaleY <= 0 || !double.IsFinite(textOffsetX))
+                throw new ArgumentOutOfRangeException(nameof(scaleX), "渲染缩放与文字位移须为有效有限值。");
 
             var previousTransform = _richTextBox?.RenderTransform;
+            var previousCache = _richTextBox?.CacheMode;
             bool appliedNoticeOffset = _richTextBox != null && Math.Abs(textOffsetX) > 0.01;
-            if (appliedNoticeOffset)
-            {
-                _richTextBox.RenderTransform = new System.Windows.Media.TranslateTransform(textOffsetX, 0);
-            }
-
-
-
-            // 根据缩放比例计算物理像素尺寸（用于高清投影）
-
-            int physicalWidth = (int)Math.Ceiling(ActualWidth * scaleX);
-
-            int physicalHeight = (int)Math.Ceiling(ActualHeight * scaleY);
-
-
-
-            // 如果缩放比例为1.0，使用简单渲染（向后兼容）
-
+            var textSlot = _richTextBox == null ? default(WpfRect) :
+                System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(_richTextBox);
             try
             {
+                if (appliedNoticeOffset)
+                {
+                    // RenderTransform is incorporated into the visual transform during ArrangeCore.
+                    // A detached tree has no presentation-source layout pass to do that for us.
+                    // Explicitly arrange the same slot before RTB; do not pump the dispatcher or change PNG metadata.
+                    _richTextBox.SetCurrentValue(System.Windows.UIElement.CacheModeProperty, null);
+                    _richTextBox.SetCurrentValue(System.Windows.UIElement.RenderTransformProperty,
+                        new System.Windows.Media.TranslateTransform(textOffsetX, 0));
+                    ArrangeTextForBitmapCapture(textSlot);
+                }
+                _border.UpdateLayout();
+                int physicalWidth = Math.Max(1, (int)Math.Ceiling(ActualWidth * scaleX));
+                int physicalHeight = Math.Max(1, (int)Math.Ceiling(ActualHeight * scaleY));
+                var target = new System.Windows.Media.Imaging.RenderTargetBitmap(physicalWidth, physicalHeight,
+                    96, 96, System.Windows.Media.PixelFormats.Pbgra32);
                 if (Math.Abs(scaleX - 1.0) < 0.01 && Math.Abs(scaleY - 1.0) < 0.01)
-
                 {
-
-                    var renderTarget = new System.Windows.Media.Imaging.RenderTargetBitmap(
-
-                        (int)ActualWidth,
-
-                        (int)ActualHeight,
-
-                        96, 96,
-
-                        System.Windows.Media.PixelFormats.Pbgra32);
-
-                    renderTarget.Render(_border);
-
-                    return renderTarget;
-
+                    target.Render(_border);
+                    return target;
                 }
-
-
-
-                // 高清渲染模式：使用 DrawingVisual 进行缩放渲染
-
-                var drawingVisual = new System.Windows.Media.DrawingVisual();
-
-                using (var context = drawingVisual.RenderOpen())
-
+                var visual = new System.Windows.Media.DrawingVisual();
+                using (var context = visual.RenderOpen())
                 {
-
-                    // 创建 VisualBrush 来捕获 _border 的内容
-
-                    var visualBrush = new System.Windows.Media.VisualBrush(_border)
-
+                    var brush = new System.Windows.Media.VisualBrush(_border)
                     {
-
                         Stretch = System.Windows.Media.Stretch.None,
-
                         ViewboxUnits = System.Windows.Media.BrushMappingMode.Absolute,
-
                         Viewbox = new WpfRect(0, 0, ActualWidth, ActualHeight)
-
                     };
-
-
-
-                    // 应用缩放变换
-
                     context.PushTransform(new System.Windows.Media.ScaleTransform(scaleX, scaleY));
-
-
-
-                    // 绘制内容
-
-                    context.DrawRectangle(visualBrush, null, new WpfRect(0, 0, ActualWidth, ActualHeight));
-
+                    context.DrawRectangle(brush, null, new WpfRect(0, 0, ActualWidth, ActualHeight));
+                    context.Pop();
                 }
-
-
-
-                // 渲染到高分辨率位图（DPI 仍然标记为 96，避免 WPF 自动缩放）
-
-                var renderTargetHD = new System.Windows.Media.Imaging.RenderTargetBitmap(
-
-                    physicalWidth,
-
-                    physicalHeight,
-
-                    96, 96,  //  固定 96 DPI，避免 DPI 元数据导致的缩放问题
-
-                    System.Windows.Media.PixelFormats.Pbgra32);
-
-
-
-                renderTargetHD.Render(drawingVisual);
-
-                return renderTargetHD;
+                target.Render(visual);
+                return target;
             }
             finally
             {
-                if (_richTextBox != null)
+                if (appliedNoticeOffset)
                 {
-                    _richTextBox.RenderTransform = previousTransform;
+                    // Restore both the property and its arranged visual state before returning to the live renderer.
+                    _richTextBox.SetCurrentValue(System.Windows.UIElement.RenderTransformProperty, previousTransform);
+                    _richTextBox.SetCurrentValue(System.Windows.UIElement.CacheModeProperty, previousCache);
+                    ArrangeTextForBitmapCapture(textSlot);
                 }
             }
+        }
 
+        private void ArrangeTextForBitmapCapture(WpfRect slot)
+        {
+            _richTextBox.InvalidateArrange();
+            _richTextBox.Arrange(slot);
+            _richTextBox.InvalidateVisual();
+            _richTextBox.UpdateLayout();
+            _border.InvalidateVisual();
+            _border.UpdateLayout();
         }
 
         #endregion

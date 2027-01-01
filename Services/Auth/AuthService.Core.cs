@@ -62,7 +62,59 @@ namespace ImageColorChanger.Services
             }
         }
 
+        private readonly object _authenticationStateGate = new();
+        private AuthenticationChangedEventArgs _pendingAuthenticationChanged;
+        private sealed record AuthRequestIdentity(long Revision, string Username, string Token);
+
+        private T MutateAuthentication<T>(Func<T> action)
+        {
+            if (System.Threading.Monitor.IsEntered(_authenticationStateGate)) return action();
+            AuthenticationChangedEventArgs changed = null;
+            T result;
+            try
+            {
+                lock (_authenticationStateGate)
+                {
+                    try { result = action(); }
+                    finally { changed = _pendingAuthenticationChanged; _pendingAuthenticationChanged = null; }
+                }
+            }
+            finally { if (changed != null) AuthenticationChanged?.Invoke(this, changed); }
+            return result;
+        }
+        private void NotifyAuthenticationChanged(AuthenticationChangedEventArgs args)
+        {
+            if (System.Threading.Monitor.IsEntered(_authenticationStateGate)) _pendingAuthenticationChanged = args;
+            else AuthenticationChanged?.Invoke(this, args);
+        }
+        private AuthRequestIdentity CaptureAuthRequest(out string json)
+        {
+            lock (_authenticationStateGate)
+            {
+                json = null;
+                if (!_isAuthenticated || string.IsNullOrWhiteSpace(_username) || string.IsNullOrWhiteSpace(_token)) return null;
+                var identity = new AuthRequestIdentity(_authenticationRevision, _username, _token);
+                json = BuildTokenHardwarePayloadJson();
+                return identity;
+            }
+        }
+        private bool ApplyAuthRequest(AuthRequestIdentity request, Action action) => MutateAuthentication(() =>
+        {
+            if (request == null || !_isAuthenticated || request.Revision != _authenticationRevision ||
+                request.Username != _username || request.Token != _token) return false;
+            action(); return true;
+        });
+        public Automation.CanvasMcpAuthenticationState GetAuthenticationState()
+        {
+            lock (_authenticationStateGate)
+                return new(_isAuthenticated, _isAuthenticated && !string.IsNullOrWhiteSpace(_username) && ValidateAuthTokens(),
+                    _username, _authenticationRevision, _verifiedLicenseSubjectId);
+        }
+
         public bool IsAuthenticated => _isAuthenticated;
+        public bool HasValidSession => GetAuthenticationState().HasValidSession;
+        public long AuthenticationRevision => System.Threading.Interlocked.Read(ref _authenticationRevision);
+        public string VerifiedLicenseSubjectId => _verifiedLicenseSubjectId;
         public string Username => _username;
         public string LastAuthFailureReason => _lastAuthFailureReason;
         public PaymentInfo LastPaymentInfo => _lastPaymentInfo;

@@ -11,6 +11,33 @@
         <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="6" CornerRadius="12" GlassFrameThickness="0"/>
     </shell:WindowChrome.WindowChrome>
     <Window.Resources>
+        <Style x:Key="McpScrollPageButton" TargetType="RepeatButton">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></Setter.Value></Setter>
+        </Style>
+        <Style TargetType="ScrollBar">
+            <Setter Property="Width" Value="16"/>
+            <Setter Property="Margin" Value="2,8,4,8"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Border CornerRadius="7" Background="{DynamicResource BrushMediaDialogSelected}">
+                            <Track x:Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True"
+                                   Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}" Value="{TemplateBinding Value}" ViewportSize="{TemplateBinding ViewportSize}">
+                                <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Style="{StaticResource McpScrollPageButton}"/></Track.DecreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb MinHeight="32" Cursor="Hand">
+                                        <Thumb.Template><ControlTemplate TargetType="Thumb"><Border CornerRadius="5" Margin="3,2" Background="{DynamicResource BrushMediaDialogMuted}"/></ControlTemplate></Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                                <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Style="{StaticResource McpScrollPageButton}"/></Track.IncreaseRepeatButton>
+                            </Track>
+                        </Border>
+                        <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.3"/></Trigger></ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="McpButton" TargetType="Button">
             <Setter Property="Height" Value="44"/>
             <Setter Property="MinWidth" Value="112"/>
@@ -185,52 +212,110 @@
                     </Border>
                 </StackPanel>
             </ScrollViewer>
-            <ScrollViewer Grid.Row="1" x:Name="ModulesPanel" Visibility="Collapsed" Style="{StaticResource SectionScroll}">
-                <StackPanel MaxWidth="800">
-                    <DockPanel>
-                        <TextBlock x:Name="ModuleSummary" DockPanel.Dock="Right" Style="{StaticResource McpCaption}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
-                        <TextBlock Text="允许 AI 使用的功能" Style="{StaticResource Heading}"/>
-                    </DockPanel>
-                    <TextBlock Text="勾选后自动保存。勾选投影控制只开放工具，不会打开投影。" Style="{StaticResource McpCaption}" Margin="0,6,0,16"/>
-                    <ItemsControl x:Name="ModuleList" KeyboardNavigation.TabNavigation="Continue">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate><UniformGrid Columns="3"/></ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <CheckBox IsChecked="{Binding Enabled, Mode=OneTime}" Click="Module_Click" Cursor="Hand" AutomationProperties.Name="{Binding Title}"
-                                          Foreground="{DynamicResource BrushMediaDialogText}" Margin="0,0,10,6" MinHeight="44">
-                                    <CheckBox.Template>
-                                        <ControlTemplate TargetType="CheckBox">
-                                            <Border x:Name="Row" Background="Transparent" CornerRadius="7" Padding="10,0" BorderThickness="1">
-                                                <DockPanel VerticalAlignment="Center">
-                                                    <Border x:Name="Mark" Width="19" Height="19" CornerRadius="5" BorderThickness="1.4" BorderBrush="{DynamicResource BrushMediaDialogMuted}" Margin="0,0,10,0">
-                                                        <Path x:Name="Tick" Visibility="Hidden" Data="M1,5 L5,9 L12,1" Stroke="{DynamicResource BrushMcpOnEmphasis}" StrokeThickness="2" StrokeLineJoin="Round" VerticalAlignment="Center" HorizontalAlignment="Center"/>
-                                                    </Border>
-                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding Count, StringFormat={}{0} 项}" Style="{StaticResource McpCaption}" VerticalAlignment="Center"/>
-                                                    <TextBlock Text="{Binding Title}" VerticalAlignment="Center"/>
-                                                </DockPanel>
+            <Grid Grid.Row="1" x:Name="ModulesPanel" Visibility="Collapsed" Margin="28,22,28,18">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="248"/><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <ListBox x:Name="ModuleList" SelectionChanged="ModuleList_SelectionChanged" Background="Transparent" BorderThickness="0"
+                         HorizontalContentAlignment="Stretch" ScrollViewer.VerticalScrollBarVisibility="Visible" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.CanContentScroll="False" VirtualizingPanel.IsVirtualizing="False" KeyboardNavigation.TabNavigation="Continue" AutomationProperties.Name="功能模块">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="MinHeight" Value="48"/><Setter Property="Margin" Value="0,0,2,8"/>
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="IsTabStop" Value="False"/>
+                            <Setter Property="AutomationProperties.Name" Value="{Binding Title}"/>
+                            <Setter Property="Template"><Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <Border x:Name="ModuleButton" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource BrushMediaDialogBorder}" Background="{DynamicResource BrushMediaDialogInput}">
+                                        <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="ModuleButton" Property="Background" Value="{DynamicResource BrushMediaDialogSelected}"/>
+                                            <Setter TargetName="ModuleButton" Property="BorderBrush" Value="{DynamicResource BrushMediaDialogEmphasis}"/>
+                                        </Trigger>
+                                        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="ModuleButton" Property="BorderThickness" Value="2"/></Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value></Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="2,0,6,0">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="52"/></Grid.ColumnDefinitions>
+                                <Button Content="{Binding Title}" Click="ModuleName_Click" Cursor="Hand" MinHeight="44" AutomationProperties.Name="{Binding Title}">
+                                    <Button.Style><Style TargetType="Button">
+                                        <Setter Property="Foreground" Value="{DynamicResource BrushMediaDialogText}"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+                                            <Border x:Name="NameArea" Background="Transparent" Padding="12,0,4,0" CornerRadius="6">
+                                                <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Left"/>
                                             </Border>
                                             <ControlTemplate.Triggers>
-                                                <Trigger Property="IsChecked" Value="True">
-                                                    <Setter TargetName="Mark" Property="BorderBrush" Value="{DynamicResource BrushMediaDialogEmphasis}"/>
-                                                    <Setter TargetName="Mark" Property="Background" Value="{DynamicResource BrushMediaDialogEmphasis}"/>
-                                                    <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
-                                                    <Setter TargetName="Row" Property="Background" Value="{DynamicResource BrushMediaDialogBackground}"/>
-                                                </Trigger>
-                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource BrushMediaDialogSelected}"/></Trigger>
-                                                <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource BrushMediaDialogOutline}"/></Trigger>
+                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="NameArea" Property="Background" Value="{DynamicResource BrushMediaDialogBackground}"/></Trigger>
+                                                <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="NameArea" Property="BorderBrush" Value="{DynamicResource BrushMediaDialogOutline}"/><Setter TargetName="NameArea" Property="BorderThickness" Value="1"/></Trigger>
                                             </ControlTemplate.Triggers>
-                                        </ControlTemplate>
-                                    </CheckBox.Template>
-                                </CheckBox>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                    <TextBlock Text="“界面操作”可读取控件信息。只有全部模块都勾选时，AI 才能通过通用接口点击按钮或修改控件。" Style="{StaticResource McpCaption}" Margin="0,6,0,0"/>
-                </StackPanel>
-            </ScrollViewer>
-            <FlowDocumentScrollViewer Grid.Row="1" x:Name="GuidePanel" Visibility="Collapsed" MaxWidth="872" IsToolBarVisible="False" VerticalScrollBarVisibility="Auto" Background="Transparent"/>
+                                        </ControlTemplate></Setter.Value></Setter>
+                                    </Style></Button.Style>
+                                </Button>
+                                <ToggleButton Grid.Column="1" IsChecked="{Binding Enabled, Mode=OneTime}" IsEnabled="{Binding Available}" ToolTip="{Binding UnavailableReason}"
+                                              Click="Module_Click" Width="52" Height="44" Cursor="Hand" AutomationProperties.Name="{Binding Title, StringFormat=启用或停用{0}}">
+                                    <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
+                                        <Border Background="Transparent">
+                                            <Border x:Name="Capsule" Width="44" Height="26" CornerRadius="13" BorderThickness="1" BorderBrush="{DynamicResource BrushMediaDialogMuted}" Background="{DynamicResource BrushMediaDialogBorder}" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Ellipse x:Name="Knob" Width="20" Height="20" Fill="{DynamicResource BrushMediaDialogInput}" HorizontalAlignment="Left" Margin="2,0"/>
+                                            </Border>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Capsule" Property="Background" Value="{DynamicResource BrushMediaDialogEmphasis}"/>
+                                                <Setter TargetName="Capsule" Property="BorderBrush" Value="{DynamicResource BrushMediaDialogEmphasis}"/>
+                                                <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
+                                            </Trigger>
+                                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Capsule" Property="BorderThickness" Value="2"/></Trigger>
+                                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Capsule" Property="BorderThickness" Value="2.5"/></Trigger>
+                                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate></ToggleButton.Template>
+                                </ToggleButton>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <Border Grid.Column="1" Width="1" Background="{DynamicResource BrushMediaDialogBorder}"/>
+                <Grid Grid.Column="2" x:Name="ModuleDetails" DataContext="{Binding SelectedItem, ElementName=ModuleList}">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <StackPanel Margin="0,0,0,14">
+                        <TextBlock Text="{Binding Title}" FontSize="21" FontWeight="SemiBold"/>
+                        <TextBlock Text="可以这样对 AI 说" FontSize="14" Margin="0,10,0,0"/>
+                        <TextBlock x:Name="ModuleDetailStatus" Style="{StaticResource McpCaption}" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed"/>
+                    </StackPanel>
+                    <ScrollViewer Grid.Row="1" x:Name="ModuleExamplesScroll" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled">
+                        <ItemsControl x:Name="ModuleExamples">
+                            <ItemsControl.ItemTemplate><DataTemplate>
+                                <Border BorderBrush="{DynamicResource BrushMediaDialogBorder}" BorderThickness="0,0,0,1" Margin="0,0,8,16" Padding="0,0,0,16">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,8">
+                                            <Button DockPanel.Dock="Right" Content="复制" Click="CopyModuleExample_Click" Tag="{Binding}" Height="36" MinWidth="56" Padding="10,0" Style="{StaticResource McpButton}" AutomationProperties.Name="{Binding Topic, StringFormat=复制{0}示例}"/>
+                                            <TextBlock Text="{Binding Topic}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+                                        </DockPanel>
+                                        <TextBlock Text="{Binding Prompt}" TextWrapping="Wrap" LineHeight="24" FontSize="15" Foreground="{DynamicResource BrushMediaDialogText}"/>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate></ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Grid>
+            </Grid>
+            <FlowDocumentScrollViewer Grid.Row="1" x:Name="GuidePanel" Visibility="Collapsed" IsToolBarVisible="False"
+                                      VerticalScrollBarVisibility="Visible" Background="Transparent" Focusable="True" AutomationProperties.Name="MCP 使用说明">
+                <FlowDocumentScrollViewer.Template>
+                    <ControlTemplate TargetType="FlowDocumentScrollViewer">
+                        <ScrollViewer x:Name="PART_ContentHost" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled"
+                                      CanContentScroll="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top"
+                                      Background="{TemplateBinding Background}" Focusable="False" ScrollChanged="GuideHost_ScrollChanged"/>
+                    </ControlTemplate>
+                </FlowDocumentScrollViewer.Template>
+            </FlowDocumentScrollViewer>
             <ScrollViewer Grid.Row="1" x:Name="SecurityPanel" Visibility="Collapsed" Style="{StaticResource SectionScroll}">
                 <StackPanel MaxWidth="800">
                     <TextBlock Text="访问 KEY" FontSize="24" FontWeight="SemiBold"/>

@@ -64,7 +64,8 @@ namespace ImageColorChanger.Services
                     return BuildLoginFailure(authResponse, "账号无效");
                 }
 
-                await ApplyLoginSuccessAsync(username, authResponse);
+                if (!await ApplyLoginSuccessAsync(username, authResponse))
+                    return (false, "登录会话已变化，请重新登录。");
                 return (true, $"登录成功！账号有效期剩余 {RemainingDays} 天");
             }
             catch (HttpRequestException ex)
@@ -306,26 +307,30 @@ namespace ImageColorChanger.Services
         /// </summary>
         public void Logout()
         {
-            ClearAuthenticatedIdentity();
-            _expiresAt = null;
-            _remainingDays = 0;
-            _lastServerTime = null;
-            _lastLocalTime = null;
-            _lastHolidayBonusKey = null;
-
-            StopHeartbeat();
-            DeleteAuthData();
-            _licenseStore.Clear();
-
-            AuthenticationChanged?.Invoke(this, new AuthenticationChangedEventArgs
+            MutateAuthentication(() =>
             {
-                IsAuthenticated = false,
-                IsAutoLogin = false
-            });
+                ClearAuthenticatedIdentity();
+                _expiresAt = null;
+                _remainingDays = 0;
+                _lastServerTime = null;
+                _lastLocalTime = null;
+                _lastHolidayBonusKey = null;
+
+                StopHeartbeat();
+                DeleteAuthData();
+                _licenseStore.Clear();
+
+                NotifyAuthenticationChanged(new AuthenticationChangedEventArgs
+                {
+                    IsAuthenticated = false,
+                    IsAutoLogin = false
+                });
 
 #if DEBUG
-            System.Diagnostics.Trace.WriteLine($" [AuthService] 已退出登录");
+                System.Diagnostics.Trace.WriteLine($" [AuthService] 已退出登录");
 #endif
+                return true;
+            });
         }
     }
 }

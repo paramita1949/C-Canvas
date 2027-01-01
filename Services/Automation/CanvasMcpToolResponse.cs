@@ -42,6 +42,38 @@ namespace ImageColorChanger.Services.Automation
         }
     }
 
+    public sealed class CanvasMcpSlidePreviewBatch
+    {
+        public string DraftId { get; init; }
+        public int ProjectId { get; init; }
+        public int Offset { get; init; }
+        public int Total { get; init; }
+        public int? NextOffset { get; init; }
+        public bool Saved { get; init; } = false;
+        public CanvasMcpSlidePreviewPage[] Pages { get; init; } = Array.Empty<CanvasMcpSlidePreviewPage>();
+    }
+
+    public sealed class CanvasMcpSlidePreviewPage
+    {
+        public int ProjectId { get; init; }
+        public int SlideId { get; init; }
+        public string Title { get; init; }
+        public int Page { get; init; }
+        public int PageCount { get; init; }
+        public int Width { get; init; }
+        public int Height { get; init; }
+        public double TimeSeconds { get; init; }
+        public DateTimeOffset CapturedAt { get; init; } = DateTimeOffset.UtcNow;
+        public double? VideoFrameTimeSeconds { get; init; }
+        public double? VideoPlayerPositionSeconds { get; init; }
+        public bool VideoFrameVerified { get; init; }
+        public string VideoFrameVerification { get; init; }
+        public string SourceStateSha256 { get; init; }
+        public string RenderedStateSha256 { get; init; }
+        public bool Saved { get; init; } = false;
+        public string Base64Png { get; init; }
+    }
+
     public sealed class CanvasMcpToolError
     {
         public string Code { get; init; }

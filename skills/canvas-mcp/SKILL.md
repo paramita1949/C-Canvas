@@ -104,9 +104,16 @@ yongmu 不是单纯的打谱 MCP。工具由 application / text-editor / slides 
 以后扩展仍使用同一个连接；先读取 tools/list，不虚构还未实现的工具。
 “功能模块”中单独勾选要开放的工具，更改后刷新工具列表。常规、幻灯片、在线搜歌谱等默认开放；投影、NDI 等需单独勾选。仅在目录存在时使用 get_capabilities、list_skills 和 get_skill；slides 技能管理幻灯片，online-scores 技能通过 search_online_scores 按歌名或歌词查找码谱和歌谱图片。
 workspace技能覆盖程序各模块，get_module_actions按实际模块列出操作、参数和逐操作权限；不模拟点击、不猜测未接入功能。
-只有全部模块都勾选时才开放通用界面写操作。全界面功能声明用get_function_catalog，运行时标准按钮/菜单/参数用get_ui_actions；读取ui-actions技能后
+幻灯片完整功能通过get_slide_capabilities按组查询，目录同时核对工具注册、参数字段与界面声明；
+pending-interface/product-placeholder只用于查漏，不是工具。directInterface、模块启用与业务验收分别判断。
+功能模块页左侧功能名选择示例，独立胶囊开关一次点击启停并自动保存；右侧只显示“可以这样对AI说”的自然语言示例，可直接复制。客户页不显示模块/操作数量、工具说明、顶部说明块或底部保存成功提示；必要错误与未授权原因保留，未授权开关置灰。
+通用界面写操作要求自身与目标模块均勾选，并通过当前会话及逐工具许可检查，无需全选。全界面功能声明用get_function_catalog，运行时标准按钮/菜单/参数用get_ui_actions；读取ui-actions技能后
 调用invoke_ui_action/set_ui_value和get_ui_operation，保留原Command/事件/绑定以及账号权限，异步入口调用不等于业务完成。
 MCP KEY 仅授予连接，受保护模块与界面使用相同账号功能权限，每次调用重新检查；登录/到期/功能未开通等状态以返回结果为准，
 用户在程序内完成登录或刷新授权后再重试，不通过旧文本框工具、其他模块或修改许可绕过。
 技能是内置 Markdown 操作说明，实际工具仍以 tools/list 为准，不自动执行脚本或安装第三方技能。
 客户只需发图片或想法，AI 负责实际可用功能内的执行、验证和结果说明，不承诺无条件“搞定一切”。
+
+MCP仅在已登录且签名许可绑定有效时可发现及调用；模块与功能许可逐请求复核。退出或账号变化取消旧请求，切换账号轮换KEY；登录/激活/凭据界面保持用户交互。幻灯片全部已实现业务接口和草稿、跨页、视频、经文、撤回流程见slides技能，实际可用工具仍以当前服务tools/list为准。
+
+幻灯片整份制作用create_slide_deck一次创建全部页面并保存/缩略图；旧式后台逐页编辑完finalize_slide_project，现场文本工具先save_text_editor_state。重试复用原项目，不反复建项目1；productionComplete和全部缩略图成功后才报告制作完成。

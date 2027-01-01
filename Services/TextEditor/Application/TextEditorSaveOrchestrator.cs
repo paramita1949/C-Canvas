@@ -44,6 +44,7 @@ namespace ImageColorChanger.Services.TextEditor.Application
                     ct.ThrowIfCancellationRequested();
                     thumbnailPath = await request.SaveThumbnailAsync(ct);
                     thumbnailSaved = !string.IsNullOrEmpty(thumbnailPath);
+                    if (!thumbnailSaved) throw new InvalidOperationException("文字已保存，缩略图生成未完成，请重试保存。");
                 }
 
                 return TextEditorSaveResult.Success(

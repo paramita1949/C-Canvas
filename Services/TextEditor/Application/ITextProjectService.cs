@@ -1,3 +1,5 @@
+using System;
+using System.Threading;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using ImageColorChanger.Database.Models;
@@ -31,6 +33,17 @@ namespace ImageColorChanger.Services.TextEditor.Application
         Task<Slide> GetSlideByIdAsync(int slideId);
 
         Task UpdateSlideAsync(Slide slide);
+
+        Task<List<TextElement>> ReplaceSlideElementsAsync(string databasePath, int projectId, int slideId,
+            IReadOnlyCollection<int> expectedElementIds, IEnumerable<TextElement> elements,
+            string expectedStateSha256 = null, Func<TextProject, Slide, string> hash = null,
+            Action verify = null, CancellationToken cancellationToken = default);
+
+        Task<Slide> SaveSplitStateAsync(string databasePath, int projectId, int slideId,
+            string regionsJson, int? splitMode = null,
+            ImageColorChanger.Core.SplitImageDisplayMode? displayMode = null,
+            bool saveRegions = true, int? expectedSplitMode = null,
+            string expectedRegionData = null, bool verifyRegionsSnapshot = false);
 
         Task UpdateSlideThumbnailAsync(int slideId, string thumbnailPath);
 

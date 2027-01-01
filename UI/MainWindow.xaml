@@ -7,6 +7,7 @@
         xmlns:controls="clr-namespace:ImageColorChanger.UI.Controls"
         xmlns:converters="clr-namespace:ImageColorChanger.UI.Converters"
         xmlns:views="clr-namespace:ImageColorChanger.UI.Views"
+        xmlns:mcp="clr-namespace:ImageColorChanger.Services.Automation"
         Title="咏慕投影"
         Height="1004" Width="1600"
         MinHeight="800" MinWidth="1400"
@@ -1631,7 +1632,7 @@
             <Grid x:Name="ImageViewingSurface" Grid.Column="2" SizeChanged="ProjectSearchFolderTagsHost_SizeChanged"
                   Background="{Binding ImageBackgroundBrush, RelativeSource={RelativeSource AncestorType={x:Type Window}}}">
                 <!-- 结构谱悬浮工具栏：不占谱面高度，不进入投影；移入图片区显示，移出隐藏。 -->
-                <Border x:Name="StructuredScoreBar" Tag="False" Panel.ZIndex="300"
+                <Border mcp:CanvasMcpUiActionService.RequiredModule="scores" x:Name="StructuredScoreBar" Tag="False" Panel.ZIndex="300"
                         HorizontalAlignment="Center" VerticalAlignment="Top" Margin="12,14,12,0"
                         Background="{DynamicResource BrushMediaDialogSurface}" BorderBrush="{DynamicResource BrushMediaDialogBorder}" BorderThickness="1" CornerRadius="10" Padding="6"
                         TextElement.Foreground="{DynamicResource BrushMediaDialogText}">
@@ -1721,8 +1722,8 @@
                                 <Button.ContextMenu>
                                     <ContextMenu Placement="Bottom" MinWidth="112" FontFamily="Microsoft YaHei UI" FontSize="13"
                                                  Style="{StaticResource NoBorderContextMenuStyle}" Opened="StructuredScoreLongMenu_Opened">
-                                        <MenuItem Header="长页" Tag="0" IsCheckable="True" Click="StructuredScoreLongMode_Click"/>
-                                        <MenuItem Header="合谱" Tag="1" IsCheckable="True" Click="StructuredScoreLongMode_Click"/>
+                                        <MenuItem x:Name="McpStructuredScoreLongMode_ClickControl" Header="长页" Tag="0" IsCheckable="True" Click="StructuredScoreLongMode_Click"/>
+                                        <MenuItem x:Name="McpStructuredScoreLongMode_ClickControl2" Header="合谱" Tag="1" IsCheckable="True" Click="StructuredScoreLongMode_Click"/>
                                     </ContextMenu>
                                 </Button.ContextMenu>
                                 <StackPanel Orientation="Horizontal">
@@ -1799,7 +1800,7 @@
                             </StackPanel>
                         </Button>
                         <Button x:Name="StructuredScoreLyricsButton" Content="歌词" ToolTip="进入当前歌谱的歌词" Margin="4,0,0,0" Padding="10,4" Click="StructuredScoreLyrics_Click"/>
-                        <Button Content="编辑" Margin="8,0,0,0" Padding="6,2" Click="StructuredScoreEdit_Click"/>
+                        <Button x:Name="StructuredScoreEditButton" Content="编辑" Margin="8,0,0,0" Padding="6,2" Click="StructuredScoreEdit_Click"/>
                         <Button x:Name="StructuredScoreCanvasButton" Content="画布" Margin="4,0,0,0" Padding="8,4" ToolTip="直接在当前图片上编辑元素布局" AutomationProperties.Name="画布" Click="StructuredScoreCanvas_Click"/>
                         <Button x:Name="StructuredScoreImageButton" Content="显示图片" Visibility="Collapsed" ToolTip="下载诗歌本提供的图片兜底，谱码保留；再次点击返回谱码" Margin="4,0,0,0" Padding="8,4" Click="StructuredScoreImage_Click"/>
                         <ToggleButton x:Name="StructuredScorePinButton" ToolTip="固定工具栏：点亮常显，关闭后移出隐藏" AutomationProperties.Name="固定歌谱工具栏"
@@ -1861,23 +1862,23 @@
                     <ScrollViewer.ContextMenu>
                         <ContextMenu x:Name="CanvasContextMenu" Style="{StaticResource NoBorderContextMenuStyle}" Opened="CanvasContextMenu_Opened">
                             <MenuItem Header="滚动速度">
-                                <MenuItem Header="0秒 (直接跳转)" Click="SetScrollSpeed_Click" Tag="0" IsCheckable="True"/>
-                                <MenuItem Header="0.5秒" Click="SetScrollSpeed_Click" Tag="0.5" IsCheckable="True"/>
-                                <MenuItem Header="1.0秒" Click="SetScrollSpeed_Click" Tag="1.0" IsCheckable="True"/>
-                                <MenuItem Header="8.0秒" Click="SetScrollSpeed_Click" Tag="8.0" IsCheckable="True" IsChecked="True"/>
-                                <MenuItem Header="9.0秒" Click="SetScrollSpeed_Click" Tag="9.0" IsCheckable="True"/>
-                                <MenuItem Header="10.0秒" Click="SetScrollSpeed_Click" Tag="10.0" IsCheckable="True"/>
-                                <MenuItem Header="11.0秒" Click="SetScrollSpeed_Click" Tag="11.0" IsCheckable="True"/>
-                                <MenuItem Header="12.0秒" Click="SetScrollSpeed_Click" Tag="12.0" IsCheckable="True"/>
-                                <MenuItem Header="13.0秒" Click="SetScrollSpeed_Click" Tag="13.0" IsCheckable="True"/>
-                                <MenuItem Header="14.0秒" Click="SetScrollSpeed_Click" Tag="14.0" IsCheckable="True"/>
-                                <MenuItem Header="15.0秒" Click="SetScrollSpeed_Click" Tag="15.0" IsCheckable="True"/>
+                                <MenuItem x:Name="McpSetScrollSpeed_ClickControl" Header="0秒 (直接跳转)" Click="SetScrollSpeed_Click" Tag="0" IsCheckable="True"/>
+                                <MenuItem x:Name="McpSetScrollSpeed_ClickControl2" Header="0.5秒" Click="SetScrollSpeed_Click" Tag="0.5" IsCheckable="True"/>
+                                <MenuItem x:Name="McpSetScrollSpeed_ClickControl3" Header="1.0秒" Click="SetScrollSpeed_Click" Tag="1.0" IsCheckable="True"/>
+                                <MenuItem x:Name="McpSetScrollSpeed_ClickControl4" Header="8.0秒" Click="SetScrollSpeed_Click" Tag="8.0" IsCheckable="True" IsChecked="True"/>
+                                <MenuItem x:Name="McpSetScrollSpeed_ClickControl5" Header="9.0秒" Click="SetScrollSpeed_Click" Tag="9.0" IsCheckable="True"/>
+                                <MenuItem x:Name="McpSetScrollSpeed_ClickControl6" Header="10.0秒" Click="SetScrollSpeed_Click" Tag="10.0" IsCheckable="True"/>
+                                <MenuItem x:Name="McpSetScrollSpeed_ClickControl7" Header="11.0秒" Click="SetScrollSpeed_Click" Tag="11.0" IsCheckable="True"/>
+                                <MenuItem x:Name="McpSetScrollSpeed_ClickControl8" Header="12.0秒" Click="SetScrollSpeed_Click" Tag="12.0" IsCheckable="True"/>
+                                <MenuItem x:Name="McpSetScrollSpeed_ClickControl9" Header="13.0秒" Click="SetScrollSpeed_Click" Tag="13.0" IsCheckable="True"/>
+                                <MenuItem x:Name="McpSetScrollSpeed_ClickControl10" Header="14.0秒" Click="SetScrollSpeed_Click" Tag="14.0" IsCheckable="True"/>
+                                <MenuItem x:Name="McpSetScrollSpeed_ClickControl11" Header="15.0秒" Click="SetScrollSpeed_Click" Tag="15.0" IsCheckable="True"/>
                             </MenuItem>
                             <MenuItem Header="滚动函数">
-                                <MenuItem Header="贝塞尔曲线" Click="SetScrollEasing_Click" Tag="Bezier" IsCheckable="True"/>
-                                <MenuItem Header="CSS缓入缓出" Click="SetScrollEasing_Click" Tag="CssEaseInOut" IsCheckable="True"/>
-                                <MenuItem Header="超级平滑" Click="SetScrollEasing_Click" Tag="UltraSmooth" IsCheckable="True"/>
-                                <MenuItem Header="线性滚动" Click="SetScrollEasing_Click" Tag="Linear" IsCheckable="True" IsChecked="True"/>
+                                <MenuItem x:Name="McpSetScrollEasing_ClickControl" Header="贝塞尔曲线" Click="SetScrollEasing_Click" Tag="Bezier" IsCheckable="True"/>
+                                <MenuItem x:Name="McpSetScrollEasing_ClickControl2" Header="CSS缓入缓出" Click="SetScrollEasing_Click" Tag="CssEaseInOut" IsCheckable="True"/>
+                                <MenuItem x:Name="McpSetScrollEasing_ClickControl3" Header="超级平滑" Click="SetScrollEasing_Click" Tag="UltraSmooth" IsCheckable="True"/>
+                                <MenuItem x:Name="McpSetScrollEasing_ClickControl4" Header="线性滚动" Click="SetScrollEasing_Click" Tag="Linear" IsCheckable="True" IsChecked="True"/>
                             </MenuItem>
                         </ContextMenu>
                     </ScrollViewer.ContextMenu>
@@ -1994,13 +1995,13 @@
 
                 <!--  圣经显示区域（默认隐藏，切换到圣经模式时显示） -->
                 <!-- 注意：圣经模式下，左侧ProjectTree会被替换为圣经专用导航 -->
-                <views:BibleSectionView x:Name="BibleSectionView"/>
+                <views:BibleSectionView mcp:CanvasMcpUiActionService.RequiredModule="bible" x:Name="BibleSectionView"/>
 
                 <!--  文本编辑器面板（默认隐藏，类似PPT的布局） -->
-                <views:TextEditorSectionView x:Name="TextEditorSectionView"/>
+                <views:TextEditorSectionView mcp:CanvasMcpUiActionService.RequiredModule="text-editor" x:Name="TextEditorSectionView"/>
 
                 <!--  歌词编辑器面板（极简黑色版） -->
-                <views:LyricsSectionView x:Name="LyricsSectionView"/>
+                <views:LyricsSectionView mcp:CanvasMcpUiActionService.RequiredModule="lyrics" x:Name="LyricsSectionView"/>
 
                 <!-- 关键帧位置提示区域 - 灰色条（叠加在ScrollViewer上方） -->
                 <Border x:Name="ScrollbarIndicatorsBorder"
@@ -2174,21 +2175,21 @@
                                 </Setter>
                             </Style>
                         </UniformGrid.Resources>
-                        <Button Content="0.5" Tag="0.50" Click="CompositeSpeedOption_Click" Style="{StaticResource CompositeSpeedOptionButtonStyle}"/>
-                        <Button Content="0.75" Tag="0.75" Click="CompositeSpeedOption_Click" Style="{StaticResource CompositeSpeedOptionButtonStyle}"/>
-                        <Button Content="1.0" Tag="1.00" Click="CompositeSpeedOption_Click" Style="{StaticResource CompositeSpeedOptionButtonStyle}"/>
-                        <Button Content="1.25" Tag="1.25" Click="CompositeSpeedOption_Click" Style="{StaticResource CompositeSpeedOptionButtonStyle}"/>
-                        <Button Content="1.5" Tag="1.50" Click="CompositeSpeedOption_Click" Style="{StaticResource CompositeSpeedOptionButtonStyle}"/>
-                        <Button Content="2.0" Tag="2.00" Click="CompositeSpeedOption_Click" Style="{StaticResource CompositeSpeedOptionButtonStyle}"/>
-                        <Button Content="2.5" Tag="2.50" Click="CompositeSpeedOption_Click" Style="{StaticResource CompositeSpeedOptionButtonStyle}"/>
-                        <Button Content="3.0" Tag="3.00" Click="CompositeSpeedOption_Click" Style="{StaticResource CompositeSpeedOptionButtonStyle}"/>
+                        <Button x:Name="McpCompositeSpeedOption_ClickControl" Content="0.5" Tag="0.50" Click="CompositeSpeedOption_Click" Style="{StaticResource CompositeSpeedOptionButtonStyle}"/>
+                        <Button x:Name="McpCompositeSpeedOption_ClickControl2" Content="0.75" Tag="0.75" Click="CompositeSpeedOption_Click" Style="{StaticResource CompositeSpeedOptionButtonStyle}"/>
+                        <Button x:Name="McpCompositeSpeedOption_ClickControl3" Content="1.0" Tag="1.00" Click="CompositeSpeedOption_Click" Style="{StaticResource CompositeSpeedOptionButtonStyle}"/>
+                        <Button x:Name="McpCompositeSpeedOption_ClickControl4" Content="1.25" Tag="1.25" Click="CompositeSpeedOption_Click" Style="{StaticResource CompositeSpeedOptionButtonStyle}"/>
+                        <Button x:Name="McpCompositeSpeedOption_ClickControl5" Content="1.5" Tag="1.50" Click="CompositeSpeedOption_Click" Style="{StaticResource CompositeSpeedOptionButtonStyle}"/>
+                        <Button x:Name="McpCompositeSpeedOption_ClickControl6" Content="2.0" Tag="2.00" Click="CompositeSpeedOption_Click" Style="{StaticResource CompositeSpeedOptionButtonStyle}"/>
+                        <Button x:Name="McpCompositeSpeedOption_ClickControl7" Content="2.5" Tag="2.50" Click="CompositeSpeedOption_Click" Style="{StaticResource CompositeSpeedOptionButtonStyle}"/>
+                        <Button x:Name="McpCompositeSpeedOption_ClickControl8" Content="3.0" Tag="3.00" Click="CompositeSpeedOption_Click" Style="{StaticResource CompositeSpeedOptionButtonStyle}"/>
                     </UniformGrid>
                 </StackPanel>
 
             </Grid>
 
             <!-- 媒体控制栏仅占右侧列，不进入VideoView，也不挤压左侧目录与屏幕选择器 -->
-            <views:MediaPlayerSectionView x:Name="MediaPlayerSectionView"
+            <views:MediaPlayerSectionView mcp:CanvasMcpUiActionService.RequiredModule="media" x:Name="MediaPlayerSectionView"
                                           Grid.Row="1"
                                           Grid.Column="2"/>
         </Grid>

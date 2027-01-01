@@ -40,6 +40,8 @@ namespace ImageColorChanger.Services
         private string _username;
         private string _token;
         private bool _isAuthenticated;
+        private long _authenticationRevision;
+        private string _verifiedLicenseSubjectId;
         private DateTime? _expiresAt;
         private DateTime? _lastServerTime;
         private DateTime? _lastLocalTime;

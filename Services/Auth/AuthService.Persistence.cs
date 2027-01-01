@@ -80,12 +80,12 @@ namespace ImageColorChanger.Services
         /// </summary>
         private async Task SaveAuthDataAsync()
         {
-            bool lockTaken = false;
-            try
+            Auth.AuthStateSnapshot snapshot;
+            long snapshotRevision;
+            long newVersion;
+            lock (_authenticationStateGate)
             {
-                await _authStorageWriteLock.WaitAsync().ConfigureAwait(false);
-                lockTaken = true;
-
+                snapshotRevision = _authenticationRevision;
                 // 仅在已登录且凭证完整时持久化。
                 if (!_isAuthenticated || string.IsNullOrWhiteSpace(_username) || string.IsNullOrWhiteSpace(_token))
                 {
@@ -96,12 +96,13 @@ namespace ImageColorChanger.Services
                 var saveTime = DateTime.Now.Ticks;
 
                 var maxVersion = GetMaxFileVersionFromRegistry();
-                var newVersion = Math.Max(saveTime, maxVersion + 1);
+                newVersion = Math.Max(saveTime, maxVersion + 1);
                 _currentFileVersion = newVersion;
 
-                var snapshot = new Auth.AuthStateSnapshot
+                snapshot = new Auth.AuthStateSnapshot
                 {
                     Username = _username,
+                    LicenseSubjectId = _verifiedLicenseSubjectId,
                     Token = _token,
                     ExpiresAt = _expiresAt?.ToString("O"),
                     RemainingDays = RemainingDays,
@@ -124,6 +125,15 @@ namespace ImageColorChanger.Services
                             IsNewDevice = _deviceInfo.IsNewDevice
                         }
                 };
+
+            }
+            bool lockTaken = false;
+            try
+            {
+                await _authStorageWriteLock.WaitAsync().ConfigureAwait(false);
+                lockTaken = true;
+
+                if (snapshotRevision != AuthenticationRevision) return;
 
                 bool savedAny = false;
                 Exception lastError = null;
@@ -268,8 +278,11 @@ namespace ImageColorChanger.Services
                     return;
                 }
 
-                _isAuthenticated = true;
-                GenerateAuthTokens();
+                lock (_authenticationStateGate)
+                {
+                    _isAuthenticated = true;
+                    GenerateAuthTokens();
+                }
 
                 if (CanUseProjection())
                 {

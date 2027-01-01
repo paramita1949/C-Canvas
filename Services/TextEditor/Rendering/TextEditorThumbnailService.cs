@@ -99,14 +99,9 @@ namespace ImageColorChanger.Services.TextEditor.Rendering
                 sourceHeight = FallbackCanvasHeight;
             }
 
-            double scaledWidth = sourceWidth * DefaultScaleRatio;
-            double scaledHeight = sourceHeight * DefaultScaleRatio;
-
-            int targetWidth = (int)Math.Round(Math.Max(scaledWidth, MinThumbnailWidth));
-            int targetHeight = (int)Math.Round(Math.Max(scaledHeight, MinThumbnailHeight));
-
-            targetWidth = Math.Min(targetWidth, sourceWidth);
-            targetHeight = Math.Min(targetHeight, sourceHeight);
+            double scale = Math.Min(1, Math.Max(DefaultScaleRatio, Math.Max((double)MinThumbnailWidth / sourceWidth, (double)MinThumbnailHeight / sourceHeight)));
+            int targetWidth = Math.Max(1, (int)Math.Round(sourceWidth * scale));
+            int targetHeight = Math.Max(1, (int)Math.Round(sourceHeight * scale));
 
             return (targetWidth, targetHeight);
         }
@@ -123,6 +118,19 @@ namespace ImageColorChanger.Services.TextEditor.Rendering
             {
                 return null;
             }
+            return SaveThumbnailBitmap(slideId, thumbnail, thumbnailDirectory);
+        }
+
+        // Native save and detached MCP save share one aspect-preserving atomic file writer.
+        public static string SaveThumbnailBitmap(int slideId, BitmapSource source, string thumbnailDirectory, Action verify = null)
+        {
+            if (slideId <= 0 || source == null || string.IsNullOrWhiteSpace(thumbnailDirectory)) throw new ArgumentException("缩略图目标或图像无效。");
+            source.Dispatcher?.VerifyAccess(); verify?.Invoke();
+            double scale = Math.Min(1, Math.Max(320d / source.PixelWidth, 180d / source.PixelHeight));
+            int w = Math.Max(1, (int)Math.Round(source.PixelWidth * scale)), h = Math.Max(1, (int)Math.Round(source.PixelHeight * scale));
+            var visual = new DrawingVisual(); RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.HighQuality);
+            using (var dc = visual.RenderOpen()) dc.DrawImage(source, new Rect(0, 0, w, h));
+            var thumbnail = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32); thumbnail.Render(visual);
 
             if (!Directory.Exists(thumbnailDirectory))
             {
@@ -133,12 +141,15 @@ namespace ImageColorChanger.Services.TextEditor.Rendering
             var encoder = new PngBitmapEncoder();
             encoder.Frames.Add(BitmapFrame.Create(thumbnail));
 
-            using (var fileStream = new FileStream(thumbnailPath, FileMode.Create))
+            string temporary = thumbnailPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
             {
-                encoder.Save(fileStream);
+                using (var fileStream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                { encoder.Save(fileStream); fileStream.Flush(true); }
+                verify?.Invoke(); File.Move(temporary, thumbnailPath, true);
+                return thumbnailPath;
             }
-
-            return thumbnailPath;
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
     }
 }

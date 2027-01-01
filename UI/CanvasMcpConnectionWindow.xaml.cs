@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using System.Windows.Automation;
 using System.Linq;
 using ImageColorChanger.Services.Automation;
@@ -53,24 +54,59 @@ namespace ImageColorChanger.UI
         }
 
         public Func<string, bool, bool> SaveModuleSelection { get; set; }
+        private void GuideHost_ScrollChanged(object sender, System.Windows.Controls.ScrollChangedEventArgs e)
+        {
+            if (sender is not System.Windows.Controls.ScrollViewer host || GuidePanel?.Document == null || host.ViewportWidth <= 0) return;
+            // 使用真实视口宽度，避开 FlowDocument 默认页宽造成的大片空白，并随窗口缩放换行。
+            if (double.IsNaN(GuidePanel.Document.PageWidth) || Math.Abs(GuidePanel.Document.PageWidth - host.ViewportWidth) > 0.5)
+                GuidePanel.Document.PageWidth = host.ViewportWidth;
+        }
+
         public void SetModules(YongMuMcpToolRegistry.ModuleOption[] modules)
         {
+            string selectedId = (ModuleList.SelectedItem as YongMuMcpToolRegistry.ModuleOption)?.Id;
             ModuleList.ItemsSource = modules;
-            ModuleSummary.Text = $"已选 {modules.Count(m => m.Enabled)} / {modules.Length} 个模块";
+            ModuleList.SelectedItem = modules.FirstOrDefault(m => m.Id == selectedId) ?? modules.FirstOrDefault();
+            RefreshModuleDetails();
+        }
+        private void ModuleList_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+        {
+            RefreshModuleDetails();
+            ModuleExamplesScroll?.ScrollToHome();
+        }
+        private void ModuleName_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is System.Windows.Controls.Button { DataContext: YongMuMcpToolRegistry.ModuleOption option })
+                ModuleList.SelectedItem = option;
+        }
+        private void RefreshModuleDetails()
+        {
+            if (ModuleDetailStatus == null) return;
+            var option = ModuleList.SelectedItem as YongMuMcpToolRegistry.ModuleOption;
+            if (!Equals(ModuleExamples.Tag, option?.Id))
+            {
+                ModuleExamples.ItemsSource = option == null ? Array.Empty<CanvasMcpGuide.Example>() : CanvasMcpGuide.GetModuleExamples(option.Id);
+                ModuleExamples.Tag = option?.Id;
+            }
+            ModuleDetailStatus.Text = option == null ? "当前账号没有可显示的功能"
+                : !option.Available ? option.UnavailableReason : string.Empty;
+            ModuleDetailStatus.Visibility = ModuleDetailStatus.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private void Module_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is not System.Windows.Controls.CheckBox { DataContext: YongMuMcpToolRegistry.ModuleOption option } box) return;
+            if (sender is not System.Windows.Controls.Primitives.ToggleButton { DataContext: YongMuMcpToolRegistry.ModuleOption option } box) return;
+            if (!option.Available) { box.IsChecked = option.Enabled; ShowFeedback(option.UnavailableReason, true); return; }
             bool enabled = box.IsChecked == true;
             if (SaveModuleSelection?.Invoke(option.Id, enabled) != true)
             {
                 box.IsChecked = option.Enabled;
+                RefreshModuleDetails();
                 return;
             }
-            var items = (YongMuMcpToolRegistry.ModuleOption[])ModuleList.ItemsSource;
             option.Enabled = enabled;
-            ModuleSummary.Text = $"已选 {items.Count(m => m.Enabled)} / {items.Length} 个模块";
+            ConnectionMessage.Text = string.Empty;
+            RefreshModuleDetails();
         }
 
         public void UpdateState(bool running, string endpoint, bool restorePending = false)
@@ -92,6 +128,7 @@ namespace ImageColorChanger.UI
 
         public void ShowFeedback(string message, bool error = false)
         {
+            if (ActiveSection == "Modules" && !error) return;
             ConnectionMessage.Text = message;
             if (error) ConnectionMessage.Foreground = new SolidColorBrush(Color.FromRgb(166, 38, 38));
             else ConnectionMessage.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "BrushMediaDialogEmphasis");
@@ -113,11 +150,24 @@ namespace ImageColorChanger.UI
             }
             catch (System.Runtime.InteropServices.ExternalException) { ShowFeedback("剪贴板正忙，请重新复制。", true); }
         }
+        private async void CopyModuleExample_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not System.Windows.Controls.Button { Tag: CanvasMcpGuide.Example example } button || !button.IsEnabled) return;
+            try
+            {
+                System.Windows.Clipboard.SetText(example.Prompt);
+                button.Content = "已复制"; button.IsEnabled = false;
+                await Task.Delay(1200);
+            }
+            catch (System.Runtime.InteropServices.ExternalException) { ShowFeedback("复制未完成，请重试。", true); }
+            finally { button.Content = "复制"; button.IsEnabled = true; }
+        }
         private void Stop_Click(object sender, RoutedEventArgs e) => StopRequested?.Invoke(this, EventArgs.Empty);
         public void SelectSection(string section)
         {
             if (section is not ("Connection" or "Modules" or "Guide" or "Security")) throw new ArgumentException("未知工作台区域。");
             ActiveSection = section;
+            ConnectionMessage.Text = string.Empty;
             ContentScroller.Visibility = section == "Connection" ? Visibility.Visible : Visibility.Collapsed;
             ModulesPanel.Visibility = section == "Modules" ? Visibility.Visible : Visibility.Collapsed;
             GuidePanel.Visibility = section == "Guide" ? Visibility.Visible : Visibility.Collapsed;

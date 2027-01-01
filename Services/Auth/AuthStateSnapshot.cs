@@ -12,6 +12,9 @@ namespace ImageColorChanger.Services.Auth
         [JsonPropertyName("username")]
         public string Username { get; set; }
 
+        [JsonPropertyName("license_subject_id")]
+        public string LicenseSubjectId { get; set; }
+
         [JsonPropertyName("token")]
         public string Token { get; set; }
 

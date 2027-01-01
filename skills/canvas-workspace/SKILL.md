@@ -86,9 +86,15 @@ open_lyrics_song调用原保存/打开入口，set_lyrics_text/set_lyrics_layout
 
 录制播放：get_transport_state/get_timing_script读取状态；control_transport使用原录制、播放、暂停、合成和关键帧入口，
 set_composite_duration使用原保存入口。停止录制保留程序原自动播放行为，不报告不存在的状态。
+set_transport_play_count保存播放次数（-1无限），set_composite_speed调整运行中的合成播放速度；
+delete_keyframe/clear_keyframes/jump_to_keyframe使用真实当前图片归属与索引。save_timing_script使用get_timing_script哈希，
+entriesJson按播放顺序给出keyframeId/duration或原图模式toImageId/duration，保存后回读。编辑脚本及删除关键帧先停止播放录制。
 
 分割：get_split_state读取真实模式/区域，set_split_mode/select_split_region/set_split_media/set_split_display_mode
 使用原布局、缓存、图片加载和保存入口，需要Slides+SplitImage；图片必须来自已导入库。
+也可用set_split_image_path把明确本地图片路径放入指定regionIndex，clear_split_region只清空指定区域。
+set_split_display_mode接受FitCenter/Fill/FitTop，兼容Stretch映射Fill；原入口同时保存后续分割图的全局偏好，
+操作后核对页面保存与当前显示，避免把缓存路径当成落盘证明。
 
 HDP包：get_transfer_state读取项目库哈希；import_slide_package提供现有绝对路径，export_slide_package
 提供新.hdp绝对路径，projectId=0表示全部。复用原包验证和DTO映射；目标已存在保持原文件，失败核对新增项目，
@@ -96,3 +102,5 @@ HDP包：get_transfer_state读取项目库哈希；import_slide_package提供现
 
 恢复设置使用修改前状态和新哈希；没有跨模块自动撤销历史，不把停止播放/退出投影称为撤销已保存数据。
 全界面声明目录和通用适配不是所有设备业务已验收的承诺；账号凭据与自定义鼠标/键盘交互按实际提示处理。
+
+背景视频使用get_slide_video_state/control_slide_video，不操作主媒体播放器；投影刷新用refresh_slide_projection，关闭项目用get_slide_live_state/close_slide_project。saved、requested、applied、实际播放及deviceVerified分别核对；会话变化及许可撤销停止旧操作。

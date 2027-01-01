@@ -520,6 +520,7 @@ namespace ImageColorChanger.UI.Controls
             ApplyBorderStyle();
             ContentChanged?.Invoke(this, Data.Content);
         }
+        public BorderLineStyle CurrentBorderLineStyle => _borderLineStyle;
 
         public void ApplyStyleToSelection(System.Windows.Media.FontFamily fontFamilyObj = null,
 

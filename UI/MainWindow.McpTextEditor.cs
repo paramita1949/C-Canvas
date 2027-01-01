@@ -150,6 +150,10 @@ namespace ImageColorChanger.UI
             {
                 return CanvasMcpToolResponse.Failure(tool, "当前没有打开幻灯片。", "no_active_slide");
             }
+            _yongmuMcpRegistry.RequireCurrentCallAccess();
+            if (_isSwitchingSlide) return CanvasMcpToolResponse.Failure(tool, "页面正在切换，请完成后再保存。", "state_conflict");
+            int? projectId = _currentTextProject?.Id; int slideId = _currentSlide.Id;
+            long revision = _textEditorContentRevision;
 
             var result = await SaveTextEditorStateAsync(
                 SaveTrigger.Manual,
@@ -157,6 +161,15 @@ namespace ImageColorChanger.UI
                 persistAdditionalState: true,
                 saveThumbnail: true,
                 cancellationToken: cancellationToken);
+            _yongmuMcpRegistry.RequireCurrentCallAccess();
+            bool unchanged = projectId == _currentTextProject?.Id && slideId == _currentSlide?.Id && revision == _textEditorContentRevision;
+            bool synchronized = false; string refreshError = null;
+            if (result.Succeeded && result.ThumbnailSaved && unchanged)
+            {
+                BtnSaveTextProject.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Colors.White);
+                try { await RefreshSlideList(); synchronized = true; }
+                catch (Exception ex) { refreshError = ex.Message; }
+            }
 
             var data = new
             {
@@ -166,10 +179,11 @@ namespace ImageColorChanger.UI
                 result.AdditionalStateSaved,
                 result.ThumbnailSaved,
                 result.ThumbnailPath,
+                editorSynchronized = synchronized, hasNewerLocalEdits = !unchanged, refreshError,
                 error = result.Exception?.Message
             };
 
-            return result.Succeeded
+            return result.Succeeded && result.ThumbnailSaved
                 ? CanvasMcpToolResponse.Success(tool, "幻灯片状态已保存", data)
                 : CanvasMcpToolResponse.Failure(tool, result.Exception?.Message ?? "保存失败", "save_failed", data);
         }

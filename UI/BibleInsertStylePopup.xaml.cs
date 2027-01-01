@@ -38,6 +38,14 @@ namespace ImageColorChanger.UI
         }
 
         private BibleTextInsertConfig _config;
+        private bool _reloadingPersistedConfig;
+
+        internal void ReloadPersistedConfig()
+        {
+            _reloadingPersistedConfig = true;
+            try { LoadConfig(); InitializeUI(); }
+            finally { _reloadingPersistedConfig = false; }
+        }
         private readonly Database.DatabaseManager _dbManager;
         private Dictionary<string, string> _fontDisplayMap; // 字体显示名（中文）-> FontFamily（英文）
         public event Action PopupStyleChanged;
@@ -484,6 +492,7 @@ namespace ImageColorChanger.UI
         /// </summary>
         private void UpdateAndSaveConfig()
         {
+            if (_reloadingPersistedConfig) return;
             try
             {
                 // 更新样式布局
@@ -915,6 +924,7 @@ namespace ImageColorChanger.UI
         /// </summary>
         private void VerseNumberSizeChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (_reloadingPersistedConfig || _config == null) return;
             if (CmbVerseNumberSize.SelectedItem != null)
             {
                 _config.VerseNumberStyle.FontSize = (int)CmbVerseNumberSize.SelectedItem;

@@ -952,20 +952,8 @@ namespace ImageColorChanger.UI
                     return;
                 }
 
-                // 仓储已经按 SortOrder 返回；不要再次按 Id 排序，否则重启后会覆盖拖拽顺序。
-                foreach (var project in textProjects)
-                {
-                    _projectTreeItems.Add(new ProjectTreeItem
-                    {
-                        Id = project.Id,
-                        Name = project.Name,
-                        Icon = "FileDocument",
-                        IconKind = "FileDocument",
-                        IconColor = "#2196F3",
-                        Type = TreeItemType.TextProject,
-                        Path = null
-                    });
-                }
+                // Id-based replacement, not append: refreshes must not accumulate the same project.
+                TextProjectTreeSynchronizer.Synchronize(_projectTreeItems, textProjects);
 
                 FilterProjectTree();
             }

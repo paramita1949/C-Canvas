@@ -146,6 +146,7 @@ namespace ImageColorChanger.UI
         /// </summary>
         private void LoadVideoBackground(Slide slide)
         {
+            MediaElement initializingMedia = null;
             try
             {
 #if DEBUG
@@ -165,8 +166,7 @@ namespace ImageColorChanger.UI
                 
                 foreach (var old in oldMediaElements)
                 {
-                    old.Stop();
-                    old.Close();
+                    ReleaseSlideBackgroundVideo(old);
                     EditorCanvas.Children.Remove(old);
                 }
 
@@ -192,6 +192,7 @@ namespace ImageColorChanger.UI
                     }
                 };
                 
+                initializingMedia = mediaElement;
                 // 设置 GPU 渲染优化
                 RenderOptions.SetBitmapScalingMode(mediaElement, BitmapScalingMode.LowQuality);  // 优先性能而非质量
                 RenderOptions.SetCachingHint(mediaElement, CachingHint.Cache);  // 强制启用缓存
@@ -203,6 +204,7 @@ namespace ImageColorChanger.UI
                 //System.Diagnostics.Debug.WriteLine($"[视频GPU加速] BitmapScalingMode: {RenderOptions.GetBitmapScalingMode(mediaElement)}");
 #endif
 
+                TrackSlideBackgroundVideo(mediaElement);
                 // 设置循环播放（根据数据库设置）
                 UpdateVideoLoopBehavior(mediaElement, slide.VideoLoopEnabled);
 
@@ -238,7 +240,12 @@ namespace ImageColorChanger.UI
                 //System.Diagnostics.Debug.WriteLine($" [视频背景] 加载失败: {ex.Message}");
                 _ = ex;
 #endif
-                // 失败时使用纯色背景
+                // Release a partially initialized instance too; fallback must not leave its events/player alive.
+                if (initializingMedia != null)
+                {
+                    try { ReleaseSlideBackgroundVideo(initializingMedia); }
+                    finally { EditorCanvas.Children.Remove(initializingMedia); }
+                }
                 EditorCanvas.Background = BuildSlideBackgroundBrush(slide);
             }
         }

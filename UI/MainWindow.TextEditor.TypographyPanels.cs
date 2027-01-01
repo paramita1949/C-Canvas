@@ -929,26 +929,9 @@ namespace ImageColorChanger.UI
                 return NoticePosition.Top;
             }
 
-            double canvasHeight = EditorCanvas?.ActualHeight > 1
-                ? EditorCanvas.ActualHeight
-                : (_currentTextProject?.CanvasHeight > 0 ? _currentTextProject.CanvasHeight : 900);
+            double canvasHeight = EditorCanvas?.Height > 1 ? EditorCanvas.Height : GetCanvasMcpSlideSize().Height;
             double boxHeight = textBox.ActualHeight > 1 ? textBox.ActualHeight : Math.Max(1, textBox.Data.Height);
-            double y = textBox.Data.Y;
-            double centerY = Math.Max(0, (canvasHeight - boxHeight) / 2.0);
-            double bottomY = Math.Max(0, canvasHeight - boxHeight);
-
-            const double threshold = 24.0;
-            if (Math.Abs(y - centerY) <= threshold)
-            {
-                return NoticePosition.Center;
-            }
-
-            if (Math.Abs(y - bottomY) <= threshold)
-            {
-                return NoticePosition.Bottom;
-            }
-
-            return NoticePosition.Top;
+            return NoticeComponentConfig.DetectCanvasPosition(textBox.Data.Y, boxHeight, canvasHeight);
         }
 
         private bool IsNoticeScrollingRunning(DraggableTextBox textBox, long nowMs)

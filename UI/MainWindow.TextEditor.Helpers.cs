@@ -430,8 +430,10 @@ namespace ImageColorChanger.UI
         /// <summary>
         /// 标记内容已修改（保存按钮变绿）
         /// </summary>
+        private long _textEditorContentRevision;
         private void MarkContentAsModified()
         {
+            _textEditorContentRevision++;
             if (BtnSaveTextProject.Background is SolidColorBrush brush && brush.Color == Colors.LightGreen)
                 return; // 已经是绿色，不重复设置
 
@@ -1381,6 +1383,11 @@ namespace ImageColorChanger.UI
                 : (_currentTextProject?.CanvasHeight > 0 ? _currentTextProject.CanvasHeight : 900);
             double boxHeight = textBox.ActualHeight > 1 ? textBox.ActualHeight : Math.Max(1, textBox.Data.Height);
 
+            return CalculateNoticePositionY(canvasHeight, boxHeight, position);
+        }
+
+        private static double CalculateNoticePositionY(double canvasHeight, double boxHeight, NoticePosition position)
+        {
             return position switch
             {
                 NoticePosition.Center => Math.Max(0, (canvasHeight - boxHeight) / 2.0),

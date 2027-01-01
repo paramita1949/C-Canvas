@@ -74,7 +74,8 @@ namespace ImageColorChanger.Services.Automation
                             ? requestedVersion : "2025-06-18",
                         capabilities = new { tools = new { } },
                         instructions = "按当前工具列表处理用户的自然语言请求。找谱默认用 search_online_scores 按歌名查全部格式；只记得歌词用 lyrics。明确说本地时查已导入曲库，不转网页检索。" +
-                            "若 get_skill 可用，在线找谱读 online-scores，制谱或改谱读 yongmu，幻灯片读 slides，媒体与现场控制读 workspace，界面定位读 ui-actions。查询和预览不代表授权保存或投影。",
+                            "若 get_skill 可用，在线找谱读 online-scores，制谱或改谱读 yongmu，幻灯片读 slides，媒体与现场控制读 workspace，界面定位读 ui-actions。查询和预览不代表授权保存或投影。" +
+                            "制作幻灯片先搜索用户指定项目名，存在就在该项目内制作，不擅自改名另建；create_slide_deck默认保留旧页追加，替换须用户明确确认、最新项目哈希及confirmReplace。重试保持同一requestId。逐页后台编辑结束后必须finalize_slide_project；当前窗口文本工具先save_text_editor_state，再读取项目哈希完成收尾。核对productionComplete、文字质量和全部缩略图，再报告制作完成。",
                         serverInfo = new
                         {
                             name = YongMuMcpIdentity.Name,
@@ -93,6 +94,21 @@ namespace ImageColorChanger.Services.Automation
                 case "tools/call":
                     var call = CreateToolCall(root);
                     var response = await _executeToolAsync(call, cancellationToken).ConfigureAwait(false);
+                    if (response.Ok && response.Data is CanvasMcpSlidePreviewBatch batch)
+                    {
+                        var blocks = new List<object>();
+                        blocks.Add(new { type = "text", text = JsonSerializer.Serialize(new { response.Ok, response.Tool, response.Message,
+                            batch.DraftId, batch.ProjectId, batch.Offset, batch.Total, batch.NextOffset, batch.Saved }, JsonOptions) });
+                        foreach (var page in batch.Pages)
+                        {
+                            if (string.IsNullOrWhiteSpace(page.Base64Png)) throw new InvalidOperationException("预览页缺少 PNG 内容。");
+                            blocks.Add(new { type = "text", text = JsonSerializer.Serialize(new { page.ProjectId, page.SlideId, page.Title,
+                                page.Page, page.PageCount, page.Width, page.Height, page.TimeSeconds, page.CapturedAt, page.VideoFrameTimeSeconds,
+                                page.VideoPlayerPositionSeconds, page.VideoFrameVerified, page.VideoFrameVerification, page.SourceStateSha256, page.RenderedStateSha256, page.Saved }, JsonOptions) });
+                            blocks.Add(new { type = "image", mimeType = "image/png", data = page.Base64Png });
+                        }
+                        return new { content = blocks.ToArray(), isError = false };
+                    }
                     return new
                     {
                         content = response.Data is CanvasMcpPreviewImage image && response.Ok

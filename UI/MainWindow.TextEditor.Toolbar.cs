@@ -928,7 +928,9 @@ namespace ImageColorChanger.UI
             await ApplySlideLayoutAsync(SlideLayoutPreset.BodyKeyPoints);
         }
 
-        private async Task ApplySlideLayoutAsync(SlideLayoutPreset preset)
+        private async Task ApplySlideLayoutAsync(SlideLayoutPreset preset, bool replaceConfirmed = false, bool markAsModified = true,
+            string expectedStateSha256 = null, Func<TextProject, Slide, string> hash = null,
+            Action verify = null, System.Threading.CancellationToken cancellationToken = default)
         {
             if (_currentTextProject == null || _currentSlide == null)
             {
@@ -937,7 +939,7 @@ namespace ImageColorChanger.UI
                 return;
             }
 
-            if (HasMeaningfulTextBoxes())
+            if (HasMeaningfulTextBoxes() && !replaceConfirmed)
             {
                 var result = WpfMessageBox.Show(
                     "应用布局会清空当前幻灯片已有文本框，是否继续？",
@@ -953,46 +955,54 @@ namespace ImageColorChanger.UI
 
             try
             {
-                foreach (var tb in _textBoxes.ToList())
+                var targetSlide = _currentSlide;
+                var targetProject = _currentTextProject;
+                int projectId = targetProject.Id;
+                int slideId = targetSlide.Id;
+                var expectedIds = _textBoxes.Select(tb => tb.Data.Id).ToArray();
+                var targetPageModels = (SlideListBox.ItemsSource as IEnumerable<Slide>)?
+                    .Where(page => page.Id == slideId && page.ProjectId == projectId).ToArray() ?? Array.Empty<Slide>();
+                string textColor = GetDefaultTextColorForSlide(targetSlide);
+                var elements = GetSlideLayoutSpecs(preset).Select((spec, index) => new TextElement
                 {
-                    await _textProjectService.DeleteElementAsync(tb.Data.Id);
-                    EditorCanvas.Children.Remove(tb);
+                    ProjectId = projectId, SlideId = slideId,
+                    X = spec.X, Y = spec.Y, Width = spec.Width, Height = spec.Height,
+                    Content = spec.Content, FontSize = spec.FontSize,
+                    FontFamily = "Microsoft YaHei UI", FontColor = textColor,
+                    TextAlign = spec.TextAlign, TextVerticalAlign = spec.TextVerticalAlign,
+                    IsBold = spec.IsBold ? 1 : 0, ZIndex = index + 1
+                }).ToList();
+                var stored = await _textProjectService.ReplaceSlideElementsAsync(
+                    DatabaseManagerService.GetDatabasePath(), projectId, slideId, expectedIds, elements,
+                    expectedStateSha256, hash, verify, cancellationToken);
+                // 即使用户已经切页，也先清掉固定页/项目模型中的旧元素导航。
+                targetSlide.Elements = stored;
+                foreach (var id in expectedIds)
+                {
+                    _textBoxEditSessionService?.SetSelected(id, false);
+                    _textBoxEditSessionService?.SetEditing(id, false);
                 }
-
+                foreach (var page in targetPageModels) page.Elements = stored;
+                void RefreshTargetProjectElements(TextProject project)
+                {
+                    project.Elements = (project.Elements ?? new List<TextElement>())
+                        .Where(element => element.SlideId != slideId && !expectedIds.Contains(element.Id)).Concat(stored).ToList();
+                    foreach (var page in project.Slides.Where(page => page.Id == slideId)) page.Elements = stored;
+                }
+                RefreshTargetProjectElements(targetProject);
+                if (_currentTextProject?.Id == projectId && !ReferenceEquals(_currentTextProject, targetProject))
+                    RefreshTargetProjectElements(_currentTextProject);
+                // 回读后只刷新仍显示目标页的画布，不操作其他项目的导航或待保存状态。
+                if (_currentTextProject?.Id != projectId || _currentSlide?.Id != slideId) return;
+                foreach (var tb in _textBoxes.ToList()) EditorCanvas.Children.Remove(tb);
                 _textBoxes.Clear();
+                _selectedTextBoxes.Clear();
                 _selectedTextBox = null;
                 HideBibleFloatingToolbar();
+                _currentSlide.Elements = stored;
+                foreach (var element in stored) AddTextBoxToCanvas(new DraggableTextBox(element));
 
-                string textColor = GetDefaultTextColorForSlide(_currentSlide);
-                string defaultFontFamily = "Microsoft YaHei UI";
-                int nextZIndex = 1;
-
-                foreach (var spec in GetSlideLayoutSpecs(preset))
-                {
-                    var element = new TextElement
-                    {
-                        SlideId = _currentSlide.Id,
-                        X = spec.X,
-                        Y = spec.Y,
-                        Width = spec.Width,
-                        Height = spec.Height,
-                        Content = spec.Content,
-                        FontSize = spec.FontSize,
-                        FontFamily = defaultFontFamily,
-                        FontColor = textColor,
-                        TextAlign = spec.TextAlign,
-                        TextVerticalAlign = spec.TextVerticalAlign,
-                        IsBold = spec.IsBold ? 1 : 0,
-                        ZIndex = nextZIndex++
-                    };
-
-                    await _textProjectService.AddElementAsync(element);
-
-                    var textBox = new DraggableTextBox(element);
-                    AddTextBoxToCanvas(textBox);
-                }
-
-                MarkContentAsModified();
+                if (markAsModified) MarkContentAsModified();
                 ShowToast($"已应用布局：{GetSlideLayoutDisplayName(preset)}");
 
                 if (_projectionManager.IsProjectionActive && !_isProjectionLocked)
@@ -1002,6 +1012,7 @@ namespace ImageColorChanger.UI
             }
             catch (Exception ex)
             {
+                if (replaceConfirmed) throw;
                 WpfMessageBox.Show($"应用布局失败: {ex.Message}", "错误",
                     MessageBoxButton.OK, MessageBoxImage.Error);
             }
@@ -1329,26 +1340,19 @@ namespace ImageColorChanger.UI
 
         private async Task ApplySelectedSplitImageDisplayModeAsync(SplitImageDisplayMode mode)
         {
-            if (!TryRequireSlidesFeature())
-                return;
-
-            if (_splitImageDisplayMode == mode)
-                return;
-
-            _splitImageDisplayMode = mode;
+            if (!TryRequireSlidesFeature() || _currentSlide == null) return;
+            var target = _currentSlide;
+            await SaveSplitStretchModeAsync(mode);
+            // 同时保存全局偏好，使用可核验的配置写入结果，不吞掉失败。
             _splitImageDisplayModePreference = mode;
+            _configManager.SplitImageDisplayMode = mode;
+            if (!_configManager.TrySaveConfig()) throw new InvalidOperationException("分割显示偏好保存失败。");
+            if (_currentSlide?.Id != target.Id || _currentTextProject?.Id != target.ProjectId) return;
+            _splitImageDisplayMode = mode;
             ApplySplitImageDisplayModeToAllRegions();
             UpdateStretchModeButton();
-
-            await SaveSplitStretchModeAsync();
-
-            // 作为全局偏好长期保存（下次分割图沿用）
-            SaveSettings();
-
             if (!_isProjectionLocked && _projectionManager?.IsProjectionActive == true)
-            {
                 UpdateProjectionFromCanvas();
-            }
         }
 
         private void ApplySplitImageDisplayModeToAllRegions()
@@ -1421,37 +1425,16 @@ namespace ImageColorChanger.UI
         /// <summary>
         /// 保存拉伸模式到数据库
         /// </summary>
-        private async Task SaveSplitStretchModeAsync()
+        private async Task SaveSplitStretchModeAsync(SplitImageDisplayMode? requestedMode = null)
         {
-            if (!TryRequireSlidesFeature())
-                return;
-
-            if (_currentSlide == null)
-                return;
-                
-            try
-            {
-                var slideToUpdate = await _textProjectService.GetSlideByIdAsync(_currentSlide.Id);
-                if (slideToUpdate != null)
-                {
-                    slideToUpdate.SplitStretchMode = _splitImageDisplayMode;
-                    slideToUpdate.ModifiedTime = DateTime.Now;
-                    await _textProjectService.UpdateSlideAsync(slideToUpdate);
-                    
-                    // 更新本地缓存
-                    _currentSlide.SplitStretchMode = _splitImageDisplayMode;
-                    
-                    //#if DEBUG
-                    //System.Diagnostics.Debug.WriteLine($"[SaveSplitStretchMode] 已保存显示模式: {_splitImageDisplayMode}");
-                    //#endif
-                }
-            }
-            catch
-            {
-                #if DEBUG
-                //System.Diagnostics.Debug.WriteLine($" [SaveSplitStretchMode] 失败");
-                #endif
-            }
+            if (!TryRequireSlidesFeature() || _currentSlide == null) return;
+            var target = _currentSlide;
+            var mode = requestedMode ?? _splitImageDisplayMode;
+            var stored = await _textProjectService.SaveSplitStateAsync(DatabaseManagerService.GetDatabasePath(),
+                target.ProjectId, target.Id, null, displayMode: mode, saveRegions: false, expectedSplitMode: target.SplitMode);
+            target.SplitStretchMode = stored.SplitStretchMode;
+            if (_currentSlide?.Id == target.Id && _currentTextProject?.Id == target.ProjectId)
+                _currentSlide.SplitStretchMode = stored.SplitStretchMode;
         }
         
         /// <summary>
@@ -1502,44 +1485,18 @@ namespace ImageColorChanger.UI
         { await SetSplitModeAsync(mode); }
         private async Task SetSplitModeAsync(Database.Models.Enums.ViewSplitMode mode)
         {
-            if (!TryRequireSlidesFeature())
-                return;
-
-            if (_currentSlide == null)
-                return;
-
-            try
-            {
-                // 更新数据库
-                var slideToUpdate = await _textProjectService.GetSlideByIdAsync(_currentSlide.Id);
-                if (slideToUpdate != null)
-                {
-                    slideToUpdate.SplitMode = (int)mode;
-                    slideToUpdate.ModifiedTime = DateTime.Now;
-                    
-                    // 切换分割模式时，清空分割区域数据
-                    slideToUpdate.SplitRegionsData = null;
-                    
-                    await _textProjectService.UpdateSlideAsync(slideToUpdate);
-
-                    // 更新本地缓存
-                    _currentSlide.SplitMode = (int)mode;
-                    _currentSlide.SplitRegionsData = slideToUpdate.SplitRegionsData;
-                }
-
-                // 更新预览画布显示分割布局
-                UpdateSplitLayout(mode);
-
-                MarkContentAsModified();
-            }
-            catch (Exception ex)
-            {
-//#if DEBUG
-//                //System.Diagnostics.Debug.WriteLine($" [SetSplitMode] 失败: {ex.Message}");
-//#else
-                _ = ex; // 避免未使用警告
-//#endif
-            }
+            if (!TryRequireSlidesFeature() || _currentSlide == null) return;
+            var target = _currentSlide;
+            var stored = await _textProjectService.SaveSplitStateAsync(DatabaseManagerService.GetDatabasePath(),
+                target.ProjectId, target.Id, null, splitMode: (int)mode, expectedSplitMode: target.SplitMode,
+                expectedRegionData: target.SplitRegionsData, verifyRegionsSnapshot: true);
+            target.SplitMode = stored.SplitMode;
+            target.SplitRegionsData = stored.SplitRegionsData;
+            if (_currentSlide?.Id != target.Id || _currentTextProject?.Id != target.ProjectId) return;
+            _currentSlide.SplitMode = stored.SplitMode;
+            _currentSlide.SplitRegionsData = stored.SplitRegionsData;
+            UpdateSplitLayout(mode);
+            MarkContentAsModified();
         }
 
         /// <summary>
@@ -1564,23 +1521,18 @@ namespace ImageColorChanger.UI
             {
                 case Database.Models.Enums.ViewSplitMode.Single:
                     // 单画面模式：创建一个占满整个画布的区域（不显示边框和标签）
-                    CreateRegionBorder(0, 0, 0, canvasWidth, canvasHeight);
                     break;
                     
                 case Database.Models.Enums.ViewSplitMode.Horizontal:
                     // 左右分割：绘制一条竖线
                     DrawVerticalLine(canvasWidth / 2, 0, canvasHeight);
                     // 创建两个区域边框
-                    CreateRegionBorder(0, 0, 0, canvasWidth / 2, canvasHeight);
-                    CreateRegionBorder(1, canvasWidth / 2, 0, canvasWidth / 2, canvasHeight);
                     break;
                     
                 case Database.Models.Enums.ViewSplitMode.Vertical:
                     // 上下分割：绘制一条横线
                     DrawHorizontalLine(canvasHeight / 2, 0, canvasWidth);
                     // 创建两个区域边框
-                    CreateRegionBorder(0, 0, 0, canvasWidth, canvasHeight / 2);
-                    CreateRegionBorder(1, 0, canvasHeight / 2, canvasWidth, canvasHeight / 2);
                     break;
                     
                 case Database.Models.Enums.ViewSplitMode.Quad:
@@ -1588,10 +1540,6 @@ namespace ImageColorChanger.UI
                     DrawVerticalLine(canvasWidth / 2, 0, canvasHeight);
                     DrawHorizontalLine(canvasHeight / 2, 0, canvasWidth);
                     // 创建四个区域边框
-                    CreateRegionBorder(0, 0, 0, canvasWidth / 2, canvasHeight / 2);
-                    CreateRegionBorder(1, canvasWidth / 2, 0, canvasWidth / 2, canvasHeight / 2);
-                    CreateRegionBorder(2, 0, canvasHeight / 2, canvasWidth / 2, canvasHeight / 2);
-                    CreateRegionBorder(3, canvasWidth / 2, canvasHeight / 2, canvasWidth / 2, canvasHeight / 2);
                     break;
                     
                 case Database.Models.Enums.ViewSplitMode.TripleSplit:
@@ -1601,12 +1549,15 @@ namespace ImageColorChanger.UI
                     // 绘制一条横线（左边上下分割）
                     DrawHorizontalLine(canvasHeight / 2, 0, canvasWidth / 2);
                     // 创建三个区域边框
-                    CreateRegionBorder(0, 0, 0, canvasWidth / 2, canvasHeight / 2);  // 左上1
-                    CreateRegionBorder(1, 0, canvasHeight / 2, canvasWidth / 2, canvasHeight / 2);  // 左下2
-                    CreateRegionBorder(2, canvasWidth / 2, 0, canvasWidth / 2, canvasHeight);  // 右3
                     break;
             }
             
+            var regions = Services.TextEditor.Rendering.SlideSplitGeometry.GetRegions(mode, canvasWidth, canvasHeight);
+            for (int i = 0; i < regions.Count; i++)
+            {
+                var r = regions[i];
+                CreateRegionBorder(i, r.X, r.Y, r.Width, r.Height);
+            }
             // 默认选中第一个区域
             SelectRegion(0);
         }
@@ -1759,9 +1710,20 @@ namespace ImageColorChanger.UI
         /// </summary>
         public async Task LoadImageToSplitRegion(string imagePath)
         {
-            if (_currentSlide == null || _splitRegionBorders.Count == 0)
+            if (!TryRequireSlidesFeature() || _currentSlide == null || _splitRegionBorders.Count == 0)
                 return;
                 
+            var target = _currentSlide;
+            int regionIndex = _selectedRegionIndex;
+            if (regionIndex < 0 || regionIndex >= _splitRegionBorders.Count) return;
+            var targetBorder = _splitRegionBorders[regionIndex];
+            bool CanvasMatches() => ReferenceEquals(_currentSlide, target) && _currentTextProject?.Id == target.ProjectId &&
+                regionIndex < _splitRegionBorders.Count &&
+                ReferenceEquals(_splitRegionBorders[regionIndex], targetBorder);
+            string initialRegions = SerializeSplitRegions();
+            int initialMode = target.SplitMode;
+            bool TargetMatches() => CanvasMatches() && _selectedRegionIndex == regionIndex &&
+                target.SplitMode == initialMode && SerializeSplitRegions() == initialRegions;
             try
             {
                 // 检查图片是否来自原图标记或变色标记的文件夹
@@ -1815,18 +1777,12 @@ namespace ImageColorChanger.UI
                 }
                 
                 // 获取区域边框信息
-                var border = _splitRegionBorders[_selectedRegionIndex];
+                if (!TargetMatches()) return;
+                var border = targetBorder;
                 double x = Canvas.GetLeft(border);
                 double y = Canvas.GetTop(border);
                 double width = border.Width;
                 double height = border.Height;
-                
-                // 如果该区域已经有图片，先移除
-                if (_regionImages.ContainsKey(_selectedRegionIndex))
-                {
-                    EditorCanvas.Children.Remove(_regionImages[_selectedRegionIndex]);
-                    _regionImages.Remove(_selectedRegionIndex);
-                }
                 
                 // 使用优化的图片加载（GPU加速 + 缓存）
                 var bitmapSource = await Task.Run<BitmapSource>(() =>
@@ -1893,6 +1849,21 @@ namespace ImageColorChanger.UI
                     return bitmap;
                 });
                 
+                if (bitmapSource == null) throw new InvalidOperationException("图片解码失败。");
+                if (!TargetMatches()) return;
+                // 解码成功且身份复核通过后先保存固定页，再替换旧控件。
+                var paths = new Dictionary<int, string>(_regionImagePaths) { [regionIndex] = imagePath };
+                string json = JsonSerializer.Serialize(paths.OrderBy(p => p.Key).Select(p =>
+                    new Database.Models.DTOs.SplitRegionData { RegionIndex = p.Key, ImagePath = p.Value }).ToList());
+                await SaveSplitRegionsData(target, json);
+                if (!CanvasMatches()) return;
+                // 如果该区域已经有图片，先移除
+                if (_regionImages.ContainsKey(regionIndex))
+                {
+                    EditorCanvas.Children.Remove(_regionImages[regionIndex]);
+                    _regionImages.Remove(regionIndex);
+                }
+
                 // 创建 Image 控件（显示模式由统一方法应用）
                 var imageControl = new System.Windows.Controls.Image
                 {
@@ -1900,7 +1871,7 @@ namespace ImageColorChanger.UI
                     Width = width,
                     Height = height,
                     Stretch = System.Windows.Media.Stretch.Uniform,
-                    Tag = $"RegionImage_{_selectedRegionIndex}",
+                    Tag = $"RegionImage_{regionIndex}",
                     CacheMode = new BitmapCache // 启用GPU缓存，减少重复渲染
                     {
                         RenderAtScale = CalculateOptimalRenderScale()  // 动态计算渲染质量：自适应1080p/2K/4K投影屏
@@ -1915,12 +1886,12 @@ namespace ImageColorChanger.UI
                 EditorCanvas.Children.Add(imageControl);
                 
                 // 保存引用
-                _regionImages[_selectedRegionIndex] = imageControl;
-                _regionImagePaths[_selectedRegionIndex] = imagePath;
-                _regionImageColorEffects[_selectedRegionIndex] = shouldApplyColorEffect; // 记录是否需要变色效果
+                _regionImages[regionIndex] = imageControl;
+                _regionImagePaths[regionIndex] = imagePath;
+                _regionImageColorEffects[regionIndex] = shouldApplyColorEffect; // 记录是否需要变色效果
                 
                 //#if DEBUG
-                //System.Diagnostics.Debug.WriteLine($"[LoadImageToSplitRegion] 保存变色状态: 区域{_selectedRegionIndex}, 需要变色={shouldApplyColorEffect}");
+                //System.Diagnostics.Debug.WriteLine($"[LoadImageToSplitRegion] 保存变色状态: 区域{regionIndex}, 需要变色={shouldApplyColorEffect}");
                 //System.Diagnostics.Debug.WriteLine($"   当前所有区域变色状态: {string.Join(", ", _regionImageColorEffects.Select(kv => $"区域{kv.Key}={kv.Value}"))}");
                 //#endif
                 
@@ -1928,20 +1899,20 @@ namespace ImageColorChanger.UI
                 border.Stroke = new SolidColorBrush(WpfColor.FromRgb(255, 215, 0)); // 金色
                 
                 // 应用当前全局显示模式，并同步按钮显示
-                ApplySplitImageDisplayModeToRegion(imageControl, _selectedRegionIndex);
+                ApplySplitImageDisplayModeToRegion(imageControl, regionIndex);
                 UpdateStretchModeButton();
                 
                 //#if DEBUG
-                //System.Diagnostics.Debug.WriteLine($" [LoadImageToSplitRegion] 图片已加载到区域 {_selectedRegionIndex}");
+                //System.Diagnostics.Debug.WriteLine($" [LoadImageToSplitRegion] 图片已加载到区域 {regionIndex}");
                 //#endif
                 
                 // 保存分割配置到数据库
-                await SaveSplitConfigAsync();
+                // 固定页已经完成保存与回读。
                 
                 MarkContentAsModified();
                 
                 // 自动切换到下一个区域（无论是否已有图片）
-                AutoSelectNextRegion();
+                if (_selectedRegionIndex == regionIndex) AutoSelectNextRegion();
             }
             catch
             {
@@ -1984,59 +1955,23 @@ namespace ImageColorChanger.UI
         /// </summary>
         public async Task ClearSelectedRegionImage()
         {
-            //#if DEBUG
-            //System.Diagnostics.Debug.WriteLine($" [ClearSelectedRegionImage] 开始清空区域图片");
-            //System.Diagnostics.Debug.WriteLine($"   _selectedRegionIndex: {_selectedRegionIndex}");
-            //System.Diagnostics.Debug.WriteLine($"   包含图片: {_regionImages.ContainsKey(_selectedRegionIndex)}");
-            //#endif
-            
-            if (_selectedRegionIndex < 0 || !_regionImages.ContainsKey(_selectedRegionIndex))
-            {
-                //#if DEBUG
-                //System.Diagnostics.Debug.WriteLine($" [ClearSelectedRegionImage] 条件不满足，退出");
-                //#endif
-                return;
-            }
-                
-            try
-            {
-                //#if DEBUG
-                //System.Diagnostics.Debug.WriteLine($" [ClearSelectedRegionImage] 开始移除图片控件");
-                //#endif
-                
-                // 移除图片控件
-                var imageControl = _regionImages[_selectedRegionIndex];
-                EditorCanvas.Children.Remove(imageControl);
-                _regionImages.Remove(_selectedRegionIndex);
-                _regionImagePaths.Remove(_selectedRegionIndex);
-                _regionImageColorEffects.Remove(_selectedRegionIndex); // 同时清除变色效果记录
-                
-                //#if DEBUG
-                //System.Diagnostics.Debug.WriteLine($" [ClearSelectedRegionImage] 图片控件已移除");
-                //#endif
-                
-                // 保持边框选中状态（绿色），不改变分割状态
-                // 边框和分割线保持不变，只是清空了图片内容
-                
-                // 保存到数据库
-                await SaveSplitConfigAsync();
-                MarkContentAsModified();
-                
-                //#if DEBUG
-                //System.Diagnostics.Debug.WriteLine($" [ClearSelectedRegionImage] 已保存到数据库");
-                //#endif
-                
-                ShowStatus($"已清空区域 {_selectedRegionIndex + 1} 的图片");
-            }
-            catch (Exception ex)
-            {
-                //#if DEBUG
-                //System.Diagnostics.Debug.WriteLine($" [ClearSelectedRegionImage] 失败: {ex.Message}");
-                //#endif
-                
-                WpfMessageBox.Show($"清空区域图片失败: {ex.Message}", "错误",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
-            }
+            if (!TryRequireSlidesFeature()) return;
+            var target = _currentSlide;
+            int index = _selectedRegionIndex;
+            if (target == null || index < 0) return;
+            _regionImages.TryGetValue(index, out var oldImage);
+            var paths = new Dictionary<int, string>(_regionImagePaths);
+            paths.Remove(index);
+            string json = JsonSerializer.Serialize(paths.OrderBy(p => p.Key).Select(p =>
+                new Database.Models.DTOs.SplitRegionData { RegionIndex = p.Key, ImagePath = p.Value }).ToList());
+            await SaveSplitRegionsData(target, json);
+            if (!ReferenceEquals(_currentSlide, target) || _currentTextProject?.Id != target.ProjectId) return;
+            if (oldImage != null && _regionImages.TryGetValue(index, out var current) && !ReferenceEquals(current, oldImage)) return;
+            if (oldImage != null) EditorCanvas.Children.Remove(oldImage);
+            _regionImages.Remove(index);
+            _regionImagePaths.Remove(index);
+            _regionImageColorEffects.Remove(index);
+            MarkContentAsModified();
         }
         
         /// <summary>
@@ -2124,53 +2059,23 @@ namespace ImageColorChanger.UI
         /// </summary>
         private async Task SaveSplitConfigAsync()
         {
-            if (!TryRequireSlidesFeature())
-                return;
+            if (!TryRequireSlidesFeature() || _currentSlide == null || _currentTextProject == null) return;
+            var target = _currentSlide;
+            var json = SerializeSplitRegions();
+            await SaveSplitRegionsData(target, json);
+        }
 
-            if (_currentSlide == null)
-                return;
-                
-            try
-            {
-                // 将区域图片路径序列化为 JSON
-                var regionDataList = _regionImagePaths
-                    .Select(kvp => new Database.Models.DTOs.SplitRegionData
-                    {
-                        RegionIndex = kvp.Key,
-                        ImagePath = kvp.Value
-                    })
-                    .ToList();
-                
-                string json = JsonSerializer.Serialize(regionDataList);
+        private string SerializeSplitRegions() => JsonSerializer.Serialize(_regionImagePaths.OrderBy(p => p.Key)
+            .Select(p => new Database.Models.DTOs.SplitRegionData { RegionIndex = p.Key, ImagePath = p.Value }).ToList());
 
-                // 未变化时跳过数据库写入，减少切换链路开销
-                if (string.Equals(_currentSlide.SplitRegionsData, json, StringComparison.Ordinal))
-                {
-                    return;
-                }
-                 
-                // 更新数据库
-                var slideToUpdate = await _textProjectService.GetSlideByIdAsync(_currentSlide.Id);
-                if (slideToUpdate != null)
-                {
-                    slideToUpdate.SplitRegionsData = json;
-                    slideToUpdate.ModifiedTime = DateTime.Now;
-                    await _textProjectService.UpdateSlideAsync(slideToUpdate);
-                    
-                    // 更新本地缓存
-                    _currentSlide.SplitRegionsData = json;
-                    
-                    //#if DEBUG
-                    //System.Diagnostics.Debug.WriteLine($"[SaveSplitConfig] 已保存 {regionDataList.Count} 个区域配置");
-                    //#endif
-                }
-            }
-            catch
-            {
-                #if DEBUG
-                //System.Diagnostics.Debug.WriteLine($" [SaveSplitConfig] 失败");
-                #endif
-            }
+        private async Task SaveSplitRegionsData(Slide target, string json)
+        {
+            var stored = await _textProjectService.SaveSplitStateAsync(DatabaseManagerService.GetDatabasePath(),
+                target.ProjectId, target.Id, json, expectedSplitMode: target.SplitMode,
+                expectedRegionData: target.SplitRegionsData, verifyRegionsSnapshot: true);
+            target.SplitRegionsData = stored.SplitRegionsData;
+            if (_currentSlide?.Id == target.Id && _currentTextProject?.Id == target.ProjectId)
+                _currentSlide.SplitRegionsData = stored.SplitRegionsData;
         }
         
         /// <summary>

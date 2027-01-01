@@ -9,7 +9,7 @@ namespace ImageColorChanger.Services.Automation
     public static class CanvasMcpToolCatalog
     {
         public static IReadOnlyList<CanvasMcpToolDefinition> GetToolDefinitions() => YongMuApplicationTools.GetDefinitions()
-            .Concat(YongMuTextEditorTools.GetDefinitions()).Concat(YongMuSlideTools.GetDefinitions())
+            .Concat(YongMuTextEditorTools.GetDefinitions()).Concat(YongMuSlideTools.GetDefinitions()).Concat(YongMuSlideControlTools.GetDefinitions()).Concat(YongMuSlidePreviewTools.GetDefinitions())
             .Concat(YongMuScoreTools.GetDefinitions()).Concat(YongMuAssistantTools.GetDefinitions())
             .Concat(YongMuWorkspaceTools.Library()).Concat(YongMuWorkspaceTools.Bible()).Concat(YongMuWorkspaceTools.Projection())
             .Concat(YongMuWorkspaceTools.Ndi()).Concat(YongMuWorkspaceTools.Ai()).Concat(YongMuWorkspaceTools.Caption())
