@@ -31,8 +31,19 @@ namespace ImageColorChanger.Services
 
     public class ClientNoticeDisplayItem
     {
+        public bool IsUrgent => Content?.IsUrgent == true;
+        public bool ShouldInterrupt() => IsUrgent &&
+            !(ExpiresAt > 0 && ExpiresAt <= DateTimeOffset.UtcNow.ToUnixTimeSeconds()) &&
+            !(Content?.StartsAt > DateTimeOffset.UtcNow.ToUnixTimeSeconds()) && (IsEligible?.Invoke() ?? true);
+        public bool IsPublic { get; set; }
         public string Title { get; set; }
         public string Message { get; set; }
+        public string NoticeKey { get; set; }
+        public string Username { get; set; }
+        public long? ExpiresAt { get; set; }
+        public ClientNoticeContent Content { get; set; }
+        public Func<string, string, System.Threading.Tasks.Task> ReportEventAsync { get; set; }
+        public Func<bool> IsEligible { get; set; }
     }
 
     /// <summary>
@@ -40,7 +51,9 @@ namespace ImageColorChanger.Services
     /// </summary>
     public class ClientNoticesEventArgs : EventArgs
     {
+        public bool IsPublic { get; set; }
         public List<ClientNoticeDisplayItem> Items { get; set; } = new List<ClientNoticeDisplayItem>();
+        public List<string> ActiveNoticeKeys { get; set; } = new();
     }
 
     /// <summary>

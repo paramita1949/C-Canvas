@@ -152,6 +152,8 @@ namespace ImageColorChanger.UI
             StartDeferredMediaPlaylistPrewarm();
             StartupPerfLogger.Mark("MainWindow.VideoPlaylist.Prewarm.Queued", "Reason=StartupCoreReady");
             QueueDeferredStartupFolderSync();
+            _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+                new Action(() => { if (!_startupDeferredWorkCts.IsCancellationRequested) ContactWindow.Preload(this); }));
 
             bool verifyingUpdate=ImageColorChanger.Services.Updates.UpdateRecovery.IsPendingHealth;
             if(verifyingUpdate)
@@ -568,7 +570,7 @@ namespace ImageColorChanger.UI
             gate.Register("正在投影", () => _projectionManager?.IsProjectionActive == true);
             gate.Register("正在播放", () => _playbackViewModel?.IsPlaying == true);
             gate.Register("正在编辑", () => TextEditorPanel?.Visibility == Visibility.Visible || _scoreCanvas != null || _scoreCanvasPreparing != null);
-            gate.Register("其他窗口正在操作", () => OwnedWindows.Cast<Window>().Any(w => w is not UpdateWindow && w is not VersionRollbackWindow));
+            gate.Register("其他窗口正在操作", () => OwnedWindows.Cast<Window>().Any(w => w is not UpdateWindow));
         }
 
         private async Task CheckForUpdatesAsync()
@@ -723,6 +725,7 @@ namespace ImageColorChanger.UI
             {
                 // System.Diagnostics.Debug.WriteLine("主窗口正在关闭,清理资源...");
                 _startupDeferredWorkCts.Cancel();
+                ContactWindow.ShutdownPreloaded();
                 StopAutoDeleteSync();
                 DisposeLiveCaption();
                 MainWindow_Closing(sender, e);

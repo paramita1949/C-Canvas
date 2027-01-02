@@ -30,6 +30,11 @@ namespace ImageColorChanger.Services
                 System.Threading.Interlocked.Increment(ref _authenticationRevision);
                 _verifiedLicenseSubjectId = null;
                 _username = username;
+                _alipayBound = null;
+                _alipayPasswordConfigured = null;
+                _accountLicenseType = null;
+                _accountIsVip = null;
+                _registrationTrialDays = null;
                 _token = token;
                 _isAuthenticated = true;
             }
@@ -43,12 +48,20 @@ namespace ImageColorChanger.Services
                 _verifiedLicenseSubjectId = null;
                 _isAuthenticated = false;
                 _username = null;
+                _alipayBound = null;
+                _alipayPasswordConfigured = null;
+                _accountLicenseType = null;
+                _accountIsVip = null;
+                _registrationTrialDays = null;
                 _token = null;
             }
         }
 
         private void ApplyAuthData(AuthData data)
         {
+            if (!string.IsNullOrWhiteSpace(data?.LicenseType)) _accountLicenseType = data.LicenseType;
+            if (data?.IsVip.HasValue == true) _accountIsVip = data.IsVip;
+            if (data?.RegistrationTrialDays is > 0 and <= 3650) _registrationTrialDays = data.RegistrationTrialDays;
             if (data?.ExpiresAt.HasValue == true)
             {
                 _expiresAt = DateTimeOffset.FromUnixTimeSeconds(data.ExpiresAt.Value).LocalDateTime;
@@ -144,10 +157,11 @@ namespace ImageColorChanger.Services
             return (false, defaultMessage);
         }
 
-        private async Task<bool> ApplyLoginSuccessAsync(string username, AuthResponse authResponse)
+        private async Task<bool> ApplyLoginSuccessAsync(string username, AuthResponse authResponse, Func<bool> canApply = null)
         {
             long loginRevision = MutateAuthentication(() =>
             {
+                if (canApply != null && !canApply()) return -1L;
                 _lastAuthFailureReason = null;
                 _lastPaymentInfo = null;
 
@@ -203,6 +217,7 @@ namespace ImageColorChanger.Services
                 NotifyAuthenticationChanged(new AuthenticationChangedEventArgs { IsAuthenticated = true, IsAutoLogin = false });
                 return _authenticationRevision;
             });
+            if (loginRevision < 0) return false;
             // 登录成功后立即落盘一次，避免“登录后立刻退出”丢凭证。
             await SaveAuthDataAsync().ConfigureAwait(false);
             bool stillCurrent = MutateAuthentication(() =>
@@ -320,6 +335,9 @@ namespace ImageColorChanger.Services
             lock (_authenticationStateGate)
             {
                 _verifiedLicenseSubjectId = authData.LicenseSubjectId;
+                _accountLicenseType = authData.LicenseType;
+                _accountIsVip = authData.IsVip;
+                _registrationTrialDays = authData.RegistrationTrialDays;
                 _username = authData.Username;
                 _token = authData.Token;
 
@@ -353,6 +371,12 @@ namespace ImageColorChanger.Services
                 _lastTickCount = authData.LastTickCount;
                 _resetDeviceCount = authData.ResetDeviceCount;
                 UpdateShownClientNoticeKeys(authData.ShownClientNoticeKeys);
+                _noticeLastShown.Clear();
+                foreach (var pair in authData.NoticeLastShown ?? new System.Collections.Generic.Dictionary<string, long>())
+                    _noticeLastShown[pair.Key] = pair.Value;
+                _pendingNoticeEvents.Clear();
+                _pendingNoticeEvents.AddRange((authData.PendingNoticeEvents ?? new System.Collections.Generic.List<ClientNoticeEventRecord>())
+                    .Where(item => item != null && item.Username == _username).Take(500));
 
                 if (!string.IsNullOrWhiteSpace(authData.LastSuccessfulHeartbeat))
                 {

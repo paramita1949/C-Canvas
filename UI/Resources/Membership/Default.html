@@ -1,0 +1,60 @@
+<style>
+:root{color-scheme:light;--ink:#252930;--muted:#74777d;--line:#e9e9eb;--gold:#ac7525;--soft:#fff3d7}*{box-sizing:border-box}html,body{height:100%;margin:0}body{padding:0!important;color:var(--ink);background:#fff;font:14px/1.5 "Microsoft YaHei UI","Microsoft YaHei",sans-serif}button{font:inherit;cursor:pointer;color:inherit}h2,p{margin:0}button:focus-visible,a:focus-visible{outline:2px solid #1677ff;outline-offset:3px}[hidden]{display:none!important}.member-page{display:grid;grid-template-columns:minmax(0,1fr) 252px;height:100%;min-height:0}.member-main{padding:14px 24px;overflow:auto;min-width:0}.tier-label{display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:17px;font-weight:600}.tier-label small{font-size:12px;font-weight:400;color:var(--muted)}.plans{display:grid;grid-template-columns:1fr 1fr;gap:14px}.plan{position:relative;border:2px solid var(--line);border-radius:8px;background:#fafafa;text-align:center;padding:6px 8px;min-height:128px}.plan[aria-pressed=true]{border-color:#d0a254;background:var(--soft)}.plan-name{display:block;font-weight:600;font-size:16px}.duration{display:block;font-size:13px;margin-top:3px}.plan-price{display:block;font-size:32px;font-weight:700;line-height:1.2;margin:7px 0 5px}.plan-price small{font-size:15px;font-weight:400}.plan-meta{font-size:12px;color:var(--muted)}.check{position:absolute;right:10px;top:9px;border:1px solid #c8c8c8;border-radius:50%;width:17px;height:17px;font-size:11px;color:transparent}.plan[aria-pressed=true] .check{background:var(--gold);border-color:var(--gold);color:white}.section-title{font-size:17px;font-weight:600;margin:12px 0 8px}.rights{border-collapse:collapse;width:100%;font-size:12px;line-height:16px;text-align:center}.rights th,.rights td{padding:2px 6px;border-bottom:1px solid var(--line);white-space:nowrap}.rights th{font-size:13px;background:#fafafa;font-weight:600;padding:5px 6px}.rights th:first-child,.rights td:first-child{text-align:left}.rights .ai-tools td:not(:first-child){white-space:normal;overflow-wrap:anywhere;line-height:16px;font-size:11px}.rights .selected{background:#fff8e8}.rights tbody td:not(:first-child){color:#8b6227}.rights tr.ai-right td:first-child{font-weight:600;color:#654b25}.ai-badge{display:inline-block;font-size:10px;margin-right:5px;padding:0 4px;line-height:16px;color:#916721;background:#fff2d2;border-radius:3px}.note{font-size:11px;color:var(--muted);margin-top:6px;line-height:1.65}.member-payment{padding:18px 20px;background:#fffaf2;border-left:1px solid #f1e7d7;overflow:auto;min-width:0}.payment-title{font-size:14px;font-weight:600}.amount{font-size:40px;font-weight:700;line-height:1.2;margin:5px 0 2px}.amount small{font-size:20px;font-weight:500}.selected-summary{font-size:12px;color:var(--muted);margin-bottom:14px}.pay-tabs{display:flex;gap:8px;margin-bottom:12px}.pay-tab{flex:1;padding:7px 5px;background:white;border:1px solid #dedede;border-radius:6px;font-size:13px}.pay-tab[aria-pressed=true]{border-color:#b8893a;background:#fff0cd}.qr-display{text-align:center}.qr-frame{position:relative;width:176px;height:176px;max-width:100%;padding:10px;margin:0 auto;background:white;border:1px solid #ead8b7;border-radius:6px;overflow:hidden}.qr{display:block;width:100%;height:100%;object-fit:contain}.code-copy{height:96px;padding-top:8px;overflow:hidden}.qr-caption{font-size:13px;font-weight:500}.code-detail{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.6}.contact-email{font-size:11px;color:var(--muted);margin-top:4px}.contact{margin-top:12px;border-top:1px solid #eadfcf;padding-top:10px;font-size:12px}.contact-trigger{display:flex;align-items:center;gap:8px;width:100%;padding:7px 0;border:0;background:transparent;text-align:left;font-size:13px;font-weight:500}.contact-trigger svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.7;transition:transform 180ms ease}.contact-trigger[aria-pressed=true] svg{transform:rotate(180deg)}.contact-link{display:inline-block;margin-top:2px;color:#1677ff;font-size:12px}.qr-error{font-size:12px;color:var(--muted);text-align:center}.qr-failure{margin-top:5px;font-size:12px;color:#74777d}
+@media(max-width:760px){.member-page{grid-template-columns:minmax(0,1fr) 238px}.member-main{padding:18px}.member-payment{padding:18px 14px}.rights th,.rights td{padding-left:4px;padding-right:4px}.plan-price{font-size:31px}.tier-label small{display:none}}@media(max-width:540px){html,body{height:auto}.member-page{display:block}.member-main{overflow:visible}.member-payment{border-left:0;border-top:1px solid #f1e7d7}.pay-tabs{max-width:300px}.qr-frame{margin-left:0}.qr-display{text-align:left}.contact{max-width:340px}}@media(prefers-reduced-motion:reduce){.contact-trigger svg{transition:none;transform:none}}
+</style>
+<main class="member-page" lang="zh-CN" data-membership-layout="compact-vip-v3">
+<div class="member-main"><div class="tier-label">选择会员<small>AI 创作与智能控制</small></div>
+<div class="plans" role="group" aria-label="选择年度会员套餐">
+<button class="plan" type="button" data-plan="small" aria-pressed="true"><span class="check" aria-hidden="true">✓</span><span class="plan-name">小团队版</span><span class="duration">1 年会员</span><span class="plan-price"><small>¥</small><span data-price="168">168</span></span><span class="plan-meta">3 台电脑 · 约 ¥14/月</span></button>
+<button class="plan" type="button" data-plan="large" aria-pressed="false"><span class="check" aria-hidden="true">✓</span><span class="plan-name">大团队版</span><span class="duration">1 年会员</span><span class="plan-price"><small>¥</small><span data-price="268">268</span></span><span class="plan-meta">7 台电脑 · 约 ¥22.33/月</span></button>
+</div>
+<h2 class="section-title">会员权益对比</h2>
+<table class="rights" aria-label="小团队与大团队 AI 功能及会员权益对比"><thead><tr><th scope="col">权益</th><th scope="col" data-tier="small" class="selected">小团队版</th><th scope="col" data-tier="large">大团队版</th></tr></thead><tbody>
+<tr class="ai-right"><td title="通过 AI 客户端创作码谱，导入编辑与排版">AI 编曲</td><td data-tier="small" class="selected">✓</td><td data-tier="large">✓</td></tr>
+<tr class="ai-right"><td title="通过 AI 与 MCP 制作、编辑并预览幻灯片">AI 制作幻灯片</td><td data-tier="small" class="selected">✓</td><td data-tier="large">✓</td></tr>
+<tr class="ai-right"><td>AI 助手</td><td data-tier="small" class="selected">✓</td><td data-tier="large">✓</td></tr>
+<tr class="ai-right"><td>AI 语音识别</td><td data-tier="small" class="selected">✓</td><td data-tier="large">✓</td></tr>
+<tr class="ai-right"><td>AI 字幕</td><td data-tier="small" class="selected">✓</td><td data-tier="large">✓</td></tr>
+<tr class="ai-right ai-tools"><td title="工具需支持 MCP 协议并完成连接配置">AI 工具</td><td data-tier="small" class="selected">支持豆包、workbuddy（腾讯）等操作咏幕投影</td><td data-tier="large">支持豆包、workbuddy（腾讯）等操作咏幕投影</td></tr>
+<tr class="ai-right"><td>任意 AI 模型</td><td data-tier="small" class="selected">自由配置</td><td data-tier="large">自由配置</td></tr>
+<tr><td>授权电脑</td><td data-tier="small" class="selected">3 台</td><td data-tier="large">7 台</td></tr>
+<tr><td>会员时长</td><td data-tier="small" class="selected">1 年</td><td data-tier="large">1 年</td></tr>
+<tr><td>歌词投影</td><td data-tier="small" class="selected">✓</td><td data-tier="large">✓</td></tr>
+<tr><td>幻灯片</td><td data-tier="small" class="selected">✓</td><td data-tier="large">✓</td></tr>
+<tr><td>图片分割</td><td data-tier="small" class="selected">✓</td><td data-tier="large">✓</td></tr>
+<tr><td>NDI 输出</td><td data-tier="small" class="selected">✓</td><td data-tier="large">✓</td></tr>
+</tbody></table><p class="note">AI 工具需支持连接协议，模型与语音服务需配置接入；第三方服务费用另计。</p></div>
+<aside class="member-payment" aria-label="扫码付款与联系客服"><div class="payment-title">应付金额</div><p class="amount" aria-live="polite" aria-atomic="true"><small>¥</small><span id="selected-price">168</span></p><p class="selected-summary"><span id="selected-plan">小团队版</span> · 1 年</p>
+<div class="pay-tabs" role="group" aria-label="付款方式"><button class="pay-tab" type="button" data-pay="wechat" aria-pressed="true">微信支付</button><button class="pay-tab" type="button" data-pay="alipay" aria-pressed="false">支付宝</button></div>
+<div class="qr-display" id="qr-display" data-mode="wechat" aria-label="微信付款码">
+<div class="qr-frame" id="qr-frame"><img class="qr" data-code="wechat" src="https://yongmu.com.cn/assets/membership/wechatpay.png" alt="微信付款码"><img class="qr" data-code="alipay" src="https://yongmu.com.cn/assets/membership/alipay.jpg" alt="支付宝付款码" hidden><img class="qr" data-code="contact" src="https://yongmu.com.cn/assets/membership/wechat.png" alt="微信客服二维码" hidden></div>
+<div class="code-copy" id="code-copy" aria-live="polite" aria-atomic="true"><p class="qr-caption" id="qr-caption">微信扫码付款</p><p class="code-detail" id="code-detail">收款方：Ay</p><p class="contact-email" id="contact-email" hidden>before@yongmu.com.cn</p></div>
+</div><p class="qr-failure" id="qr-failure" role="status" hidden>收款码暂未显示，请联系客服。</p>
+
+<div class="contact"><button class="contact-trigger" id="contact-trigger" type="button" aria-pressed="false" aria-controls="qr-display"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10L8 5L13 10"/></svg><span>联系客服开通</span></button><a class="contact-link" href="https://yongmu.com.cn">访问官网</a></div></aside></main>
+<script>
+(()=>{
+ let payment='wechat',mode='wechat';
+ const button=document.getElementById('contact-trigger'),display=document.getElementById('qr-display'),copy=document.getElementById('code-copy'),codes=[...document.querySelectorAll('[data-code]')],failure=document.getElementById('qr-failure');
+ const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
+ function showCode(next){
+  mode=next;display.dataset.mode=next;
+  document.querySelectorAll('[data-pay]').forEach(b=>b.setAttribute('aria-pressed',String(next===b.dataset.pay)));
+  button.setAttribute('aria-pressed',String(next==='contact'));
+  codes.forEach(i=>{if(i.getAnimations)i.getAnimations().forEach(a=>a.cancel());i.hidden=i.dataset.code!==next;});
+  const customer=next==='contact',image=codes.find(i=>i.dataset.code===next);
+  display.setAttribute('aria-label',customer?'微信客服二维码':next==='wechat'?'微信付款码':'支付宝付款码');
+  document.getElementById('qr-caption').textContent=customer?'微信联系客服':next==='wechat'?'微信扫码付款':'支付宝扫码付款';
+  document.getElementById('code-detail').textContent=customer?'备注用户账号和付款凭证。':next==='wechat'?'收款方：Ay':'收款方：创鸿电讯';
+  document.getElementById('contact-email').hidden=!customer;
+  failure.hidden=image.dataset.failed!=='true';
+  if(copy.getAnimations)copy.getAnimations().forEach(a=>a.cancel());
+  if(!reduced.matches&&image.animate){for(const element of [image,copy])element.animate([{opacity:0,transform:'translateY(10px)'},{opacity:1,transform:'translateY(0)'}],{duration:180,easing:'cubic-bezier(.22,1,.36,1)'});}
+ }
+ document.querySelectorAll('[data-plan]').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('[data-plan]').forEach(p=>p.setAttribute('aria-pressed',String(p===b)));document.getElementById('selected-plan').textContent=b.querySelector('.plan-name').textContent;document.getElementById('selected-price').textContent=b.querySelector('[data-price]').textContent;document.querySelectorAll('[data-tier]').forEach(c=>c.classList.toggle('selected',c.dataset.tier===b.dataset.plan));}));
+ document.querySelectorAll('[data-pay]').forEach(b=>b.addEventListener('click',()=>{payment=b.dataset.pay;showCode(payment);}));
+ button.addEventListener('click',()=>showCode(mode==='contact'?payment:'contact'));
+ document.addEventListener('keydown',event=>{if(event.key==='Escape'&&mode==='contact'){event.preventDefault();event.stopPropagation();showCode(payment);button.focus();}},true);
+ codes.forEach(i=>i.addEventListener('error',()=>{i.dataset.failed='true';if(i.dataset.code===mode)failure.hidden=false;}));
+})();
+</script>

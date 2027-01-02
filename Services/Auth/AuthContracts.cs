@@ -30,6 +30,12 @@ namespace ImageColorChanger.Services
         [JsonPropertyName("license_type")]
         public string LicenseType { get; set; }
 
+        [JsonPropertyName("is_vip")]
+        public bool? IsVip { get; set; }
+
+        [JsonPropertyName("registration_trial_days")]
+        public int? RegistrationTrialDays { get; set; }
+
         [JsonPropertyName("expires_at")]
         public long? ExpiresAt { get; set; }
 
@@ -84,6 +90,8 @@ namespace ImageColorChanger.Services
 
         [JsonPropertyName("expires_at")]
         public long? ExpiresAt { get; set; }
+
+        public ClientNoticeContent Content { get; set; }
     }
 
     public class PaymentInfo

@@ -168,9 +168,6 @@ namespace ImageColorChanger.UI
 
             contextMenu.Items.Add(new Separator());
 
-            // 主题设置
-            contextMenu.Items.Add(BuildThemeMenuItem());
-            contextMenu.Items.Add(new Separator());
             contextMenu.Items.Add(BuildNdiSubMenu());
 
             contextMenu.Items.Add(new Separator());
@@ -178,18 +175,6 @@ namespace ImageColorChanger.UI
             contextMenu.Items.Add(BuildCanvasMcpMenuItem());
 
             contextMenu.Items.Add(new Separator());
-
-            // 版本管理（放在字号设置下方，保持在文件菜单最底部）
-            var versionManageItem = new MenuItem { Header = "版本管理" };
-            var versionUpgradeItem = new MenuItem { Header = "检查升级" };
-            versionUpgradeItem.Click += async (s, args) => await OpenVersionUpgradeAsync();
-            versionManageItem.Items.Add(versionUpgradeItem);
-
-            var versionRollbackItem = new MenuItem { Header = "版本回退" };
-            versionRollbackItem.Click += (s, args) => BtnRollback_Click(this, new RoutedEventArgs());
-            versionManageItem.Items.Add(versionRollbackItem);
-
-            contextMenu.Items.Add(versionManageItem);
 
             // 显示菜单
             contextMenu.PlacementTarget = BtnImport;

@@ -1,190 +1,30 @@
 <Window x:Class="ImageColorChanger.UI.ContactWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="咏慕投影 - 付费购买" 
-        Height="800" Width="900"
-        MinHeight="740" MinWidth="800"
-        WindowStartupLocation="CenterScreen"
-        Background="#F5F5F5"
-        FontFamily="Microsoft YaHei UI"
-        ResizeMode="CanResize"
-        Icon="/baodian.ico">
-
-    <Window.Resources>
-        <!-- 按钮样式 -->
-        <Style x:Key="TabButtonStyle" TargetType="Button">
-            <Setter Property="Height" Value="50"/>
-            <Setter Property="MinWidth" Value="150"/>
-            <Setter Property="Padding" Value="20,10"/>
-            <Setter Property="Margin" Value="10,0"/>
-            <Setter Property="FontSize" Value="16"/>
-            <Setter Property="FontWeight" Value="Medium"/>
-            <Setter Property="Background" Value="#FFFFFF"/>
-            <Setter Property="Foreground" Value="#333333"/>
-            <Setter Property="BorderBrush" Value="#E0E0E0"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="border" 
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="8"
-                                SnapsToDevicePixels="True">
-                            <Border.Effect>
-                                <DropShadowEffect ShadowDepth="0" BlurRadius="6" Opacity="0.15" Color="#000000"/>
-                            </Border.Effect>
-                            <ContentPresenter Margin="{TemplateBinding Padding}"
-                                            HorizontalAlignment="Center"
-                                            VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#E3F2FD"/>
-                                <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource BrushDialogBrandPrimary}"/>
-                                <Setter Property="Foreground" Value="{StaticResource BrushDialogBrandHover}"/>
-                                <Setter TargetName="border" Property="Effect">
-                                    <Setter.Value>
-                                        <DropShadowEffect ShadowDepth="0" BlurRadius="12" Opacity="0.25" Color="{StaticResource ColorDialogBrandPrimary}"/>
-                                    </Setter.Value>
-                                </Setter>
-                            </Trigger>
-                            <DataTrigger Binding="{Binding RelativeSource={RelativeSource Self}, Path=Tag}" Value="Selected">
-                                <Setter TargetName="border" Property="Background" Value="{StaticResource BrushDialogBrandPrimary}"/>
-                                <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource BrushDialogBrandHover}"/>
-                                <Setter Property="Foreground" Value="White"/>
-                                <Setter TargetName="border" Property="Effect">
-                                    <Setter.Value>
-                                        <DropShadowEffect ShadowDepth="1" BlurRadius="10" Opacity="0.3" Color="{StaticResource ColorDialogBrandPrimary}"/>
-                                    </Setter.Value>
-                                </Setter>
-                            </DataTrigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-    </Window.Resources>
-
-    <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <!-- 标题栏 -->
-            <RowDefinition Height="*"/>
-            <!-- 内容区 -->
-        </Grid.RowDefinitions>
-
-        <!-- 标题栏 -->
-        <Border Grid.Row="0" Background="{StaticResource BrushDialogBrandPrimary}" Padding="20,15">
-            <Border.Effect>
-                <DropShadowEffect ShadowDepth="2" BlurRadius="8" Opacity="0.2" Color="#000000"/>
-            </Border.Effect>
-            <StackPanel>
-                <TextBlock Text="付费购买 - 咏幕投影" 
-                           FontSize="26" 
-                           FontWeight="Bold" 
-                           Foreground="White"
-                           HorizontalAlignment="Center"/>
-                <TextBlock FontSize="16" 
-                           FontWeight="Medium"
-                           Foreground="#E3F2FD"
-                           HorizontalAlignment="Center"
-                           TextAlignment="Center"
-                           Margin="0,8,0,0">
-                    <Run Text="小团队年费:168元/3台电脑授权，大团队年费:278元/7台电脑授权"/>
-                </TextBlock>
-                <TextBlock Text="扫描下方二维码联系咨询" 
-                           FontSize="13" 
-                           Foreground="#B3E5FC"
-                           HorizontalAlignment="Center"
-                           Margin="0,5,0,0"/>
-                <TextBlock FontSize="13" 
-                           Foreground="#B3E5FC"
-                           HorizontalAlignment="Center"
-                           Margin="0,3,0,0">
-                    <Run Text="邮箱: "/>
-                    <Run Text="before@yongmu.com.cn" FontWeight="Medium"/>
-                </TextBlock>
-            </StackPanel>
-        </Border>
-
-        <!-- 内容区 - 两张图片并排 -->
-        <Grid Grid.Row="1" Background="White" Margin="30">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="30"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-
-            <!-- 左侧：微信联系 -->
-            <StackPanel Grid.Column="0" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,40,0,0">
-                <TextBlock Text=" 微信联系" 
-                           FontSize="20" 
-                           FontWeight="Medium"
-                           Foreground="#333333"
-                           HorizontalAlignment="Center"
-                           Margin="0,0,0,20"/>
-                
-                <Border Background="White" 
-                        BorderBrush="#E0E0E0" 
-                        BorderThickness="1" 
-                        CornerRadius="8"
-                        Padding="15"
-                        HorizontalAlignment="Center">
-                    <Border.Effect>
-                        <DropShadowEffect ShadowDepth="0" BlurRadius="15" Opacity="0.15" Color="#000000"/>
-                    </Border.Effect>
-                    <Image x:Name="WeixinImage"
-                           Width="340"
-                           Stretch="Uniform"
-                           RenderOptions.BitmapScalingMode="NearestNeighbor"
-                           UseLayoutRounding="True"
-                           SnapsToDevicePixels="True"/>
-                </Border>
-                
-                <TextBlock Text="扫描二维码添加微信交流" 
-                           FontSize="14" 
-                           Foreground="#666666"
-                           HorizontalAlignment="Center"
-                           Margin="0,20,0,0"/>
-            </StackPanel>
-
-            <!-- 右侧：付款码 -->
-            <StackPanel Grid.Column="2" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,40,0,0">
-                <TextBlock Text="付款码" 
-                           FontSize="20" 
-                           FontWeight="Medium"
-                           Foreground="#333333"
-                           HorizontalAlignment="Center"
-                           Margin="0,0,0,20"/>
-                
-                <Border Background="White" 
-                        BorderBrush="#E0E0E0" 
-                        BorderThickness="1" 
-                        CornerRadius="8"
-                        Padding="15"
-                        HorizontalAlignment="Center">
-                    <Border.Effect>
-                        <DropShadowEffect ShadowDepth="0" BlurRadius="15" Opacity="0.15" Color="#000000"/>
-                    </Border.Effect>
-                    <Image x:Name="PayImage"
-                           Width="340"
-                           Stretch="Uniform"
-                           RenderOptions.BitmapScalingMode="NearestNeighbor"
-                           UseLayoutRounding="True"
-                           SnapsToDevicePixels="True"/>
-                </Border>
-                
-                <TextBlock Text="扫描二维码完成付款" 
-                           FontSize="14" 
-                           Foreground="#666666"
-                           HorizontalAlignment="Center"
-                           Margin="0,20,0,0"/>
-            </StackPanel>
-        </Grid>
-    </Grid>
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+ Title="会员" Width="880" Height="660" MinWidth="700" MinHeight="480" WindowStyle="None" ResizeMode="CanResize"
+ WindowStartupLocation="CenterOwner" Background="White" FontFamily="Microsoft YaHei UI" FontSize="14" ShowInTaskbar="False"
+ UseLayoutRounding="True" Icon="/baodian.ico" Loaded="Window_Loaded" Closing="Window_Closing" Closed="Window_Closed">
+ <shell:WindowChrome.WindowChrome><shell:WindowChrome CaptionHeight="42" ResizeBorderThickness="5" GlassFrameThickness="0" CornerRadius="0"/></shell:WindowChrome.WindowChrome>
+ <Window.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="/UI/Resources/Styles/AuthWindow.Styles.xaml"/></ResourceDictionary.MergedDictionaries></ResourceDictionary></Window.Resources>
+ <Border BorderBrush="#E5D6BC" BorderThickness="1"><Grid Background="White" TextElement.Foreground="{StaticResource AuthText}">
+  <Grid.RowDefinitions><RowDefinition Height="42"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <Border Background="#FFF7E8" Padding="22,0,8,0"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+   <TextBlock Text="会员" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+   <StackPanel Grid.Column="1" Orientation="Horizontal">
+    <Button x:Name="RefreshButton" ToolTip="刷新会员页面" AutomationProperties.Name="刷新会员页面" Style="{StaticResource AuthIconButton}" Click="Refresh_Click" shell:WindowChrome.IsHitTestVisibleInChrome="True" VerticalAlignment="Center">
+     <Path Data="{StaticResource AuthRefreshIcon}" Stroke="{StaticResource AuthMuted}" StrokeThickness="1.7" Width="16" Height="16" Stretch="Uniform"/>
+    </Button>
+    <Button ToolTip="关闭" AutomationProperties.Name="关闭会员窗口" Style="{StaticResource AuthIconButton}" Click="Close_Click" IsCancel="True" shell:WindowChrome.IsHitTestVisibleInChrome="True" VerticalAlignment="Center">
+     <Path Data="M2 2L14 14M14 2L2 14" Stroke="{StaticResource AuthMuted}" StrokeThickness="1.7" Width="14" Height="14" Stretch="Uniform"/>
+    </Button>
+   </StackPanel>
+  </Grid></Border>
+  <Grid Grid.Row="1"><ContentControl x:Name="HtmlHost"/>
+   <ScrollViewer x:Name="FallbackScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Background="White"><StackPanel x:Name="FallbackPanel" Margin="24"/></ScrollViewer>
+  </Grid>
+  <Border x:Name="FeedbackPanel" Grid.Row="2" Visibility="Collapsed" Padding="16,6" Background="#FAFAFA"><DockPanel>
+   <Button x:Name="RuntimeButton" DockPanel.Dock="Right" Content="安装运行时" Visibility="Collapsed" Style="{StaticResource AuthTextButton}" Click="Runtime_Click"/>
+   <TextBlock x:Name="StatusText" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{StaticResource AuthMuted}" FontSize="12"/>
+  </DockPanel></Border>
+ </Grid></Border>
 </Window>
-
-

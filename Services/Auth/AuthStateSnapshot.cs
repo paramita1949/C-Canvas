@@ -15,6 +15,15 @@ namespace ImageColorChanger.Services.Auth
         [JsonPropertyName("license_subject_id")]
         public string LicenseSubjectId { get; set; }
 
+        [JsonPropertyName("license_type")]
+        public string LicenseType { get; set; }
+
+        [JsonPropertyName("is_vip")]
+        public bool? IsVip { get; set; }
+
+        [JsonPropertyName("registration_trial_days")]
+        public int? RegistrationTrialDays { get; set; }
+
         [JsonPropertyName("token")]
         public string Token { get; set; }
 
@@ -50,6 +59,11 @@ namespace ImageColorChanger.Services.Auth
 
         [JsonPropertyName("shown_client_notice_keys")]
         public List<string> ShownClientNoticeKeys { get; set; }
+
+        [JsonPropertyName("notice_last_shown")]
+        public Dictionary<string, long> NoticeLastShown { get; set; }
+        [JsonPropertyName("notice_events_pending")]
+        public List<ClientNoticeEventRecord> PendingNoticeEvents { get; set; }
 
         [JsonPropertyName("device_info")]
         public DeviceInfoSnapshot DeviceInfo { get; set; }

@@ -7,6 +7,7 @@ namespace ImageColorChanger.Services.Auth
         public static string[] ApiBaseUrls => new[] { SupabaseFunctionsBaseUrl };
 
         public const string VerifyEndpoint = "/canvas-auth-verify";
+        public const string AlipayEndpoint = "/canvas-auth-alipay";
         public const string HeartbeatEndpoint = "/canvas-auth-heartbeat";
         public const string NoticeAckEndpoint = "/canvas-auth-notice-ack";
         public const string SendVerificationCodeEndpoint = "/canvas-user-send-verification-code";

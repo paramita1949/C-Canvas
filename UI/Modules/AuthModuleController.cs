@@ -69,7 +69,7 @@ namespace ImageColorChanger.UI.Modules
 
         private void OnClientNoticesRequested(object sender, ClientNoticesEventArgs e)
         {
-            _dispatcher.Invoke(() => _onClientNoticesRequested(e));
+            _dispatcher.BeginInvoke(new Action(() => _onClientNoticesRequested(e)));
         }
     }
 }

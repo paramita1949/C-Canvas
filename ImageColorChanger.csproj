@@ -12,9 +12,9 @@
     <Company>咏慕投影</Company>
     <Title>咏慕投影</Title>
     <Description>咏慕投影 - 专业的图片浏览与管理工具</Description>
-    <Version>6.1.9.2</Version>
-    <FileVersion>6.1.9.2</FileVersion>
-    <AssemblyVersion>6.1.9.2</AssemblyVersion>
+    <Version>6.1.9.3</Version>
+    <FileVersion>6.1.9.3</FileVersion>
+    <AssemblyVersion>6.1.9.3</AssemblyVersion>
     <ApplicationIcon>baodian.ico</ApplicationIcon>
     <Copyright>Copyright © 2026 咏慕投影</Copyright>
     <!-- 🔧 优化编译输出：禁用卫星程序集（不使用多语言资源） -->
@@ -38,6 +38,7 @@
   <!-- 正式资源打包工具单独构建，不作为应用源码参与编译 -->
   <ItemGroup>
     <Compile Remove="BuildTools\**" />
+    <EmbeddedResource Include="UI\Resources\Membership\*" LogicalName="CanvasCast.Membership.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Services\UpdateTransactionRunner.ps1" LogicalName="CanvasCast.UpdateTransactionRunner.ps1" />
       <EmbeddedResource Include="Services\Updates\InstallerUpdateRunner.ps1" LogicalName="CanvasCast.InstallerUpdateRunner.ps1" />
     <EmbeddedResource Include="skills\canvas-mcp\SKILL.md" LogicalName="CanvasCast.Skills.yongmu.md" />
@@ -69,12 +70,14 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="TinyPinyin.NET" Version="1.0.2" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
     <PackageReference Include="SkiaSharp" Version="3.119.1" />
     <PackageReference Include="SkiaSharp.Views.WPF" Version="3.119.1" />
     <!-- GPU加速支持 -->
     <PackageReference Include="SkiaSharp.Views.Desktop.Common" Version="3.119.1" />
     <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="3.119.1" />
     <PackageReference Include="MaterialDesignThemes" Version="5.1.0" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
     <PackageReference Include="MaterialDesignColors" Version="3.1.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="8.0.0" />
     <!-- 🔧 Design包只在开发时需要，不包含在输出中 -->
@@ -135,7 +138,8 @@
   </ItemGroup>
   <ItemGroup>
     <Resource Include="baodian.ico" />
-    <!-- weixin.png 和 pay.png 现在从 PAK 加载，不再嵌入为资源 -->
+    <Resource Include="wechat.png" />
+    <!-- 新微信联系方式嵌入主程序集；pay.png 继续从 PAK 加载。旧 weixin.png 已弃用。 -->
   </ItemGroup>
   <!-- 确保PAK文件被包含在发布输出中 -->
   <ItemGroup>

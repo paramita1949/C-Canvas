@@ -122,6 +122,9 @@ namespace ImageColorChanger.Services
         public int RemainingDays => GetEffectiveRemainingDays();
         public DeviceInfo DeviceBindingInfo => _deviceInfo;
         public int ResetDeviceCount => _resetDeviceCount;
+        public string AccountLicenseType => _accountLicenseType;
+        public bool? AccountIsVip => _accountIsVip;
+        public int? RegistrationTrialDays => _registrationTrialDays;
 
         public Task InitializeAsync()
         {

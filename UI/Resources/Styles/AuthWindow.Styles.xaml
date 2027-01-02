@@ -1,0 +1,94 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <SolidColorBrush x:Key="AuthCanvas" Color="#FFFFFF"/>
+ <SolidColorBrush x:Key="AuthText" Color="#202631"/><SolidColorBrush x:Key="AuthMuted" Color="#626B78"/>
+ <SolidColorBrush x:Key="AuthBorder" Color="#8191A6"/><SolidColorBrush x:Key="AuthDivider" Color="#CCD6E3"/>
+ <SolidColorBrush x:Key="AuthError" Color="#B42318"/><SolidColorBrush x:Key="AuthSuccess" Color="#237047"/>
+ <SolidColorBrush x:Key="AuthAlipayBlue" Color="#1677FF"/>
+ <SolidColorBrush x:Key="AuthAlipayAction" Color="#1264E8"/>
+ <!-- Ant Design Icons alipay-circle, original even-odd geometry, MIT. Source: https://github.com/ant-design/ant-design-icons/blob/master/packages/icons-svg/svg/filled/alipay-circle.svg -->
+ <Geometry x:Key="AuthAlipayLogo">F0 M512 64c247.424 0 448 200.576 448 448S759.424 960 512 960 64 759.424 64 512 264.576 64 512 64m32.493 168c-69.66 0-86.056 16.843-86.709 39.079l-.02 1.426v46.623H291.45c-9.92 0-14.28 23.053-14.27 39.31 0 2.696 2.08 4.923 4.77 4.923h175.814v58.301h-116.5c-9.96 0-14.3 23.76-14.271 39.473a4.772 4.772 0 0 0 4.77 4.76l233.448.003c-4.527 41.056-15.432 77.58-30.716 109.315l-1.224 2.494-.32-.275c-60.244-28.47-120.431-52.577-194.407-52.577l-2.61.017c-84.982 1.112-144.718 56.503-145.916 127.04l-.018 1.222.019 2.123c1.238 70.399 63.566 126.452 148.525 126.452 61.245-.008 116.372-16.85 163.457-45.017a138.579 138.579 0 0 0 14.068-7.962c18.09-12.116 34.892-25.955 50.304-41.156l9.452 6.344 12.456 8.322c57.527 38.257 113.763 72.617 169.856 79.27a142.62 142.62 0 0 0 18.314 1.157c43.017 0 54.991-52.68 57.387-95.508l.145-2.84c.392-8.463-6.197-15.595-14.648-15.863-75.468-2.365-136.452-22.043-192.008-46.11l-6.267-2.742c35.146-56.8 56.657-121.816 57.155-186.661l.082-1.083c.401-5.515-3.997-10.198-9.52-10.198H549.33v-58.301h165.732c9.92 0 14.28-22.117 14.27-39.311-.01-2.686-2.089-4.922-4.779-4.922H549.32v-82.35c0-2.656-2.175-4.778-4.827-4.778m-216.5 351.847c54.627 0 107.073 22.417 158.09 52.19l5.77 3.402c-103.575 119.837-247.172 95.903-261.724 26.37a66.89 66.89 0 0 1-1.138-9.83l-.057-2.336.013-.907c.969-40.113 45.337-68.89 99.045-68.89</Geometry>
+ <Style x:Key="AuthFocus" TargetType="Control"><Setter Property="Template"><Setter.Value><ControlTemplate>
+  <Rectangle Margin="-3" Stroke="{StaticResource AuthAlipayAction}" StrokeThickness="2" RadiusX="8" RadiusY="8"/>
+ </ControlTemplate></Setter.Value></Setter></Style>
+ <Style x:Key="AuthButton" TargetType="Button">
+  <Setter Property="Height" Value="46"/><Setter Property="Padding" Value="18,0"/><Setter Property="FontSize" Value="14"/>
+  <Setter Property="FontWeight" Value="Medium"/><Setter Property="Foreground" Value="White"/><Setter Property="Background" Value="{StaticResource AuthAlipayAction}"/>
+  <Setter Property="BorderThickness" Value="0"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{StaticResource AuthFocus}"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+   <Border x:Name="Surface" CornerRadius="8" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+    <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+   </Border>
+   <ControlTemplate.Triggers>
+    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.88"/></Trigger>
+    <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.72"/></Trigger>
+    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value="0.4"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+   </ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
+ <Style x:Key="AuthTextButton" TargetType="Button" BasedOn="{StaticResource AuthButton}">
+  <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{StaticResource AuthMuted}"/>
+  <Setter Property="Height" Value="28"/><Setter Property="Padding" Value="6,0"/><Setter Property="FontSize" Value="12"/><Setter Property="FontWeight" Value="Normal"/>
+ </Style>
+ <Geometry x:Key="AuthRefreshIcon">M21 12A9 9 0 1 1 18 5 M21 3V9H15</Geometry>
+ <Style x:Key="AuthIconButton" TargetType="Button" BasedOn="{StaticResource AuthTextButton}">
+  <Setter Property="Width" Value="32"/><Setter Property="Height" Value="32"/><Setter Property="Padding" Value="7"/>
+ </Style>
+ <Style x:Key="AuthInput" TargetType="TextBox">
+  <Setter Property="Height" Value="48"/><Setter Property="Padding" Value="12,0"/><Setter Property="FontSize" Value="15"/>
+  <Setter Property="Foreground" Value="{StaticResource AuthText}"/><Setter Property="Background" Value="#FCFCFD"/><Setter Property="BorderBrush" Value="{StaticResource AuthBorder}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox">
+   <Border x:Name="Surface" CornerRadius="8" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}"><ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"/></Border>
+   <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource AuthAlipayAction}"/><Setter TargetName="Surface" Property="BorderThickness" Value="2"/></Trigger>
+   <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value="0.5"/></Trigger></ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
+ <Style x:Key="AuthPassword" TargetType="PasswordBox">
+  <Setter Property="Height" Value="48"/><Setter Property="Padding" Value="12,0"/><Setter Property="FontSize" Value="15"/>
+  <Setter Property="Foreground" Value="{StaticResource AuthText}"/><Setter Property="Background" Value="#FCFCFD"/><Setter Property="BorderBrush" Value="{StaticResource AuthBorder}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="PasswordBox">
+   <Border x:Name="Surface" CornerRadius="8" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}"><ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"/></Border>
+   <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource AuthAlipayAction}"/><Setter TargetName="Surface" Property="BorderThickness" Value="2"/></Trigger>
+   <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value="0.5"/></Trigger></ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
+ <Style x:Key="AuthConsent" TargetType="CheckBox">
+  <Setter Property="Foreground" Value="{StaticResource AuthMuted}"/><Setter Property="FontSize" Value="12"/><Setter Property="MinHeight" Value="36"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{StaticResource AuthFocus}"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+   <Grid Background="Transparent"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <Border x:Name="Box" Width="16" Height="16" CornerRadius="4" BorderThickness="1" BorderBrush="{StaticResource AuthBorder}" Background="White" VerticalAlignment="Center" Margin="0,0,8,0">
+     <Path x:Name="Tick" Data="M3 7L6 10L12 4" Stroke="White" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed" Stretch="None"/>
+    </Border><ContentPresenter Grid.Column="1" VerticalAlignment="Center"/>
+   </Grid>
+   <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="Box" Property="Background" Value="{StaticResource AuthAlipayAction}"/><Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource AuthAlipayAction}"/><Setter TargetName="Tick" Property="Visibility" Value="Visible"/></Trigger>
+    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.55"/></Trigger></ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
+ <Style x:Key="AuthTabs" TargetType="TabControl">
+  <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
+  <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></Setter.Value></Setter>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabControl">
+   <Grid><Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition/></Grid.RowDefinitions>
+    <Border Width="320" HorizontalAlignment="Center" Background="#F2F4F7" BorderBrush="#E5E8ED" BorderThickness="1" CornerRadius="10" Padding="4">
+     <ItemsPresenter x:Name="HeaderPanel" KeyboardNavigation.TabIndex="0" HorizontalAlignment="Stretch"/>
+    </Border>
+    <ContentPresenter x:Name="PART_SelectedContentHost" Grid.Row="1" ContentSource="SelectedContent" Margin="0,24,0,0"/>
+   </Grid>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
+ <Style x:Key="AuthTab" TargetType="TabItem">
+  <Setter Property="Foreground" Value="{StaticResource AuthMuted}"/><Setter Property="FontSize" Value="14"/>
+  <Setter Property="Padding" Value="12,0"/><Setter Property="Height" Value="38"/><Setter Property="FontWeight" Value="Normal"/>
+  <Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{StaticResource AuthFocus}"/>
+  <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem">
+   <Border x:Name="Surface" Background="Transparent" CornerRadius="7" Padding="{TemplateBinding Padding}">
+    <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+   </Border>
+   <ControlTemplate.Triggers>
+    <Trigger Property="IsSelected" Value="True"><Setter Property="Foreground" Value="{StaticResource AuthText}"/>
+     <Setter Property="FontWeight" Value="Medium"/><Setter TargetName="Surface" Property="Background" Value="White"/></Trigger>
+    <MultiTrigger><MultiTrigger.Conditions><Condition Property="IsSelected" Value="False"/><Condition Property="IsMouseOver" Value="True"/></MultiTrigger.Conditions><Setter TargetName="Surface" Property="Background" Value="#DCE4EF"/></MultiTrigger>
+    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
+   </ControlTemplate.Triggers>
+  </ControlTemplate></Setter.Value></Setter>
+ </Style>
+</ResourceDictionary>

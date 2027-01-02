@@ -85,6 +85,7 @@ namespace ImageColorChanger
                 ServiceProvider = services.BuildServiceProvider();
                 StartupPerfLogger.Mark("App.DependencyInjection.Ready");
                 StartRemoteConfiguration(); // Background sync can start before ContentRendered; never blocks the splash.
+                _ = Services.Membership.MembershipOfferService.Shared.RefreshAsync();
                 StartClientUsageReport();
 
                 // 预热数据库单例：与资源加载/窗口构造并行，减少首屏阶段等待。
@@ -184,6 +185,8 @@ namespace ImageColorChanger
         protected override void OnExit(ExitEventArgs e)
         {
             RemoteConfigurationCancellation.Cancel();
+            ContactWindow.ShutdownPreloaded();
+            Services.Membership.MembershipOfferService.Shared.Dispose();
             StartupPerfLogger.Mark("App.OnExit");
             StartupSplashController.Close();
 

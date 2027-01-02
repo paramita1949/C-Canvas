@@ -22,6 +22,12 @@ namespace ImageColorChanger.Services.Interfaces
         int RemainingDays { get; }
         global::ImageColorChanger.Services.DeviceInfo DeviceBindingInfo { get; }
         int ResetDeviceCount { get; }
+        string AccountLicenseType { get; }
+        bool? AccountIsVip { get; }
+        int? RegistrationTrialDays { get; }
+        bool? AlipayBound { get; }
+        bool? AlipayPasswordConfigured { get; }
+        Task<(bool success, string message)> UnbindAlipayAsync(System.Threading.CancellationToken cancellationToken);
 
         #endregion
 
@@ -39,6 +45,16 @@ namespace ImageColorChanger.Services.Interfaces
         Task InitializeAsync();
         Task FlushAuthStateAsync();
         Task<(bool success, string message)> LoginAsync(string username, string password);
+        Task<(bool success, string message)> AuthorizeAlipayAsync(bool bindAccount, Action<Uri> showCode,
+            IProgress<string> progress, System.Threading.CancellationToken cancellationToken);
+        Task<(bool success, string message)> ScanAlipayAsync(Action<Uri> showCode,
+            IProgress<string> progress, System.Threading.CancellationToken cancellationToken);
+        Task<(bool success, string message)> ScanAlipayAsync(Action<Uri> showCode,
+            IProgress<string> progress, Func<string, System.Threading.CancellationToken, Task<Auth.AlipayAccountChoice>> chooseAccount,
+            System.Threading.CancellationToken cancellationToken)
+            => ScanAlipayAsync(showCode, progress, cancellationToken);
+        Task<(bool success, string message)> RefreshAlipayBindingAsync(System.Threading.CancellationToken cancellationToken);
+        Task<(bool success, string message)> SetAlipayLoginPasswordAsync(string password, System.Threading.CancellationToken cancellationToken);
         Task<(bool success, string message)> SendVerificationCodeAsync(string username, string email);
         Task<(bool success, string message)> ResetPasswordAsync(string email, string code, string newPassword);
         Task<(bool success, string message)> RegisterAsync(string username, string password, string email = null);

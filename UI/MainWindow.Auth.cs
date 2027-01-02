@@ -27,6 +27,16 @@ namespace ImageColorChanger.UI
                 ShowAuthServiceClientNotices);
 
             _authModuleController.Start();
+            if (_publicNoticeService == null)
+            {
+                _publicNoticeService = new PublicNoticeService();
+                _publicNoticeService.NoticesReceived += (_, notices) => Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_publicNoticeService != null) ShowAuthServiceClientNotices(notices);
+                }));
+                _publicNoticeService.Start();
+                Closed += (_, _) => { _clientNoticeShutdown = true; _publicNoticeService?.Dispose(); _publicNoticeService = null; _clientNoticeListWindow?.Close(); _clientNoticeWindow?.Close(); };
+            }
 
             // 初始化UI状态
             UpdateAuthUI();
@@ -62,62 +72,130 @@ namespace ImageColorChanger.UI
                 image);
         }
 
+        private readonly System.Collections.Generic.Dictionary<string, ClientNoticeDisplayItem> _pendingClientNotices = new(StringComparer.Ordinal);
+        private readonly System.Collections.Generic.Dictionary<string, ClientNoticeDisplayItem> _clientNoticeHistory = new(StringComparer.Ordinal);
+        private System.Windows.Threading.DispatcherTimer _clientNoticeTimer;
+        private NoticePagerWindow _clientNoticeWindow;
+        private NoticeCenterWindow _clientNoticeListWindow;
+        private bool _clientNoticeShutdown;
+        private readonly System.Collections.Generic.HashSet<string> _dismissedUrgentNoticeKeys = new(StringComparer.Ordinal);
+        private string _noticeUsername;
+        private PublicNoticeService _publicNoticeService;
+
+        private void ClearAccountClientNotices()
+        {
+            foreach (var key in _pendingClientNotices.Where(p => !p.Value.IsPublic).Select(p => p.Key).ToList()) _pendingClientNotices.Remove(key);
+            foreach (var key in _clientNoticeHistory.Where(p => !p.Value.IsPublic).Select(p => p.Key).ToList())
+            { _clientNoticeHistory.Remove(key); _readClientNoticeKeys.Remove(key); _dismissedUrgentNoticeKeys.Remove(key); }
+            if (_clientNoticeWindow?.CurrentNoticeIsPublic == false) _clientNoticeWindow.Close();
+        }
+
         private void ShowAuthServiceClientNotices(ClientNoticesEventArgs e)
         {
-            if (e?.Items == null || e.Items.Count == 0)
+            if (e == null || _clientNoticeShutdown) return;
+            if (!e.IsPublic && _noticeUsername != _authService.Username)
             {
-                return;
+                ClearAccountClientNotices();
+                _noticeUsername = _authService.Username;
+                _userCenterHardwareId = null; _userCenterStatus = null;
             }
-
-            var displayItems = e.Items
-                .Where(item => item != null && !string.IsNullOrWhiteSpace(item.Message))
-                .Select(item => new NoticePagerWindow.NoticeDisplayItem
-                {
-                    Title = string.IsNullOrWhiteSpace(item.Title) ? "系统通知" : item.Title,
-                    Message = item.Message.Trim()
-                })
-                .ToList();
-
-            if (displayItems.Count == 0)
+            var active = new System.Collections.Generic.HashSet<string>(e.ActiveNoticeKeys ?? new(), StringComparer.Ordinal);
+            foreach (var key in _pendingClientNotices.Where(p => p.Value.IsPublic == e.IsPublic && !active.Contains(p.Key)).Select(p => p.Key).ToList()) _pendingClientNotices.Remove(key);
+            if (e.IsPublic)
             {
-                return;
+                foreach (var key in _clientNoticeHistory.Where(p => p.Value.IsPublic && !active.Contains(p.Key)).Select(p => p.Key).ToList())
+                { _clientNoticeHistory.Remove(key); _readClientNoticeKeys.Remove(key); _dismissedUrgentNoticeKeys.Remove(key); }
+                if (_clientNoticeWindow?.CurrentNoticeIsPublic == true && !active.Contains(_clientNoticeWindow.CurrentNoticeKey)) _clientNoticeWindow.Close();
             }
-
-            var window = new NoticePagerWindow(displayItems)
+            foreach (var item in e.Items ?? new())
             {
-                Owner = this
-            };
-            window.ShowDialog();
+                if (item == null || (!item.IsPublic && item.Username != _authService.Username) || string.IsNullOrWhiteSpace(item.NoticeKey)) continue;
+                if (_pendingClientNotices.Count < 100 || _pendingClientNotices.ContainsKey(item.NoticeKey)) _pendingClientNotices[item.NoticeKey] = item;
+                _clientNoticeHistory[item.NoticeKey] = item;
+            }
+            while (_clientNoticeHistory.Count > 100) _clientNoticeHistory.Remove(_clientNoticeHistory.Keys.First());
+            EnsureClientNoticeTimer();
+            UpdateClientNoticeButton();
+            TryDisplayClientNotice();
         }
+
+        private void EnsureClientNoticeTimer()
+        {
+            if (_clientNoticeTimer == null)
+            {
+                _clientNoticeTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+                _clientNoticeTimer.Tick += (_, _) => TryDisplayClientNotice();
+                Closed += (_, _) => { _clientNoticeTimer.Stop(); _pendingClientNotices.Clear(); _clientNoticeWindow?.Close(); };
+            }
+            if (_pendingClientNotices.Count > 0 || _clientNoticeWindow != null) _clientNoticeTimer.Start(); else _clientNoticeTimer.Stop();
+        }
+        private bool ClientNoticeBusy() => _projectionManager?.IsProjectionActive == true || _playbackViewModel?.IsPlaying == true ||
+            _videoPlayerManager?.IsPlaying == true || TextEditorPanel?.Visibility == Visibility.Visible || _scoreCanvas != null || _scoreCanvasPreparing != null;
+
+        private void TryDisplayClientNotice()
+        {
+            if (_clientNoticeShutdown || !IsLoaded) return;
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            foreach (var key in _pendingClientNotices.Where(p => (!p.Value.IsPublic && (p.Value.Username != _authService.Username || !_authService.IsAuthenticated)) || p.Value.ExpiresAt > 0 && p.Value.ExpiresAt <= now).Select(p => p.Key).ToList()) _pendingClientNotices.Remove(key);
+            UpdateClientNoticeButton();
+            var next = _pendingClientNotices.Values.Where(n => n.ShouldInterrupt() && !_dismissedUrgentNoticeKeys.Contains(n.NoticeKey))
+                .OrderByDescending(n => n.Content?.Priority ?? 0).FirstOrDefault();
+            if (_clientNoticeWindow != null)
+            {
+                if (!_clientNoticeWindow.CurrentNoticeIsPublic && (!_authService.IsAuthenticated || _noticeUsername != _authService.Username)) { _clientNoticeWindow.Close(); return; }
+                if (_clientNoticeHistory.TryGetValue(_clientNoticeWindow.CurrentNoticeKey ?? "", out var current) && current.ExpiresAt > 0 && current.ExpiresAt <= now) { _clientNoticeWindow.Close(); return; }
+                if (next == null || _clientNoticeWindow.CurrentNoticeIsUrgent) return;
+                // An urgent notification preempts an ordinary detail view, not another urgent view.
+                _clientNoticeWindow.Close();
+            }
+            if (next == null) { EnsureClientNoticeTimer(); return; }
+            UserCenter?.ClosePanel(false);
+            var window = CreateClientNoticeWindow(new[] { next }, true);
+            TrackClientNoticeWindow(window);
+            window.Show(); window.Activate();
+            EnsureClientNoticeTimer();
+        }
+        private NoticePagerWindow CreateClientNoticeWindow(System.Collections.Generic.IEnumerable<ClientNoticeDisplayItem> items, bool interrupt = false)
+        {
+            var window = new NoticePagerWindow(items.Select(item => new NoticePagerWindow.NoticeDisplayItem
+            { Title = item.Title, Message = item.Message, Source = WithUserCenterReadState(item) }))
+            { ShowActivated = true, Topmost = interrupt };
+            if (interrupt) window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            else window.Owner = _clientNoticeListWindow?.IsVisible == true ? _clientNoticeListWindow : this;
+            window.BackRequested += (_, _) => OpenUserCenterNoticeCenter();
+            return window;
+        }
+        private void TrackClientNoticeWindow(NoticePagerWindow window)
+        {
+            _clientNoticeWindow = window;
+            window.Closed += (_, _) =>
+            {
+                var key = window.CurrentNoticeKey;
+                if (!window.WasSnoozed && key != null)
+                {
+                    _pendingClientNotices.Remove(key);
+                    if (window.CurrentNoticeIsUrgent && window.WasDismissedByUser) _dismissedUrgentNoticeKeys.Add(key);
+                }
+                if (ReferenceEquals(_clientNoticeWindow, window)) _clientNoticeWindow = null;
+                UpdateClientNoticeButton(); EnsureClientNoticeTimer();
+                if (!_clientNoticeShutdown) Dispatcher.BeginInvoke(new Action(TryDisplayClientNotice));
+            };
+        }
+
+        private void UpdateClientNoticeButton() => RefreshUserCenter();
 
         /// <summary>
         /// 更新认证UI状态
         /// </summary>
         private void UpdateAuthUI()
         {
-            if (_authService.IsAuthenticated)
+            if (!_authService.IsAuthenticated)
             {
-                // 已登录状态
-                BtnLogin.Content = "用户";
-                
-                // 显示重置次数信息
-                int resetCount = _authService.ResetDeviceCount;
-                string resetInfo = resetCount > 0 ? $"可解绑{resetCount}次" : "解绑次数已用完";
-                BtnLogin.ToolTip = $"用户管理 - {resetInfo}";
-                
-                // 调试信息已注释
-                //#if DEBUG
-                //System.Diagnostics.Debug.WriteLine($"[UpdateAuthUI] 更新UI - 解绑次数: {resetCount}");
-                //System.Diagnostics.Debug.WriteLine($"[UpdateAuthUI] Tooltip: {BtnLogin.ToolTip}");
-                //#endif
+                ClearAccountClientNotices(); EnsureClientNoticeTimer();
+                _noticeUsername = null; _userCenterHardwareId = null; _userCenterStatus = null; UserCenter?.ClosePanel(false); UpdateClientNoticeButton();
             }
-            else
-            {
-                // 未登录状态
-                BtnLogin.Content = "登录";
-                BtnLogin.ToolTip = "登录账号";
-            }
-            
+            RefreshUserCenter();
+
             RefreshPremiumFeatureUi();
 
             // 窗口标题由 XAML 设置，无需在代码中修改
@@ -126,266 +204,18 @@ namespace ImageColorChanger.UI
         /// <summary>
         /// 用户按钮点击事件
         /// </summary>
-        private void BtnLogin_Click(object sender, RoutedEventArgs e)
+        private void OpenUserLogin()
         {
-            if (_authService.IsAuthenticated)
-            {
-                // 已登录，显示用户菜单
-                ShowUserMenu();
-            }
-            else
-            {
-                // 未登录，显示登录窗口
-                var loginWindow = new LoginWindow(_mainWindowServices.GetRequired<Services.Interfaces.IAuthFacade>())
-                {
-                    Owner = this
-                };
-                
-                loginWindow.ShowDialog();
-                
-                // 登录窗口关闭后更新UI
-                UpdateAuthUI();
-            }
-        }
-
-        /// <summary>
-        /// 版本回退按钮
-        /// </summary>
-        private void BtnRollback_Click(object sender, RoutedEventArgs e)
-        {
-            try
-            {
-                var rollbackWindow = new VersionRollbackWindow
-                {
-                    Owner = this
-                };
-                rollbackWindow.ShowDialog();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"打开版本回退窗口失败: {ex.Message}", "错误",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
-
-        /// <summary>
-        /// 显示用户管理菜单（手动刷新）
-        /// </summary>
-        private void ShowUserMenu()
-        {
-            // 获取当前缓存的用户信息
-            string username = _authService.Username;
-            int remainingDays = _authService.RemainingDays;
-            DateTime? expiresAt = _authService.ExpiresAt;
-            int resetCount = _authService.ResetDeviceCount;
-            var deviceInfo = _authService.DeviceBindingInfo;
-            
-            // 调试信息已注释
-            //#if DEBUG
-            //System.Diagnostics.Debug.WriteLine($"[ShowUserMenu] 显示用户菜单");
-            //System.Diagnostics.Debug.WriteLine($"   用户名: {username}");
-            //System.Diagnostics.Debug.WriteLine($"   剩余天数: {remainingDays}");
-            //System.Diagnostics.Debug.WriteLine($"   解绑次数: {resetCount}");
-            //System.Diagnostics.Debug.WriteLine($"   设备信息: {(deviceInfo != null ? $"已绑定{deviceInfo.BoundDevices}/{deviceInfo.MaxDevices}, 剩余{deviceInfo.RemainingSlots}" : "null")}");
-            //#endif
-            
-            // 创建自定义用户信息窗口
-            var userWindow = new System.Windows.Window
-            {
-                Title = "用户信息",
-                Width = 480,
-                Height = 490,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                Owner = this,
-                ResizeMode = ResizeMode.NoResize,
-                Background = new SolidColorBrush(Color.FromRgb(245, 245, 245))
-            };
-            
-            var mainPanel = new System.Windows.Controls.StackPanel
-            {
-                Margin = new Thickness(0)
-            };
-            
-            // 标题栏（带刷新按钮）
-            var headerPanel = new System.Windows.Controls.Border
-            {
-                Background = new System.Windows.Media.LinearGradientBrush(
-                    Color.FromRgb(102, 126, 234),
-                    Color.FromRgb(118, 75, 162),
-                    90),
-                Padding = new Thickness(20, 15, 20, 15)
-            };
-            
-            // 使用Grid布局，左边标题，右边刷新按钮
-            var headerGrid = new System.Windows.Controls.Grid();
-            headerGrid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            headerGrid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = GridLength.Auto });
-            headerGrid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = GridLength.Auto });
-            
-            var headerTitle = new System.Windows.Controls.ContentControl
-            {
-                Content = BuildIconLabelContent("IconLucideBookOpen", "个人中心", System.Windows.Media.Brushes.White),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            System.Windows.Controls.Grid.SetColumn(headerTitle, 0);
-            headerGrid.Children.Add(headerTitle);
-            
-            // 续费按钮（位于刷新按钮左侧）
-            var renewBtn = new System.Windows.Controls.Button
-            {
-                Content = BuildIconLabelContent("IconLucideBookPlus", "续费", System.Windows.Media.Brushes.White),
-                Background = new System.Windows.Media.SolidColorBrush(Color.FromRgb(255, 152, 0)),
-                Foreground = System.Windows.Media.Brushes.White,
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(12, 6, 12, 6),
-                FontSize = 12,
-                Cursor = System.Windows.Input.Cursors.Hand,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 8, 0)
-            };
-
-            renewBtn.Click += (s, e) =>
-            {
-                OpenPaymentWindowFromUserMenu(userWindow);
-            };
-
-            System.Windows.Controls.Grid.SetColumn(renewBtn, 1);
-            headerGrid.Children.Add(renewBtn);
-
-            // 刷新按钮（简化版）
-            var refreshBtn = new System.Windows.Controls.Button
-            {
-                Content = BuildIconLabelContent("IconLucideRefreshCw", "刷新信息", System.Windows.Media.Brushes.White),
-                Background = new System.Windows.Media.SolidColorBrush(Color.FromRgb(40, 167, 69)),
-                Foreground = System.Windows.Media.Brushes.White,
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(12, 6, 12, 6),
-                FontSize = 12,
-                Cursor = System.Windows.Input.Cursors.Hand,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            
-            refreshBtn.Click += async (s, e) =>
-            {
-                var btn = s as System.Windows.Controls.Button;
-                var originalContent = btn.Content;
-                btn.IsEnabled = false;
-                btn.Content = "刷新中...";
-                
-                // 调试信息已注释
-                //#if DEBUG
-                //System.Diagnostics.Debug.WriteLine($" [手动刷新] 用户点击刷新按钮");
-                //#endif
-                
-                bool success = await _authService.RefreshAccountInfoAsync();
-                
-                btn.IsEnabled = true;
-                btn.Content = originalContent;
-                
-                if (success)
-                {
-                    // 调试信息已注释
-                    //#if DEBUG
-                    //System.Diagnostics.Debug.WriteLine($" [手动刷新] 刷新成功，重新显示窗口");
-                    //#endif
-                    
-                    // 更新标题栏
-                    UpdateAuthUI();
-                    
-                    // 关闭当前窗口，重新打开以显示最新数据
-                    userWindow.Close();
-                    ShowUserMenu();
-                }
-                else
-                {
-                    #if DEBUG
-                    System.Diagnostics.Debug.WriteLine($" [手动刷新] 刷新失败");
-                    #endif
-                    
-                    MessageBox.Show("无法连接到服务器，当前显示为本地缓存数据", "刷新失败", MessageBoxButton.OK, MessageBoxImage.Information);
-                }
-            };
-            
-            System.Windows.Controls.Grid.SetColumn(refreshBtn, 2);
-            headerGrid.Children.Add(refreshBtn);
-            
-            headerPanel.Child = headerGrid;
-            mainPanel.Children.Add(headerPanel);
-            
-            // 信息内容区域
-            var contentPanel = new System.Windows.Controls.StackPanel
-            {
-                Margin = new Thickness(20, 20, 20, 10)
-            };
-            
-            // 用户名
-            AddInfoBlock(contentPanel, "用户名", username);
-            
-            // 账号有效期（只显示日期，不显示具体时间）
-            string expireInfo = $"{expiresAt?.ToString("yyyy年MM月dd日") ?? "未知"}  (剩余 {remainingDays} 天)";
-            AddInfoBlock(contentPanel, "有效期", expireInfo);
-            
-            // 设备绑定 - 显示剩余可绑定数量
-            string deviceBindInfo = deviceInfo != null 
-                ? $"剩余可绑定 {deviceInfo.RemainingSlots} 台  (已绑定 {deviceInfo.BoundDevices} / {deviceInfo.MaxDevices})"
-                : "未知";
-            AddInfoBlock(contentPanel, "设备绑定", deviceBindInfo);
-            
-            // 解绑次数
-            string resetInfo = $"{resetCount} 次";
-            AddInfoBlock(contentPanel, "解绑次数", resetInfo);
-            
-            // 硬件ID（可点击复制）
-            string hardwareId = _authService.GetCurrentHardwareId();
-            AddClickableCopyBlock(contentPanel, "硬件ID", hardwareId);
-            
-            mainPanel.Children.Add(contentPanel);
-            
-            // 按钮区域（底部操作按钮）
-            var buttonPanel = new System.Windows.Controls.StackPanel
-            {
-                Orientation = System.Windows.Controls.Orientation.Horizontal,
-                HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-                Margin = new Thickness(0, 0, 0, 20)
-            };
-            
-            // 退出按钮
-            var logoutBtn = CreateStyledButton("退出", Color.FromRgb(108, 117, 125));
-            logoutBtn.Click += (s, e) =>
-            {
-                userWindow.Close();
-                if (MessageBox.Show("确定要退出登录吗？", "确认退出", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
-                {
-                    _authService.Logout();
-                    UpdateAuthUI();
-                }
-            };
-            
-            // 解绑设备按钮
-            var unbindBtn = CreateStyledButton("解绑设备", Color.FromRgb(220, 53, 69));
-            unbindBtn.Click += (s, e) =>
-            {
-                userWindow.Close();
-                UnbindDeviceWithConfirm();
-            };
-
-            buttonPanel.Children.Add(logoutBtn);
-            buttonPanel.Children.Add(unbindBtn);
-            mainPanel.Children.Add(buttonPanel);
-            
-            userWindow.Content = mainPanel;
-            userWindow.ShowDialog();
+            var loginWindow = new LoginWindow(_mainWindowServices.GetRequired<Services.Interfaces.IAuthFacade>()) { Owner = this };
+            loginWindow.ShowDialog();
+            UpdateAuthUI();
         }
 
         private void OpenPaymentWindowFromUserMenu(Window ownerWindow)
         {
             try
             {
-                var contactWindow = new ContactWindow
-                {
-                    Owner = ownerWindow ?? this
-                };
-                contactWindow.ShowDialog();
+                ContactWindow.ShowMembership(ownerWindow ?? this);
             }
             catch (Exception ex)
             {
@@ -394,220 +224,6 @@ namespace ImageColorChanger.UI
             }
         }
         
-        /// <summary>
-        /// 添加信息块
-        /// </summary>
-        private void AddInfoBlock(System.Windows.Controls.StackPanel parent, string label, string value)
-        {
-            var block = new System.Windows.Controls.Border
-            {
-                Background = System.Windows.Media.Brushes.White,
-                BorderBrush = new SolidColorBrush(Color.FromRgb(224, 224, 224)),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new System.Windows.CornerRadius(8),
-                Padding = new Thickness(15, 12, 15, 12),
-                Margin = new Thickness(0, 0, 0, 12)
-            };
-            
-            var grid = new System.Windows.Controls.Grid();
-            grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new GridLength(100) });
-            grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            
-            var labelText = new System.Windows.Controls.TextBlock
-            {
-                Text = label,
-                FontSize = 14,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 100)),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            System.Windows.Controls.Grid.SetColumn(labelText, 0);
-            
-            var valueText = new System.Windows.Controls.TextBlock
-            {
-                Text = value,
-                FontSize = 14,
-                FontWeight = FontWeights.Medium,
-                Foreground = new SolidColorBrush(Color.FromRgb(33, 33, 33)),
-                VerticalAlignment = VerticalAlignment.Center,
-                TextWrapping = TextWrapping.Wrap
-            };
-            System.Windows.Controls.Grid.SetColumn(valueText, 1);
-            
-            grid.Children.Add(labelText);
-            grid.Children.Add(valueText);
-            block.Child = grid;
-            parent.Children.Add(block);
-        }
-        
-        /// <summary>
-        /// 添加可点击复制的信息块
-        /// </summary>
-        private void AddClickableCopyBlock(System.Windows.Controls.StackPanel parent, string label, string value)
-        {
-            var block = new System.Windows.Controls.Border
-            {
-                Background = System.Windows.Media.Brushes.White,
-                BorderBrush = new SolidColorBrush(Color.FromRgb(224, 224, 224)),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new System.Windows.CornerRadius(8),
-                Padding = new Thickness(15, 12, 15, 12),
-                Margin = new Thickness(0, 0, 0, 12),
-                Cursor = System.Windows.Input.Cursors.Hand
-            };
-            
-            // 保存原始背景色
-            var normalBg = System.Windows.Media.Brushes.White;
-            var hoverBg = new SolidColorBrush(Color.FromRgb(248, 249, 250));
-            var clickBg = new SolidColorBrush(Color.FromRgb(225, 243, 255));
-            
-            var grid = new System.Windows.Controls.Grid();
-            grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new GridLength(100) });
-            grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = GridLength.Auto });
-            
-            var labelText = new System.Windows.Controls.TextBlock
-            {
-                Text = label,
-                FontSize = 14,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 100)),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            System.Windows.Controls.Grid.SetColumn(labelText, 0);
-            
-            // 显示硬件ID的前16位 + "..." 以节省空间
-            string displayValue = value.Length > 20 ? value.Substring(0, 20) + "..." : value;
-            
-            var valueText = new System.Windows.Controls.TextBlock
-            {
-                Text = displayValue,
-                FontSize = 13,
-                FontWeight = FontWeights.Medium,
-                Foreground = new SolidColorBrush(Color.FromRgb(0, 123, 255)),
-                VerticalAlignment = VerticalAlignment.Center,
-                TextWrapping = TextWrapping.NoWrap,
-                ToolTip = $"完整ID: {value}\n点击复制"
-            };
-            System.Windows.Controls.Grid.SetColumn(valueText, 1);
-            
-            // 复制图标
-            var copyIcon = new System.Windows.Controls.TextBlock
-            {
-                Text = "复制",
-                FontSize = 16,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(8, 0, 0, 0),
-                ToolTip = "点击复制完整硬件ID"
-            };
-            System.Windows.Controls.Grid.SetColumn(copyIcon, 2);
-            
-            grid.Children.Add(labelText);
-            grid.Children.Add(valueText);
-            grid.Children.Add(copyIcon);
-            block.Child = grid;
-            
-            // 鼠标悬停效果
-            block.MouseEnter += (s, e) =>
-            {
-                block.Background = hoverBg;
-            };
-            
-            block.MouseLeave += (s, e) =>
-            {
-                block.Background = normalBg;
-            };
-            
-            // 点击显示完整ID供手动复制
-            block.MouseDown += (s, e) =>
-            {
-                // 显示可选择的文本框供用户手动复制
-                var textWindow = new System.Windows.Window
-                {
-                    Title = "硬件ID - 请手动复制（Ctrl+C）",
-                    Width = 650,
-                    Height = 250,
-                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                    Owner = this,
-                    ResizeMode = ResizeMode.NoResize,
-                    Background = new SolidColorBrush(Color.FromRgb(245, 245, 245))
-                };
-                
-                var panel = new System.Windows.Controls.StackPanel
-                {
-                    Margin = new Thickness(20)
-                };
-                
-                var label = new System.Windows.Controls.TextBlock
-                {
-                    Text = "提示：文本已自动全选，直接按 Ctrl+C 复制",
-                    FontSize = 13,
-                    Foreground = new SolidColorBrush(Color.FromRgb(100, 100, 100)),
-                    Margin = new Thickness(0, 0, 0, 10)
-                };
-                panel.Children.Add(label);
-                
-                var textBox = new System.Windows.Controls.TextBox
-                {
-                    Text = value,
-                    IsReadOnly = true,
-                    TextWrapping = TextWrapping.Wrap,
-                    VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
-                    FontSize = 14,
-                    FontFamily = new System.Windows.Media.FontFamily("Consolas, Courier New"),
-                    Padding = new Thickness(10),
-                    Height = 100,
-                    Background = System.Windows.Media.Brushes.White,
-                    BorderBrush = new SolidColorBrush(Color.FromRgb(200, 200, 200)),
-                    BorderThickness = new Thickness(2)
-                };
-                panel.Children.Add(textBox);
-                
-                var buttonPanel = new System.Windows.Controls.StackPanel
-                {
-                    Orientation = System.Windows.Controls.Orientation.Horizontal,
-                    HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-                    Margin = new Thickness(0, 15, 0, 0)
-                };
-                
-                var closeButton = new System.Windows.Controls.Button
-                {
-                    Content = "关闭",
-                    Width = 100,
-                    Height = 35,
-                    FontSize = 14,
-                    Background = new SolidColorBrush(Color.FromRgb(108, 117, 125)),
-                    Foreground = System.Windows.Media.Brushes.White,
-                    BorderThickness = new Thickness(0),
-                    Cursor = System.Windows.Input.Cursors.Hand
-                };
-                closeButton.Click += (cs, ce) => textWindow.Close();
-                buttonPanel.Children.Add(closeButton);
-                
-                panel.Children.Add(buttonPanel);
-                textWindow.Content = panel;
-                
-                // 窗口加载后自动全选文本
-                textWindow.Loaded += (ws, we) =>
-                {
-                    textBox.SelectAll();
-                    textBox.Focus();
-                };
-                
-                // 调试信息已注释
-                //#if DEBUG
-                //System.Diagnostics.Debug.WriteLine($" [显示] 硬件ID窗口已打开: {value}");
-                //#endif
-                
-                textWindow.ShowDialog();
-            };
-            
-            parent.Children.Add(block);
-        }
-        
-        /// <summary>
-        /// 创建样式化按钮
-        /// </summary>
         private System.Windows.Controls.Button CreateStyledButton(string text, Color bgColor)
         {
             var button = new System.Windows.Controls.Button

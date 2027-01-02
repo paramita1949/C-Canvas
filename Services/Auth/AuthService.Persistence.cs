@@ -103,6 +103,9 @@ namespace ImageColorChanger.Services
                 {
                     Username = _username,
                     LicenseSubjectId = _verifiedLicenseSubjectId,
+                    LicenseType = _accountLicenseType,
+                    IsVip = _accountIsVip,
+                    RegistrationTrialDays = _registrationTrialDays,
                     Token = _token,
                     ExpiresAt = _expiresAt?.ToString("O"),
                     RemainingDays = RemainingDays,
@@ -115,6 +118,8 @@ namespace ImageColorChanger.Services
                     SaveTime = saveTime,
                     FileVersion = newVersion,
                     ShownClientNoticeKeys = _shownClientNoticeKeys.ToList(),
+                    NoticeLastShown = new System.Collections.Generic.Dictionary<string, long>(_noticeLastShown),
+                    PendingNoticeEvents = _pendingNoticeEvents.ToList(),
                     DeviceInfo = _deviceInfo == null
                         ? null
                         : new Auth.DeviceInfoSnapshot

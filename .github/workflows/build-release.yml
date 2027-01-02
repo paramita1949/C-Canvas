@@ -40,6 +40,16 @@ jobs:
     - name: 发布项目
       run: dotnet publish ImageColorChanger.csproj -c Release -r win-x64 -o publish --self-contained true
 
+    - name: 验证新增界面发布依赖
+      shell: pwsh
+      run: |
+        foreach ($file in @('QRCoder.dll', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll', 'WebView2Loader.dll')) {
+          if (!(Test-Path -LiteralPath (Join-Path 'publish' $file))) {
+            throw "新增界面发布依赖缺失：$file"
+          }
+        }
+        Write-Output 'WebView2 SDK/Loader 已包含；Evergreen Runtime 由客户系统安装提供。'
+
     - name: 验证自包含发布
       shell: pwsh
       run: |
@@ -296,7 +306,11 @@ jobs:
           "CanvasCast.exe",
           "CanvasCast.dll",
           "CanvasCast.deps.json",
-          "CanvasCast.runtimeconfig.json"
+          "CanvasCast.runtimeconfig.json",
+          "QRCoder.dll",
+          "Microsoft.Web.WebView2.Core.dll",
+          "Microsoft.Web.WebView2.Wpf.dll",
+          "WebView2Loader.dll"
         )
         $optionalFiles = @(
           "System.IO.Pipelines.dll"
@@ -395,6 +409,11 @@ jobs:
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $updateArchive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $updateZipName).Path)
           try {
+            foreach ($name in @('QRCoder.dll', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll', 'WebView2Loader.dll')) {
+              if (-not ($updateArchive.Entries | Where-Object { $_.FullName.Replace('\', '/') -eq $name })) {
+                throw "增量更新包缺少新增界面依赖：$name"
+              }
+            }
             $splashEntries = @($updateArchive.Entries | Where-Object {
               $entryPath = $_.FullName.Replace('\', '/').TrimEnd('/')
               $entryPath -eq 'data/splash' -or $entryPath -like 'data/splash/*'

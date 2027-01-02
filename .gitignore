@@ -169,3 +169,7 @@ docs/maintenance/*
 !docs/maintenance/structured-score-large-print-rendering.md
 !docs/maintenance/remote-configuration.md
 !docs/maintenance/update-download-channels.md
+!docs/maintenance/alipay-login.md
+!docs/maintenance/vibe-pay.md
+!docs/maintenance/vibe-pay-module.md
+!docs/maintenance/vibe-pay-TODOJ.md

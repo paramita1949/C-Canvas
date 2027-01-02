@@ -23,12 +23,33 @@ namespace ImageColorChanger.Services
         }
 
         public string LastAuthFailureReason => _authService.LastAuthFailureReason;
+        public event EventHandler<AuthenticationChangedEventArgs> AuthenticationChanged
+        {
+            add => _authService.AuthenticationChanged += value;
+            remove => _authService.AuthenticationChanged -= value;
+        }
 
         public Task<(bool success, string message)> LoginAsync(string username, string password)
             => _authService.LoginAsync(username, password);
 
+        public Task<(bool success, string message)> AuthorizeAlipayAsync(bool bindAccount, Action<Uri> showCode,
+            IProgress<string> progress, System.Threading.CancellationToken cancellationToken)
+            => _authService.AuthorizeAlipayAsync(bindAccount, showCode, progress, cancellationToken);
+
+        public Task<(bool success, string message)> ScanAlipayAsync(Action<Uri> showCode,
+            IProgress<string> progress, System.Threading.CancellationToken cancellationToken)
+            => _authService.ScanAlipayAsync(showCode, progress, cancellationToken);
+
+        public Task<(bool success, string message)> ScanAlipayAsync(Action<Uri> showCode,
+            IProgress<string> progress, Func<string, System.Threading.CancellationToken, Task<Auth.AlipayAccountChoice>> chooseAccount,
+            System.Threading.CancellationToken cancellationToken)
+            => _authService.ScanAlipayAsync(showCode, progress, chooseAccount, cancellationToken);
+
         public Task<(bool success, string message)> RegisterAsync(string username, string password, string email)
             => _authService.RegisterAsync(username, password, email);
+
+        public Task<(bool success, string message)> SetAlipayLoginPasswordAsync(string password, System.Threading.CancellationToken cancellationToken)
+            => _authService.SetAlipayLoginPasswordAsync(password, cancellationToken);
 
         public Task<(bool success, string message)> SendVerificationCodeAsync(string username, string email)
             => _authService.SendVerificationCodeAsync(username, email);

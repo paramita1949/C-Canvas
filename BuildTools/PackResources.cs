@@ -48,7 +48,6 @@ namespace BuildTools
             var resourcesToInclude = new[]
             {
                 Path.Combine(sourceDirectory, "Fonts"),
-                Path.Combine(sourceDirectory, "weixin.png"),
                 Path.Combine(sourceDirectory, "pay.png")
             };
 
@@ -61,9 +60,6 @@ namespace BuildTools
             }
             
             // 收集图片文件
-            var imageFile1 = Path.Combine(sourceDirectory, "weixin.png");
-            if (File.Exists(imageFile1)) files.Add(imageFile1);
-            
             var imageFile2 = Path.Combine(sourceDirectory, "pay.png");
             if (File.Exists(imageFile2)) files.Add(imageFile2);
 

@@ -1,361 +1,84 @@
 <Window x:Class="ImageColorChanger.UI.LoginWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="咏慕投影 - 用户中心" 
-        Height="450" 
-        Width="400"
-        MinHeight="520" 
-        MinWidth="500"
-        WindowStartupLocation="CenterScreen"
-        ResizeMode="NoResize"
-        Background="#F5F5F5"
-        FontFamily="Microsoft YaHei UI"
-        Icon="/baodian.ico"
-        Loaded="Window_Loaded">
-    
-    <Window.Resources>
-        <Style x:Key="IconPathStyle" TargetType="Path" BasedOn="{StaticResource CommonIconPathStyle}"/>
-
-        <!-- 按钮样式 -->
-        <Style x:Key="TabButtonStyle" TargetType="Button">
-            <Setter Property="Height" Value="50"/>
-            <Setter Property="MinWidth" Value="150"/>
-            <Setter Property="Padding" Value="20,10"/>
-            <Setter Property="Margin" Value="10,0"/>
-            <Setter Property="FontSize" Value="16"/>
-            <Setter Property="FontWeight" Value="Medium"/>
-            <Setter Property="Background" Value="#FFFFFF"/>
-            <Setter Property="Foreground" Value="#333333"/>
-            <Setter Property="BorderBrush" Value="#E0E0E0"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="border" 
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="8"
-                                SnapsToDevicePixels="True">
-                            <Border.Effect>
-                                <DropShadowEffect ShadowDepth="0" BlurRadius="6" Opacity="0.15" Color="#000000"/>
-                            </Border.Effect>
-                            <ContentPresenter Margin="{TemplateBinding Padding}"
-                                            HorizontalAlignment="Center"
-                                            VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="#E3F2FD"/>
-                                <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource BrushDialogBrandPrimary}"/>
-                                <Setter Property="Foreground" Value="{StaticResource BrushDialogBrandHover}"/>
-                                <Setter TargetName="border" Property="Effect">
-                                    <Setter.Value>
-                                        <DropShadowEffect ShadowDepth="0" BlurRadius="12" Opacity="0.25" Color="{StaticResource ColorDialogBrandPrimary}"/>
-                                    </Setter.Value>
-                                </Setter>
-                            </Trigger>
-                            <DataTrigger Binding="{Binding RelativeSource={RelativeSource Self}, Path=Tag}" Value="Selected">
-                                <Setter TargetName="border" Property="Background" Value="{StaticResource BrushDialogBrandPrimary}"/>
-                                <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource BrushDialogBrandHover}"/>
-                                <Setter Property="Foreground" Value="White"/>
-                                <Setter TargetName="border" Property="Effect">
-                                    <Setter.Value>
-                                        <DropShadowEffect ShadowDepth="1" BlurRadius="10" Opacity="0.3" Color="{StaticResource ColorDialogBrandPrimary}"/>
-                                    </Setter.Value>
-                                </Setter>
-                            </DataTrigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="border" Property="Background" Value="#CCCCCC"/>
-                                <Setter Property="Cursor" Value="Arrow"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- 现代化文本框样式 -->
-        <Style x:Key="InputBox" TargetType="TextBox">
-            <Setter Property="Padding" Value="12,0,12,0"/>
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="BorderBrush" Value="#E0E0E0"/>
-            <Setter Property="BorderThickness" Value="2"/>
-            <Setter Property="Background" Value="#F8F9FA"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="TextBox">
-                        <Border x:Name="border"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="8"
-                                SnapsToDevicePixels="True">
-                            <ScrollViewer x:Name="PART_ContentHost"
-                                        Margin="{TemplateBinding Padding}"
-                                        VerticalAlignment="Center"
-                                        VerticalContentAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource BrushDialogBrandPrimary}"/>
-                                <Setter TargetName="border" Property="Background" Value="White"/>
-                            </Trigger>
-                            <Trigger Property="IsFocused" Value="True">
-                                <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource BrushDialogBrandPrimary}"/>
-                                <Setter TargetName="border" Property="Background" Value="White"/>
-                                <Setter TargetName="border" Property="BorderThickness" Value="2"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- 现代化密码框样式 -->
-        <Style x:Key="PasswordBox" TargetType="PasswordBox">
-            <Setter Property="Padding" Value="12,0,12,0"/>
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="BorderBrush" Value="#E0E0E0"/>
-            <Setter Property="BorderThickness" Value="2"/>
-            <Setter Property="Background" Value="#F8F9FA"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="PasswordBox">
-                        <Border x:Name="border"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="8"
-                                SnapsToDevicePixels="True">
-                            <ScrollViewer x:Name="PART_ContentHost"
-                                        Margin="{TemplateBinding Padding}"
-                                        VerticalAlignment="Center"
-                                        VerticalContentAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource BrushDialogBrandPrimary}"/>
-                                <Setter TargetName="border" Property="Background" Value="White"/>
-                            </Trigger>
-                            <Trigger Property="IsFocused" Value="True">
-                                <Setter TargetName="border" Property="BorderBrush" Value="{StaticResource BrushDialogBrandPrimary}"/>
-                                <Setter TargetName="border" Property="Background" Value="White"/>
-                                <Setter TargetName="border" Property="BorderThickness" Value="2"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-        
-        <!-- 主登录按钮样式 -->
-        <Style x:Key="PrimaryButton" TargetType="Button">
-            <Setter Property="FontSize" Value="14"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Background" Value="{StaticResource BrushDialogBrandPrimary}"/>
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="border"
-                                Background="{TemplateBinding Background}"
-                                CornerRadius="8"
-                                SnapsToDevicePixels="True">
-                            <Border.Effect>
-                                <DropShadowEffect ShadowDepth="2" BlurRadius="8" Opacity="0.3" Color="{StaticResource ColorDialogBrandPrimary}"/>
-                            </Border.Effect>
-                            <ContentPresenter HorizontalAlignment="Center"
-                                            VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="{StaticResource BrushDialogBrandHover}"/>
-                                <Setter TargetName="border" Property="Effect">
-                                    <Setter.Value>
-                                        <DropShadowEffect ShadowDepth="3" BlurRadius="12" Opacity="0.4" Color="{StaticResource ColorDialogBrandPrimary}"/>
-                                    </Setter.Value>
-                                </Setter>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="border" Property="Background" Value="{StaticResource BrushDialogBrandPressed}"/>
-                            </Trigger>
-                            <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="border" Property="Background" Value="#BDBDBD"/>
-                                <Setter Property="Cursor" Value="Arrow"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-    </Window.Resources>
-
-    <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
-
-        <!-- 标题栏 -->
-        <Border Grid.Row="0" Background="{StaticResource BrushDialogBrandPrimary}" Padding="20,15">
-            <Border.Effect>
-                <DropShadowEffect ShadowDepth="2" BlurRadius="8" Opacity="0.2" Color="#000000"/>
-            </Border.Effect>
-            <StackPanel>
-                <TextBlock Text="感谢您使用咏幕投影，登录后解除功能限制" 
-                           FontSize="16" 
-                           Foreground="#E3F2FD"
-                           HorizontalAlignment="Center"
-                           Margin="0,0,0,0"/>
-                
-                <!-- 官方网址链接 -->
-                <TextBlock HorizontalAlignment="Center"
-                           Margin="0,10,0,0"
-                           FontSize="15">
-                    <Hyperlink NavigateUri="https://yongmu.com.cn" 
-                               RequestNavigate="Hyperlink_RequestNavigate"
-                               Foreground="White"
-                               TextDecorations="None">
-                        <Run Text="官方：yongmu.com.cn"/>
-                    </Hyperlink>
-                </TextBlock>
-                
-                <TextBlock Text="访问官网下载最新版本软件"
-                           HorizontalAlignment="Center"
-                           Margin="0,3,0,0"
-                           FontSize="13"
-                           Foreground="#E3F2FD"/>
-                
-                <!-- 更新提示（在标题栏底部） -->
-                <TextBlock x:Name="UpdateNotificationText"
-                           HorizontalAlignment="Center"
-                           Margin="0,12,0,0"
-                           Visibility="Collapsed">
-                    <Run Text=" " FontSize="15"/>
-                    <Hyperlink x:Name="UpdateHyperlink"
-                               Click="BtnShowUpdate_Click"
-                               TextDecorations="None"
-                               Foreground="#FFEB3B">
-                        <Run Text="发现新版本 " FontSize="14" FontWeight="Bold"/>
-                        <Run x:Name="UpdateVersionRun" Text="" FontSize="14" FontWeight="Bold"/>
-                        <Run Text="，点击立即更新" FontSize="14" FontWeight="Bold"/>
-                    </Hyperlink>
-                </TextBlock>
-            </StackPanel>
-        </Border>
-
-        <!-- 主内容区 -->
-        <Grid Grid.Row="1" Background="White">
-            <!-- 登录表单（居中显示） -->
-            <StackPanel HorizontalAlignment="Center" 
-                        VerticalAlignment="Center"
-                        Margin="20">
-
-                <!-- 用户名 -->
-                <TextBlock Text="用户名："
-                           FontSize="13"
-                           Foreground="#333333"
-                           Margin="0,0,0,5"/>
-                <TextBox x:Name="UsernameTextBox" 
-                         Style="{StaticResource InputBox}"
-                         Width="280"
-                         Height="40"
-                         TabIndex="1"
-                         InputMethod.PreferredImeState="Off"
-                         InputMethod.IsInputMethodEnabled="False"
-                         Margin="0,0,0,12"/>
-
-                <!-- 密码 -->
-                <TextBlock Text="密码："
-                           FontSize="13"
-                           Foreground="#333333"
-                           Margin="0,0,0,5"/>
-                <PasswordBox x:Name="PasswordBox" 
-                             Style="{StaticResource PasswordBox}"
-                             Width="280"
-                             Height="40"
-                             TabIndex="2"
-                             KeyDown="PasswordBox_KeyDown"
-                             Margin="0,0,0,12"/>
-
-                <!-- 状态信息 -->
-                <TextBlock x:Name="StatusText" 
-                           TextWrapping="Wrap"
-                           FontSize="11"
-                           Foreground="Red"
-                           HorizontalAlignment="Center"
-                           Visibility="Collapsed"
-                           Margin="0,0,0,10"/>
-
-                <!-- 登录按钮 -->
-                <Button x:Name="LoginButton"
-                        Style="{StaticResource PrimaryButton}"
-                        Width="280"
-                        Height="44"
-                        Margin="0,0,0,8"
-                        Click="LoginButton_Click"
-                        TabIndex="3">
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                        <Path Data="M12 5A7 7 0 1 0 12 19A7 7 0 1 0 12 5 M12 10V14 M12 8H12.01"
-                              Style="{StaticResource IconPathStyle}"/>
-                        <TextBlock Text="立即登录" VerticalAlignment="Center"/>
-                    </StackPanel>
-                </Button>
-
-                <!-- 忘记密码 -->
-                <TextBlock HorizontalAlignment="Center"
-                           Margin="0,0,0,15">
-                    <Hyperlink Click="ForgotPassword_Click"
-                               TextDecorations="None"
-                               Foreground="{StaticResource BrushDialogBrandPrimary}"
-                               FontSize="12">
-                        <Run Text="忘记密码？"/>
-                    </Hyperlink>
-                </TextBlock>
-
-                <!-- 注册和付费按钮 -->
-                <StackPanel Orientation="Horizontal" 
-                            HorizontalAlignment="Center"
-                            Margin="0,0,0,0">
-                    <Button x:Name="RegisterButton"
-                            Style="{StaticResource TabButtonStyle}"
-                            Width="135"
-                            Height="40"
-                            FontSize="13"
-                            Margin="0,0,5,0"
-                            Click="RegisterButton_Click"
-                            TabIndex="4">
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                            <Path Data="M16 4H20V8 M20 4L14 10 M10 6H7A3 3 0 0 0 4 9V17A3 3 0 0 0 7 20H15A3 3 0 0 0 18 17V14"
-                                  Style="{StaticResource IconPathStyle}"/>
-                            <TextBlock Text="注册账号" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="PaymentButton"
-                            Style="{StaticResource TabButtonStyle}"
-                            Width="135"
-                            Height="40"
-                            FontSize="13"
-                            Margin="5,0,0,0"
-                            Click="PaymentButton_Click"
-                            TabIndex="5">
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                            <Path Data="M3 7H21V17H3V7Z M3 11H21 M7 15H10"
-                                  Style="{StaticResource IconPathStyle}"/>
-                            <TextBlock Text="支付" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
-            </StackPanel>
-        </Grid>
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="登录" Width="448" Height="608" MinWidth="424" MinHeight="448" WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+ Background="{DynamicResource AuthCanvas}" FontFamily="Microsoft YaHei UI" Foreground="#202631" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" Loaded="Window_Loaded">
+ <Window.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Resources/Styles/AuthWindow.Styles.xaml"/></ResourceDictionary.MergedDictionaries></ResourceDictionary></Window.Resources>
+ <Grid Margin="32,24,32,20">
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <TabControl x:Name="LoginModes" Style="{StaticResource AuthTabs}" SelectedIndex="0" SelectionChanged="LoginModes_SelectionChanged">
+   <TabItem x:Name="ScanTab" Header="扫码登录" Style="{StaticResource AuthTab}">
+    <Grid TextElement.FontWeight="Normal">
+    <StackPanel x:Name="ScanCodePanel">
+     <Grid Width="224" Height="224" HorizontalAlignment="Center">
+      <Border Background="White" BorderBrush="#E4E8EF" BorderThickness="1" CornerRadius="12"/>
+      <Image x:Name="ScanQrImage" Width="207" Height="207" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor" AutomationProperties.Name="支付宝登录二维码"/>
+      <Border x:Name="ScanOverlay" Background="White" Margin="8">
+       <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Width="200">
+        <Path x:Name="ScanPlaceholderIcon" Data="M4 9V4H9 M15 4H20V9 M20 15V20H15 M9 20H4V15" Stroke="{StaticResource AuthBorder}" StrokeThickness="1.6" Stretch="Uniform" Width="32" Height="32" Margin="0,0,0,16"/>
+        <TextBlock x:Name="ScanOverlayText" Text="正在加载二维码" FontSize="13" Foreground="{StaticResource AuthMuted}" TextAlignment="Center" TextWrapping="Wrap"/>
+        <Button x:Name="ScanRetryButton" Content="刷新二维码" Style="{StaticResource AuthTextButton}" Foreground="{StaticResource AuthAlipayAction}" Margin="0,12,0,0" HorizontalAlignment="Center" Visibility="Collapsed" Click="ScanRetry_Click"/>
+       </StackPanel>
+      </Border>
+     </Grid>
+     <Grid Width="224" HorizontalAlignment="Center" Margin="0,14,0,0">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+      <Path Data="{StaticResource AuthAlipayLogo}" Fill="{StaticResource AuthAlipayBlue}" Width="22" Height="22" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0"/>
+      <TextBlock Grid.Column="1" Text="使用支付宝扫码" FontSize="16" VerticalAlignment="Center"/>
+      <Button x:Name="ScanRefreshButton" Grid.Column="2" Style="{StaticResource AuthIconButton}" IsEnabled="False" ToolTip="刷新二维码" AutomationProperties.Name="刷新二维码" Click="ScanRetry_Click">
+       <Path Data="{StaticResource AuthRefreshIcon}" Stroke="{StaticResource AuthAlipayAction}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Stretch="Uniform" Width="18" Height="18"/>
+      </Button>
+     </Grid>
+     <TextBlock x:Name="ScanStatusText" Text="在手机上确认即可登录" FontSize="12" Foreground="{StaticResource AuthMuted}" TextAlignment="Center" TextWrapping="Wrap" LineHeight="18" MinHeight="20" Margin="0,6,0,2" AutomationProperties.LiveSetting="Polite"/>
+     <ProgressBar x:Name="ScanWaitProgress" Height="3" Width="224" Margin="0,6,0,0" IsIndeterminate="True" Visibility="Collapsed" Foreground="{StaticResource AuthAlipayAction}" AutomationProperties.Name="正在处理支付宝登录"/>
+    </StackPanel>
+    <StackPanel x:Name="ScanChoicePanel" Visibility="Collapsed" Width="320" HorizontalAlignment="Center" Margin="0,12,0,0">
+     <Grid Margin="0,0,0,8"><TextBlock Text="扫码成功" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"/>
+      <Button x:Name="ScanRescanButton" Style="{StaticResource AuthIconButton}" HorizontalAlignment="Right" ToolTip="重新扫码" AutomationProperties.Name="重新扫码" Click="ScanRetry_Click">
+       <Path Data="{StaticResource AuthRefreshIcon}" Stroke="{StaticResource AuthAlipayAction}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Stretch="Uniform" Width="18" Height="18"/>
+      </Button>
+     </Grid>
+     <TextBlock Text="选择要使用的账号" FontSize="13" Foreground="{StaticResource AuthMuted}" Margin="0,0,0,24"/>
+     <Button x:Name="ScanCreateButton" Content="创建账号并登录" Style="{StaticResource AuthButton}" Click="ScanCreate_Click"/>
+     <Button x:Name="ScanExistingButton" Content="绑定已有账号" Style="{StaticResource AuthTextButton}" Foreground="{StaticResource AuthAlipayAction}" Margin="0,12,0,0" Click="ScanExisting_Click"/>
+     <TextBlock x:Name="ScanChoiceBusy" Text="正在登录…" Visibility="Collapsed" Foreground="{StaticResource AuthMuted}" FontSize="12" HorizontalAlignment="Center" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite"/>
+     <ProgressBar x:Name="ScanChoiceProgress" Height="3" Margin="0,8,0,0" IsIndeterminate="True" Visibility="Collapsed" Foreground="{StaticResource AuthAlipayAction}" AutomationProperties.Name="正在完成登录"/>
+     <StackPanel x:Name="ScanExistingFields" Visibility="Collapsed">
+      <Label Content="账号" Target="{Binding ElementName=ScanExistingUsername}" Foreground="{StaticResource AuthMuted}" FontSize="12" Padding="0" Margin="0,0,0,4"/>
+      <TextBox x:Name="ScanExistingUsername" Style="{StaticResource AuthInput}" MaxLength="128" AutomationProperties.Name="绑定账号" Margin="0,0,0,12"/>
+      <Label Content="密码" Target="{Binding ElementName=ScanExistingPassword}" Foreground="{StaticResource AuthMuted}" FontSize="12" Padding="0" Margin="0,0,0,4"/>
+      <PasswordBox x:Name="ScanExistingPassword" Style="{StaticResource AuthPassword}" MaxLength="128" AutomationProperties.Name="绑定账号密码" KeyDown="ScanExistingPassword_KeyDown"/>
+      <TextBlock x:Name="ScanChoiceMessage" TextWrapping="Wrap" Foreground="{StaticResource AuthError}" FontSize="12" Margin="0,8,0,8" AutomationProperties.LiveSetting="Polite"/>
+      <Button x:Name="ScanLinkButton" Content="绑定并登录" Style="{StaticResource AuthButton}" Click="ScanLink_Click"/>
+      <Button Content="返回" Style="{StaticResource AuthTextButton}" HorizontalAlignment="Center" Margin="0,8,0,0" Click="ScanChoiceBack_Click"/>
+     </StackPanel>
+    </StackPanel>
     </Grid>
+   </TabItem>
+   <TabItem x:Name="AccountTab" Header="账号登录" Style="{StaticResource AuthTab}">
+    <StackPanel Width="320" HorizontalAlignment="Center" Margin="0,12,0,0" TextElement.FontWeight="Normal">
+     <Label Content="账号" Target="{Binding ElementName=UsernameTextBox}" Foreground="{StaticResource AuthMuted}" Padding="0" FontSize="12" Margin="0,0,0,4"/>
+     <TextBox x:Name="UsernameTextBox" Style="{StaticResource AuthInput}" AutomationProperties.Name="账号" TabIndex="0" Margin="0,0,0,20"/>
+     <Grid Margin="0,0,0,4"><Label Content="密码" Target="{Binding ElementName=PasswordBox}" Foreground="{StaticResource AuthMuted}" Padding="0" FontSize="12" VerticalAlignment="Center"/>
+      <Button Content="忘记密码" Style="{StaticResource AuthTextButton}" HorizontalAlignment="Right" Click="ForgotPassword_Click" TabIndex="2" Margin="0,-6,-6,-6"/>
+     </Grid>
+     <PasswordBox x:Name="PasswordBox" Style="{StaticResource AuthPassword}" AutomationProperties.Name="密码" TabIndex="1" KeyDown="PasswordBox_KeyDown"/>
+     <Border MinHeight="36" Margin="0,4,0,0"><TextBlock x:Name="StatusText" Visibility="Collapsed" TextWrapping="Wrap" FontSize="12" LineHeight="18" Foreground="{StaticResource AuthError}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/></Border>
+     <Button x:Name="LoginButton" Content="登录" Style="{StaticResource AuthButton}" Click="LoginButton_Click" TabIndex="3"/>
+     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,20,0,0"><TextBlock Text="还没有账号？" Foreground="{StaticResource AuthMuted}" FontSize="12" VerticalAlignment="Center"/>
+      <Button Content="注册" Style="{StaticResource AuthTextButton}" Foreground="{StaticResource AuthAlipayAction}" Click="RegisterButton_Click" TabIndex="4"/>
+     </StackPanel>
+    </StackPanel>
+   </TabItem>
+  </TabControl>
+  <StackPanel Grid.Row="1" Margin="0,16,0,0">
+   <Border Background="#F4F7FC" BorderBrush="#DFE6F1" BorderThickness="1" CornerRadius="10" Padding="14,12">
+    <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <StackPanel><TextBlock Text="VIP 会员" FontSize="15" FontWeight="SemiBold"/><TextBlock Text="查看套餐与权益" FontSize="12" Foreground="{StaticResource AuthMuted}" Margin="0,5,0,0"/></StackPanel>
+     <Button Grid.Column="1" Content="开通会员" Height="36" FontSize="12" Padding="12,0" Style="{StaticResource AuthButton}" Click="PaymentButton_Click" VerticalAlignment="Center"/>
+    </Grid>
+   </Border>
+   <Button Content="官网" Style="{StaticResource AuthTextButton}" Click="Website_Click" HorizontalAlignment="Center" Margin="0,8,0,0"/>
+   <TextBlock x:Name="UpdateNotificationText" HorizontalAlignment="Center" Visibility="Collapsed" Margin="0,2,0,0"><Hyperlink x:Name="UpdateHyperlink" Click="BtnShowUpdate_Click" Foreground="{StaticResource AuthMuted}" TextDecorations="None"><Run Text="更新至 "/><Run x:Name="UpdateVersionRun"/></Hyperlink></TextBlock>
+  </StackPanel>
+ </Grid>
 </Window>
-
-
-

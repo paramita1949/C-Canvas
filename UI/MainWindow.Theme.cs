@@ -28,37 +28,6 @@ namespace ImageColorChanger.UI
             ApplyGlobalIconColor(string.IsNullOrWhiteSpace(savedHex) ? DEFAULT_GLOBAL_ICON_COLOR_HEX : savedHex, saveSetting: false, showStatus: false);
         }
 
-        private MenuItem BuildThemeMenuItem()
-        {
-            var themeMenuItem = new MenuItem { Header = "主题" };
-            string current = NormalizeHex(_currentGlobalIconColorHex);
-
-            foreach (var preset in IconColorPresets)
-            {
-                string hex = NormalizeHex(preset.Hex);
-                var item = new MenuItem
-                {
-                    Header = $"{preset.Name} ({hex})",
-                    IsCheckable = true,
-                    IsChecked = string.Equals(current, hex, StringComparison.OrdinalIgnoreCase)
-                };
-                item.Click += (_, __) => ApplyGlobalIconColor(hex, saveSetting: true, showStatus: true);
-                themeMenuItem.Items.Add(item);
-            }
-
-            themeMenuItem.Items.Add(new Separator());
-
-            var customItem = new MenuItem { Header = "自定义配色..." };
-            customItem.Click += (_, __) => ShowCustomIconColorPicker();
-            themeMenuItem.Items.Add(customItem);
-
-            var resetItem = new MenuItem { Header = "恢复默认" };
-            resetItem.Click += (_, __) => ApplyGlobalIconColor(DEFAULT_GLOBAL_ICON_COLOR_HEX, saveSetting: true, showStatus: true);
-            themeMenuItem.Items.Add(resetItem);
-
-            return themeMenuItem;
-        }
-
         private void ShowCustomIconColorPicker()
         {
             try
@@ -175,6 +144,8 @@ namespace ImageColorChanger.UI
                 ApplyScrollBarTrackThemeResources(appResources);
                 ApplyScrollBarBrushThemeResources(appResources);
             }
+
+            RefreshUserCenter();
 
             // 主题切换后，强制刷新拼音预览列表样式，避免悬浮色延迟到下次重建才生效。
             BiblePinyinHintControl?.RefreshThemeResources();

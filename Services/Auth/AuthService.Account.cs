@@ -19,7 +19,7 @@ namespace ImageColorChanger.Services
                 _lastPaymentInfo = null;
 
 #if DEBUG
-                System.Diagnostics.Trace.WriteLine($" [AuthService] 开始登录验证: {username}");
+                System.Diagnostics.Trace.WriteLine(" [AuthService] 开始登录验证");
 #endif
 
                 var hardwareId = _authDeviceFingerprint.GetHardwareId();
@@ -45,7 +45,7 @@ namespace ImageColorChanger.Services
                 var responseContent = await response.Content.ReadAsStringAsync();
 
 #if DEBUG
-                System.Diagnostics.Trace.WriteLine($" [AuthService] 服务器响应: {responseContent}");
+                System.Diagnostics.Trace.WriteLine(" [AuthService] 已收到登录响应");
 #endif
 
                 var authResponse = DeserializeAuthResponse(responseContent);
@@ -64,7 +64,8 @@ namespace ImageColorChanger.Services
                     return BuildLoginFailure(authResponse, "账号无效");
                 }
 
-                if (!await ApplyLoginSuccessAsync(username, authResponse))
+                // Phone numbers are aliases. Persist the server-selected canonical username.
+                if (!await ApplyLoginSuccessAsync(string.IsNullOrWhiteSpace(authResponse.Data?.Username) ? username : authResponse.Data.Username, authResponse))
                     return (false, "登录会话已变化，请重新登录。");
                 return (true, $"登录成功！账号有效期剩余 {RemainingDays} 天");
             }

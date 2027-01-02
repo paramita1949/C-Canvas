@@ -43,6 +43,9 @@ namespace ImageColorChanger.Services
         private long _authenticationRevision;
         private string _verifiedLicenseSubjectId;
         private DateTime? _expiresAt;
+        private string _accountLicenseType;
+        private bool? _accountIsVip;
+        private int? _registrationTrialDays;
         private DateTime? _lastServerTime;
         private DateTime? _lastLocalTime;
         private long _lastTickCount;
