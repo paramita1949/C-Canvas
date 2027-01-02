@@ -43,7 +43,7 @@ jobs:
     - name: 验证新增界面发布依赖
       shell: pwsh
       run: |
-        foreach ($file in @('QRCoder.dll', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll', 'WebView2Loader.dll')) {
+        foreach ($file in @('QRCoder.dll', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll')) {
           if (!(Test-Path -LiteralPath (Join-Path 'publish' $file))) {
             throw "新增界面发布依赖缺失：$file"
           }
@@ -310,6 +310,7 @@ jobs:
           "QRCoder.dll",
           "Microsoft.Web.WebView2.Core.dll",
           "Microsoft.Web.WebView2.Wpf.dll",
+          "Microsoft.Web.WebView2.WinForms.dll",
           "WebView2Loader.dll"
         )
         $optionalFiles = @(
@@ -409,7 +410,7 @@ jobs:
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $updateArchive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $updateZipName).Path)
           try {
-            foreach ($name in @('QRCoder.dll', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll', 'WebView2Loader.dll')) {
+            foreach ($name in @('QRCoder.dll', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.Wpf.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll')) {
               if (-not ($updateArchive.Entries | Where-Object { $_.FullName.Replace('\', '/') -eq $name })) {
                 throw "增量更新包缺少新增界面依赖：$name"
               }
